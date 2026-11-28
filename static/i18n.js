@@ -1510,6 +1510,8 @@ try {
     [/^Pont manuel ajouté à la couche (\d+)$/, (m, a) => `Manual bridge added to layer ${a}`],
     [/^Pont manuel rattaché à la couche (\d+)$/, (m, a) => `Manual bridge attached to layer ${a}`],
     [/^(\d+) pont\(s\) manuel\(s\) supprimé\(s\) de la couche (\d+)$/, (m, a, b) => `${a} manual bridge(s) removed from layer ${b}`],
+    [/^Couche ([\d, ]+) : couleur du support, rien ne change là où elle est peinte\. Donnez-lui une autre couleur\.$/,
+      (m, n) => `Layer ${n}: support colour, nothing changes where it is sprayed. Give it another colour.`],
     [/^(\d+) pont\(s\) manuel\(s\) ignoré\(s\) : aucune couche ne peint plus leur teinte\. Ils reviennent si vous annulez le changement ; sinon, ouvrez une couche pour les y rattacher ou les supprimer \(outil Ponts manuels\)\.$/,
       (m, a) => `${a} manual bridge(s) ignored: no layer paints their tone any more. They come back if you undo the change; otherwise open a layer to attach them to it or delete them (Manual bridges tool).`],
     [/^⚠ (\d+) partie\(s\) fragile\(s\)$/, (m, a) => `⚠ ${a} weak part(s)`],

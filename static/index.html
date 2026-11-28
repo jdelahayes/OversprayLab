@@ -1017,7 +1017,6 @@
     <label class="row">Largeur du support (mm) <input type="number" id="support_w_mm" value="210" min="20" max="3000" step="1"></label>
     <label class="row">Hauteur du support (mm) <input type="number" id="support_h_mm" value="297" min="20" max="3000" step="1"></label>
     <label class="row">Couleur du support <input type="color" id="support_color" value="#ffffff" style="width:84px;height:28px;padding:0;border:1px solid var(--line);border-radius:6px"></label>
-    <div class="palette" id="supportSwatches" style="margin-bottom:6px"></div>
     </div>
     </div>
     <div class="subhead">Sous-couche</div>
@@ -1924,7 +1923,6 @@ const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_m
   "outline", "outline_target", "outline_exclusive", "outline_method", "outline_sensitivity", "outline_width_mm", "outline_min_length_mm", "outline_gap_every_mm", "outline_gap_mm", "outline_gap_jitter", "outline_subject", "outline_subject_mask", "outline_subject_pos", "outline_subject_width_mm", "outline_subject_min_length_mm", "outline_subject_weak", "outline_subject_de", "outline_subject_gap_every_mm", "outline_subject_gap_mm", "outline_subject_gap_jitter", "stencil_style", "line_zones", "line_zones_color", "line_zones_width_mm", "line_zones_min_length_mm", "line_zones_gap_every_mm", "line_zones_gap_mm", "line_zones_gap_jitter", "line_zones_width_max_mm", "line_zones_min_de", "line_zones_min_area_mm2", "line_zones_smooth_mm", "line_zones_pos", "line_zones_mask", "line_zones_frame", "line_sil_color", "outline_auto_color", "outline_color", "outline_zones", "outline_ref", "outline_whole_lines", "outline_line_sens", "outline_close_lines", "outline_channel", "outline_follow_mm", "outline_clahe",
   ...MAT_FIELDS, "merge_amount", "merge_channel_mm", "merge_channels", "merge_islands", "merge_line_islands",
   "tolerance_mm", "smooth_curves", "spray_mm", "px_per_mm", "px_per_mm_auto"];
-const SUPPORT_COLORS = [["Blanc", "#ffffff"], ["Ivoire", "#f3ecd9"], ["Kraft", "#c8a26e"], ["Gris", "#9a9a9a"], ["Noir", "#1e1e1e"]];
 const REG_DEFAULT = { equerre: 10, croix: 8, rond: 5 };
 const REG_HINT = {
   equerre: "Fentes en L à l'extérieur des angles du support : le pochoir est en place quand chaque angle du support affleure le coin intérieur du L.",
@@ -3992,7 +3990,6 @@ async function init() {
   // Editing a support field marks the selected saved support as "modified"
   [...SUPPORT_FIELDS, "orientation"].forEach(f => $(f).addEventListener("input", () => SUPBAR.setDirty(true)));
   ["orientation", "reg_corners", "reg_shape"].forEach(f => $(f).addEventListener("change", () => SUPBAR.setDirty(true)));
-  $("supportSwatches").addEventListener("click", () => SUPBAR.setDirty(true));
   $("resetAll").onclick = resetSettings;
   window.addEventListener("beforeunload", rememberSettings);
   window.addEventListener("pagehide", saveResume);
@@ -4231,9 +4228,6 @@ async function init() {
   ["support_w_mm", "support_h_mm", "margin_mm", "support_preset", "orientation"].forEach(k => $(k).addEventListener("change", syncMat));
   ["support_w_mm", "support_h_mm", "margin_mm"].forEach(k => $(k).addEventListener("input", syncMat));
   syncMat();
-  $("supportSwatches").innerHTML = SUPPORT_COLORS.map(([n, c]) =>
-    `<span class="sw pick" title="${n}" data-c="${c}" style="background:${c}"></span>`).join("");
-  $("supportSwatches").querySelectorAll(".sw").forEach(s => s.onclick = () => { $("support_color").value = s.dataset.c; schedule(); });
   $("support_color").addEventListener("input", schedule);
   $("primer").addEventListener("change", () => { syncPrimer(); updateSummaries(); });
   syncPrimer();
@@ -6880,6 +6874,12 @@ function render() {
     warns.push(`Traits dans les couches : aucun détail clé ajouté${MASK_EMPTY ? "" : " dans les zones peintes du masque"}. Augmentez la sensibilité (actuellement ${val("outline_sensitivity")}) ou réduisez la longueur mini d'un trait.`);
   if (fill && val("outline") && val("outline_target") === "stencil" && !LAST.layers.some(L => L.kind === "outline"))
     warns.push(`Pochoir de contours : aucun détail clé trouvé${MASK_EMPTY ? "" : " dans les zones peintes du masque"}. Augmentez la sensibilité (actuellement ${val("outline_sensitivity")}) ou réduisez la longueur mini d'un trait.`);
+  if (fill) {   // sprayed on the bare support in its own colour (cumulative: only the first layer is)
+    const paints = LAST.layers.filter(L => L.kind === "color"), onSupport = supportLike();
+    const same = (val("layering") === "cumulative" ? paints.slice(0, 1) : paints).filter(L => onSupport(L.color));
+    if (same.length)
+      warns.push(`Couche ${same.map(L => L.index).join(", ")} : couleur du support, rien ne change là où elle est peinte. Donnez-lui une autre couleur.`);
+  }
   const orphans = (LAST.manual_bridges || []).filter(s => s.state === "layer").length;
   if (orphans)
     warns.push(`${orphans} pont(s) manuel(s) ignoré(s) : aucune couche ne peint plus leur teinte. Ils reviennent si vous annulez le changement ; sinon, ouvrez une couche pour les y rattacher ou les supprimer (outil Ponts manuels).`);
@@ -7714,13 +7714,29 @@ function toggleLock(L) {
   const what = val("stencil_style") === "line" ? `Pochoir ${L.index} (traits)` : `Couche ${L.index}`;
   status(`${what} : couleur ${on ? "verrouillée" : "déverrouillée"}`);
 }
+// Predicate on hex colours: paints like the bare support (CIEDE2000 below SUPPORT_DE) when a tone is
+// left as bare support and no primer goes under the layers (always false otherwise)
+const SUPPORT_DE = 3;
+function supportLike() {
+  if (!LAST || LAST.support_label == null || !LAST.base || LAST.layers.some(L => L.kind === "primer"))
+    return () => false;
+  const s = srgbLab(LAST.base);
+  return c => !!c && deltaE00(srgbLab(c), s) < SUPPORT_DE;
+}
 // Palette targets the buttons may recolour, and a filter that keeps the colours of the locked ones
-// out of the choice (unless that leaves no colour)
+// out of the choice (unless that leaves no colour). When a tone is left as bare support, the
+// palette colours matching the support are left out as well: a layer would be sprayed the colour
+// it is sprayed on (the tone closest to the support is already the support itself).
 function paletteFree() {
   const all = paletteTargets(), locks = layerLocks(), m = layerColors();
   const colorOf = T => (m[T.index] || (LAST.layers.find(L => L.index === T.index) || {}).color || LAST.palette[T.tone]).toLowerCase();
   const taken = new Set(all.filter(T => locks.has(String(T.index))).map(colorOf));
-  const avail = stops => { const f = stops.filter(c => !taken.has(c.toLowerCase())); return f.length ? f : stops; };
+  const onSupport = supportLike();
+  const avail = stops => {
+    const free = stops.filter(c => !taken.has(c.toLowerCase()));
+    const f = free.filter(c => !onSupport(c));
+    return f.length ? f : free.length ? free : stops;
+  };
   return { all, free: all.filter(T => !locks.has(String(T.index))), taken, avail };
 }
 const allLocked = () => status("Toutes les couches sont verrouillées (cadenas des couches)", true);
@@ -8737,10 +8753,19 @@ function openPickPop(inp) {
   if (!pop.hidden && PICK_TARGET === inp) return closePickPop();
   PICK_TARGET = inp;
   const lbl = inp.getAttribute("aria-label") || (inp.closest("label") && inp.closest("label").textContent.trim()) || "Couleur";
-  const rec = recentColors();
+  // as in the colour window of the layers: applied palette (or the colours of the layers), then
+  // the recently used colours; a click applies the colour
+  const cur = String(inp.value).toLowerCase();
+  const row = (cols, empty) => cols.length
+    ? `<div class="sws">${cols.map(c => `<button type="button" data-c="${c}" class="${c.toLowerCase() === cur ? "cur" : ""}" style="background:${c}" title="${c}"></button>`).join("")}</div>`
+    : `<div class="cpnone">${empty}</div>`;
+  const pal = palDef(PAL_LAST || PAL_CUR);
+  const inUse = LAST ? [...new Set(LAST.layers.filter(isPaint).map(x => x.color.toLowerCase()))] : [];
   pop.innerHTML = `<strong>${escHtml(lbl)}</strong>
-    ${rec.length ? `<h4>Dernières couleurs utilisées</h4><div class="sws">${rec.map(c => `<button type="button" data-c="${c}" style="background:${c}" title="${c}"></button>`).join("")}</div>` : ""}
-    <h4>Couleur</h4>${pickerHtml("OK")}`;
+    ${pal ? `<h4>Palette « ${escHtml(pal[0])} »</h4>${row([...new Set(pal[1].map(c => c.toLowerCase()))], "—")}`
+      : inUse.length ? `<h4>Couleurs des couches</h4>${row(inUse, "—")}` : ""}
+    <h4>Dernières couleurs utilisées</h4>${row(recentColors(), "Aucune pour l'instant")}
+    <h4>Couleur personnalisée</h4>${pickerHtml("OK")}`;
   setupPicker(pop, /^#[0-9a-f]{6}$/i.test(inp.value) ? inp.value : "#888888");
   const r = inp.getBoundingClientRect(), w = 236;
   pop.hidden = false;
@@ -8760,10 +8785,9 @@ function setupPickPop() {
   pop.onclick = e => {
     const b = e.target.closest("button");
     if (!b || !PICK_TARGET) return;
-    if (b.dataset.c) { PICK.set(b.dataset.c); return; }
     if (b.dataset.act === "eyedrop") { startEyedrop(); return; }
-    if (b.dataset.act === "apply") {
-      const inp = PICK_TARGET, hex = PICK.hex();
+    if (b.dataset.c || b.dataset.act === "apply") {
+      const inp = PICK_TARGET, hex = b.dataset.c ? b.dataset.c.toLowerCase() : PICK.hex();
       closePickPop();
       if (hex !== inp.value.toLowerCase()) {
         inp.value = hex;
