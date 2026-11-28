@@ -1,4 +1,5 @@
-"""Minimal PDF writer (no dependency): A4 pages with text, filled rectangles, lines and JPEG images.
+"""Minimal PDF writer (no dependency): pages (A4 by default) with text, filled rectangles, lines,
+JPEG images and vector paths.
 
 Coordinates are in mm from the page's top-left corner. Text uses the standard Helvetica fonts with
 WinAnsi encoding (Western European accents); characters outside cp1252 are replaced by "?".
@@ -47,20 +48,22 @@ def _rgb(hex_color: str) -> str:
 
 
 class Pdf:
-    def __init__(self):
+    def __init__(self, size: tuple[float, float] | None = A4):
         self.pages: list[list[bytes]] = []
+        self.sizes: list[tuple[float, float]] = []        # (width, height) mm of each page
         self.images: list[tuple[bytes, int, int]] = []   # JPEG data, width, height (px)
-        self.add_page()
+        if size:
+            self.add_page(size)
 
-    def add_page(self):
+    def add_page(self, size: tuple[float, float] = A4):
         self.pages.append([])
+        self.sizes.append((float(size[0]), float(size[1])))
 
     def _op(self, s: str | bytes):
         self.pages[-1].append(s.encode("latin-1") if isinstance(s, str) else s)
 
-    @staticmethod
-    def _y(y_mm: float) -> float:
-        return (A4[1] - y_mm) * PT
+    def _y(self, y_mm: float) -> float:
+        return (self.sizes[-1][1] - y_mm) * PT
 
     def text(self, x: float, y: float, s: str, size: float = 10, bold: bool = False, color: str = "#000000",
              mono: bool = False):
@@ -80,9 +83,35 @@ class Pdf:
         ops.append(f"{x * PT:.2f} {self._y(y + h):.2f} {w * PT:.2f} {h * PT:.2f} re {paint}")
         self._op(" ".join(ops))
 
-    def line(self, x0: float, y0: float, x1: float, y1: float, color: str = "#999999", line_w: float = 0.2):
-        self._op(f"[] 0 d {line_w * PT:.2f} w {_rgb(color)} RG {x0 * PT:.2f} {self._y(y0):.2f} m "
-                 f"{x1 * PT:.2f} {self._y(y1):.2f} l S")
+    def line(self, x0: float, y0: float, x1: float, y1: float, color: str = "#999999", line_w: float = 0.2,
+             dash: bool = False):
+        self._op(f"{'[2 1.5] 0 d' if dash else '[] 0 d'} {line_w * PT:.2f} w {_rgb(color)} RG "
+                 f"{x0 * PT:.2f} {self._y(y0):.2f} m {x1 * PT:.2f} {self._y(y1):.2f} l S")
+
+    def begin_mm(self, origin: tuple[float, float], clip: tuple[float, float, float, float] | None = None):
+        """Starts drawing in mm with y downwards and (0, 0) at `origin` (page mm), optionally clipped
+        to the page rectangle `clip` (x, y, w, h mm): `path` then takes coordinates (and line
+        widths) in that frame. Ended by `end`."""
+        ops = ["q"]
+        if clip:
+            x, y, w, h = clip
+            ops.append(f"{x * PT:.2f} {self._y(y + h):.2f} {w * PT:.2f} {h * PT:.2f} re W n")
+        ops.append(f"{PT:.6f} 0 0 {-PT:.6f} {origin[0] * PT:.3f} {self._y(origin[1]):.3f} cm")
+        self._op(" ".join(ops))
+
+    def end(self):
+        self._op("Q")
+
+    def path(self, ops: bytes, fill: str | None = None, stroke: str | None = None, line_w: float = 0.2,
+             dash: bool = False):
+        """Path `ops` (PDF path operators, in the frame of `begin_mm`); filled with the even-odd rule."""
+        paint = "B*" if fill and stroke else ("f*" if fill else "S")
+        head = [f"{line_w:.3f} w 1 j 1 J", "[1 0.8] 0 d" if dash else "[] 0 d"]
+        if fill:
+            head.append(f"{_rgb(fill)} rg")
+        if stroke:
+            head.append(f"{_rgb(stroke)} RG")
+        self._op(" ".join(head).encode() + b"\n" + ops + b"\n" + paint.encode())
 
     def image(self, jpeg: bytes, px_w: int, px_h: int, x: float, y: float, w: float, h: float):
         self.images.append((jpeg, px_w, px_h))
@@ -109,10 +138,10 @@ class Pdf:
         res = add(f"<< /Font << /F1 {f1} 0 R /F2 {f2} 0 R /F3 {f3} 0 R >> /XObject << {xobj} >> >>".encode())
         pages_id = len(objs) + 1 + 2 * len(self.pages)        # reserved after the page objects
         kids = []
-        for ops in self.pages:
+        for ops, (pw, ph) in zip(self.pages, self.sizes):
             content = add(stream("/Filter /FlateDecode", zlib.compress(b"\n".join(ops))))
-            kids.append(add(f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {A4[0] * PT:.2f} "
-                            f"{A4[1] * PT:.2f}] /Resources {res} 0 R /Contents {content} 0 R >>".encode()))
+            kids.append(add(f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {pw * PT:.2f} "
+                            f"{ph * PT:.2f}] /Resources {res} 0 R /Contents {content} 0 R >>".encode()))
         add(f"<< /Type /Pages /Kids [{' '.join(f'{k} 0 R' for k in kids)}] /Count {len(kids)} >>".encode())
         catalog = add(f"<< /Type /Catalog /Pages {pages_id} 0 R >>".encode())
 

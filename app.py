@@ -999,6 +999,13 @@ def req_lang(v) -> str:
     return "fr" if v == "fr" else "en"
 
 
+def ui_pdf(ui) -> str:
+    """PDF of the layers asked in an interface state ("" when none, or saved before the option)."""
+    values = ui.get("values") if isinstance(ui, dict) else None
+    v = values.get("pdf_layers") if isinstance(values, dict) else None
+    return v if isinstance(v, str) else ""
+
+
 @app.get("/api/export/<sid>")
 def api_export(sid):
     sess = SESSIONS.get(sid)
@@ -1011,6 +1018,7 @@ def api_export(sid):
     folder = projects.folder_files(d) if d and d.is_dir() else None
     data = export_zip(sess["result"], sess.get("material"), name, lang=req_lang(request.args.get("lang")),
                       original=(sess.get("raw"), sess.get("ext", ".png")), folder=folder,
+                      pdf=request.args.get("pdf") or ui_pdf(sess.get("ui")),
                       extra={"snapshot": sess.get("snap")} if folder else None, **project_args(sess))
     return send_file(io.BytesIO(data), mimetype="application/zip", as_attachment=True,
                      download_name=name.replace(" ", "_") + ".zip")
@@ -1449,7 +1457,7 @@ def api_snapshot_export(name, snap):
                 return r
         pname = project_name(out.get("project_name"), sess["name"])
         data = export_zip(sess["result"], sess.get("material"), pname, lang=req_lang(request.args.get("lang")),
-                          original=(sess.get("raw"), sess.get("ext", ".png")),
+                          original=(sess.get("raw"), sess.get("ext", ".png")), pdf=ui_pdf(sess.get("ui")),
                           folder=projects.folder_files(d, only=snap), extra={"snapshot": snap},
                           **project_args(sess))
     finally:

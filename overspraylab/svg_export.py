@@ -65,6 +65,12 @@ _FR = {
     "Spray the layers in order, from the first to the last; let each coat dry before laying the next stencil.":
         "Pulvérisez les couches dans l'ordre, de la première à la dernière ; laissez sécher chaque passe avant de poser le pochoir suivant.",
     "Simulated render": "Rendu simulé",
+    # PDF of the layers (hand cutting)
+    "actual_size": "taille_reelle", "page": "page", "row": "rangée", "column": "colonne",
+    "Print at 100 % (actual size) and check the 50 mm bar with a ruler.":
+        "Imprimez à 100 % (taille réelle) et vérifiez la barre de 50 mm à la règle.",
+    "Grey: cut out. Dotted line: sheet edge (not cut).": "Gris : à évider. Pointillé : bord de la feuille (non découpé).",
+    "Grey: cut out.": "Gris : à évider.",
 }
 _CORNERS_EN = {"haut-gauche": "top-left", "haut-droite": "top-right", "bas-gauche": "bottom-left", "bas-droite": "bottom-right"}
 
@@ -103,7 +109,15 @@ CORNER_DEG = 55  # beyond this change of direction, the vertex stays a sharp cor
 
 
 def path_d(pts: np.ndarray, smooth: bool, tol_mm: float = 0.12) -> str:
-    """Closed outline -> SVG path.
+    """Closed outline -> SVG path (see `path_segs`)."""
+    fmt = {"M": lambda x, y: f"M{_f(x)},{_f(y)}", "L": lambda x, y: f"L{_f(x)},{_f(y)}",
+           "C": lambda x1, y1, x2, y2, x, y: f"C{_f(x1)},{_f(y1)} {_f(x2)},{_f(y2)} {_f(x)},{_f(y)}"}
+    return " ".join(fmt[s[0]](*s[1:]) for s in path_segs(pts, smooth, tol_mm)) + " Z"
+
+
+def path_segs(pts: np.ndarray, smooth: bool, tol_mm: float = 0.12) -> list[tuple]:
+    """Closed outline -> segments ("M", x, y), ("L", x, y), ("C", x1, y1, x2, y2, x, y) (closed
+    after the last one), shared by the SVG and the PDF exports.
 
     Smoothing: the tangent at each vertex follows (next - previous); handles are limited to a third
     of the current segment AND so that the curve never strays more than ~1.5 x the tolerance from
@@ -113,7 +127,7 @@ def path_d(pts: np.ndarray, smooth: bool, tol_mm: float = 0.12) -> str:
     pts = np.asarray(pts, np.float64)
     n = len(pts)
     if not smooth or n < 4:
-        return "M" + " L".join(f"{_f(x)},{_f(y)}" for x, y in pts) + " Z"
+        return [("M" if i == 0 else "L", x, y) for i, (x, y) in enumerate(pts)]
     prev = pts - np.roll(pts, 1, axis=0)
     nxt = np.roll(pts, -1, axis=0) - pts
     lp = np.linalg.norm(prev, axis=1) + 1e-9
@@ -123,7 +137,7 @@ def path_d(pts: np.ndarray, smooth: bool, tol_mm: float = 0.12) -> str:
     tang = prev / lp[:, None] + nxt / ln[:, None]
     tang /= (np.linalg.norm(tang, axis=1) + 1e-9)[:, None]
     tang[corner] = 0
-    parts = [f"M{_f(pts[0][0])},{_f(pts[0][1])}"]
+    parts = [("M", pts[0][0], pts[0][1])]
     for i in range(n):
         j = (i + 1) % n
         seg = ln[i]
@@ -135,10 +149,10 @@ def path_d(pts: np.ndarray, smooth: bool, tol_mm: float = 0.12) -> str:
         c1 = pts[i] + tang[i] * h[0]
         c2 = pts[j] - tang[j] * h[1]
         if corner[i] and corner[j]:
-            parts.append(f"L{_f(pts[j][0])},{_f(pts[j][1])}")
+            parts.append(("L", pts[j][0], pts[j][1]))
         else:
-            parts.append(f"C{_f(c1[0])},{_f(c1[1])} {_f(c2[0])},{_f(c2[1])} {_f(pts[j][0])},{_f(pts[j][1])}")
-    return " ".join(parts) + " Z"
+            parts.append(("C", c1[0], c1[1], c2[0], c2[1], pts[j][0], pts[j][1]))
+    return parts
 
 
 def _marks(res: Result, layer_index: int) -> list[str]:
@@ -572,6 +586,147 @@ def sheet_pdf(res: Result, name: str) -> bytes:
     return pdf.output()
 
 
+# ---------------------------------------------------------------- PDF of the layers (hand cutting)
+# Each stencil printed at actual size, to be cut with a craft knife: openings and registration
+# windows in grey (what is cut out) with a black outline, sheet edge, a 50 mm bar to check the
+# print scale. "a4": tiled on A4 pages (shared strip, assembly lines); "full": one page as large
+# as the sheet (large-format printer, or the "poster" printing of a PDF reader).
+PDF_MODES = {"a4": ("a4",), "full": ("full",), "both": ("a4", "full")}
+A4_MARGINS = (10.0, 13.0, 10.0, 12.0)     # left, top, right, bottom mm (title, scale bar)
+A4_OVERLAP = 10.0                         # strip printed on both neighbouring pages (glued)
+OPENING_FILL = "#c8c8c8"
+
+
+def _pdf_ops(segs: list[tuple]) -> bytes:
+    """Segments of `path_segs` -> closed PDF subpath."""
+    out = []
+    for s in segs:
+        out.append(f"{_f(s[1])} {_f(s[2])} {'m' if s[0] == 'M' else 'l'}" if s[0] in "ML"
+                   else " ".join(_f(v) for v in s[1:]) + " c")
+    return (" ".join(out) + " h").encode()
+
+
+def _cut_shapes(res: Result, L) -> list[tuple[tuple, bytes]]:
+    """What is cut out of a stencil (openings, registration windows): (bbox, PDF subpath), sheet mm."""
+    p = res.params
+    out = []
+    for pts in L.paths:
+        a = np.asarray(pts, np.float64)
+        if len(a) >= 3:
+            out.append(((a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max()),
+                        _pdf_ops(path_segs(a, p.smooth_curves, p.tolerance_mm))))
+    shapes, _ = registration_shapes(res, L.index)
+    k = 0.5522847498                              # Bézier approximation of a quarter circle
+    for sh in shapes:
+        if sh["type"] == "poly":
+            a = np.asarray(sh["pts"], np.float64)
+            out.append(((a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max()),
+                        _pdf_ops([("M" if i == 0 else "L", x, y) for i, (x, y) in enumerate(a)])))
+        else:
+            cx, cy, r = sh["cx"], sh["cy"], sh["r"]
+            c = k * r
+            out.append(((cx - r, cy - r, cx + r, cy + r), _pdf_ops([
+                ("M", cx + r, cy), ("C", cx + r, cy + c, cx + c, cy + r, cx, cy + r),
+                ("C", cx - c, cy + r, cx - r, cy + c, cx - r, cy), ("C", cx - r, cy - c, cx - c, cy - r, cx, cy - r),
+                ("C", cx + c, cy - r, cx + r, cy - c, cx + r, cy)])))
+    return out
+
+
+def _draw_stencil(pdf: Pdf, res: Result, shapes: list, origin: tuple, clip: tuple, view: tuple):
+    """The stencil, sheet (0, 0) at `origin` (page mm), clipped to `clip`; only the shapes that
+    meet `view` (sheet mm) are written."""
+    W, H = res.sheet_mm
+    x0, y0, x1, y1 = view
+    pdf.begin_mm(origin, clip)
+    sel = [o for (a, b, c, d), o in shapes if c >= x0 - 1 and a <= x1 + 1 and d >= y0 - 1 and b <= y1 + 1]
+    if sel:
+        pdf.path(b"\n".join(sel), fill=OPENING_FILL, stroke="#000000", line_w=0.15)
+    # sheet edge: solid when it is a cut line of the stencil, dotted otherwise
+    pdf.path(f"0 0 {_f(W)} {_f(H)} re".encode(), stroke="#000000", line_w=0.15, dash=not res.params.sheet_outline)
+    pdf.end()
+
+
+def _scale_bar(pdf: Pdf, x: float, y: float, sheet_cut: bool):
+    """50 mm bar (ticks every 10 mm) to check that the page was printed at actual size."""
+    pdf.line(x, y, x + 50, y, color="#000000", line_w=0.3)
+    for i in range(6):
+        t = 1.8 if i in (0, 5) else 1.0
+        pdf.line(x + 10 * i, y - t, x + 10 * i, y + t, color="#000000", line_w=0.3)
+    pdf.text(x + 53, y + 1.2, "50 mm", 7.5, bold=True)
+    pdf.text(x + 66, y + 1.2, T("Grey: cut out.") if sheet_cut else T("Grey: cut out. Dotted line: sheet edge (not cut)."),
+             7, color="#555555")
+
+
+def _layer_title(res: Result, L) -> str:
+    if L.kind == "primer":
+        return T("Primer")
+    return f"{T('Layer')} {L.index}/{_count(res)}" + (f" ({T('outline')})" if L.kind == "outline" else "")
+
+
+def _pdf_header(pdf: Pdf, page_w: float, ml: float, mr: float, res: Result, L, name: str, where: str,
+                note: bool):
+    """Title and colour of the stencil; `note`: printing instruction under the title (not on the A4
+    pages, which keep only their title)."""
+    hx = bgr_hex(L.color)
+    pdf.rect(page_w - mr - 7, 3, 7, 7, fill=hx, stroke="#666666", line_w=0.2)
+    pdf.text(page_w - mr - 9 - text_width(hx, 8), 8, hx, 8, mono=True)
+    pdf.text(ml, 7, " - ".join(s for s in (name, _layer_title(res, L), where) if s), 9.5, bold=True)
+    if note:
+        pdf.text(ml, 11.5, T("Print at 100 % (actual size) and check the 50 mm bar with a ruler."), 7, color="#444444")
+
+
+def layer_pdf(res: Result, L, name: str, mode: str) -> bytes:
+    """PDF of one stencil at actual size: tiled on A4 pages ("a4") or one page as large as the
+    sheet ("full"). Call within the export language (`_LANG`)."""
+    W, H = res.sheet_mm
+    shapes = _cut_shapes(res, L)
+    if mode == "full":
+        ml, mt, mr, mb = 10.0, 16.0, 10.0, 10.0
+        size = (W + ml + mr, H + mt + mb)
+        pdf = Pdf(size)
+        _pdf_header(pdf, size[0], ml, mr, res, L, name, "", True)
+        _draw_stencil(pdf, res, shapes, (ml, mt), (ml - 0.3, mt - 0.3, W + 0.6, H + 0.6), (0, 0, W, H))
+        _scale_bar(pdf, ml, size[1] - 5, res.params.sheet_outline)
+        return pdf.output()
+    ml, mt, mr, mb = A4_MARGINS
+    ov = A4_OVERLAP
+    best = None
+    for size in ((210.0, 297.0), (297.0, 210.0)):  # orientation needing the fewest pages
+        uw, uh = size[0] - ml - mr, size[1] - mt - mb
+        count = lambda length, u: 1 if length <= u + 1e-6 else math.ceil((length - ov) / (u - ov) - 1e-9)
+        cols, rows = count(W, uw), count(H, uh)
+        if best is None or cols * rows < best[0]:
+            best = (cols * rows, size, uw, uh, cols, rows)
+    total, size, uw, uh, cols, rows = best
+    pdf = Pdf(None)
+    for r in range(rows):
+        for c in range(cols):
+            sx, sy = c * (uw - ov), r * (uh - ov)
+            tw, th = min(uw, W - sx), min(uh, H - sy)
+            num = r * cols + c + 1
+            pdf.add_page(size)
+            where = (f"{T('page')} {num}/{total} ({T('row')} {r + 1}, {T('column')} {c + 1})"
+                     if total > 1 else "")
+            _pdf_header(pdf, size[0], ml, mr, res, L, name, where, False)
+            _draw_stencil(pdf, res, shapes, (ml - sx, mt - sy), (ml - 0.3, mt - 0.3, tw + 0.6, th + 0.6),
+                          (sx, sy, sx + tw, sy + th))
+            blue = "#1565c0"            # assembly lines: blue, apart from the black sheet edge
+            if c > 0:                   # cut along this edge, laid on the left page's dotted line
+                pdf.line(ml, mt - 4, ml, mt + th + 4, color=blue, line_w=0.25)
+            if r > 0:
+                pdf.line(ml - 4, mt, ml + tw + 4, mt, color=blue, line_w=0.25)
+            if c < cols - 1:            # where the right page's edge goes
+                x = ml + uw - ov
+                pdf.line(x, mt, x, mt + th, color=blue, line_w=0.25, dash=True)
+                pdf.text(x + 1.5, mt + th / 2, f"{T('page')} {num + 1}", 7, color=blue)
+            if r < rows - 1:
+                y = mt + uh - ov
+                pdf.line(ml, y, ml + tw, y, color=blue, line_w=0.25, dash=True)
+                pdf.text(ml + tw / 2 - 6, y + 5.5, f"{T('page')} {num + cols}", 7, color=blue)
+            _scale_bar(pdf, ml, size[1] - 6, res.params.sheet_outline)
+    return pdf.output()
+
+
 PROJECT_VERSION = 1
 
 
@@ -646,11 +801,12 @@ def project_files(res: Result, material: dict | None, name: str = "stencil",
 
 
 def export_zip(res: Result, material: dict | None, name: str = "stencil", lang: str = "en",
-               folder: dict | None = None, **project) -> bytes:
+               folder: dict | None = None, pdf: str = "", **project) -> bytes:
     """Zip of the stencils + reloadable project (original image, masks, interface settings; see
     `project_files` for the keyword arguments). `name`: project name (titles of the sheets; the zip
     is named after it, the files inside have no prefix). `folder`: {path: bytes} of the project
-    folder (snapshots), stored under "projet/".
+    folder (snapshots), stored under "projet/". `pdf`: PDF of each stencil at actual size in a
+    "pdf/" folder, a key of `PDF_MODES` ("" = none).
 
     The JSON keys of infos.json are a file format and stay unchanged whatever the language
     (projects reopen in both languages); only human-readable text and file names are translated.
@@ -664,8 +820,11 @@ def export_zip(res: Result, material: dict | None, name: str = "stencil", lang: 
             n = _count(res)
             for L in res.layers:
                 kind = T("_" + L.kind) if L.kind in ("outline", "primer") else ""
-                z.writestr(f"{T('layer')}{L.index:02d}_{T('of')}{n:02d}{kind}_{bgr_hex(L.color)[1:]}.svg",
-                           layer_svg(res, L, material))
+                base = f"{T('layer')}{L.index:02d}_{T('of')}{n:02d}{kind}_{bgr_hex(L.color)[1:]}"
+                z.writestr(f"{base}.svg", layer_svg(res, L, material))
+                for mode in PDF_MODES.get(pdf, ()):
+                    z.writestr(f"pdf/{base}_{'A4' if mode == 'a4' else T('actual_size')}.pdf",
+                               layer_pdf(res, L, name, mode))
             z.writestr(f"{T('overview')}.svg", overview_svg(res))
             z.writestr("inkscape.svg", inkscape_svg(res, material))
             z.writestr("silhouette.svg", silhouette_svg(res, material))

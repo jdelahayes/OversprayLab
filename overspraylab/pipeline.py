@@ -240,7 +240,7 @@ class Params:
     sheet_border_mm: float = 20.0
     reg_dims: bool = True          # ruler dimensions of the crosses (sheet inside the support)
     sheet_outline: bool = False
-    machine_max_mm: float = 305.0  # usable cutting width of the machine
+    machine_max_mm: float = 305.0  # usable cutting width of the machine (0 = cut by hand: no limit)
     mat_w_mm: float = 304.8        # cutting mat (0 = no mat: only the width matters)
     mat_h_mm: float = 304.8
     mat_orient: str = "portrait"   # portrait = feed direction into the machine; landscape = mat turned a quarter turn
@@ -497,6 +497,8 @@ def resolve_layout(p: Params, img_shape) -> tuple[Layout, list[str]]:
                    if p.sheet_mode == "around" else "réduisez la bordure ou la taille du motif")
             warnings.append(f"La feuille ({sheet_w:.0f} × {sheet_h:.0f} mm) dépasse le {mat} : {fix}, "
                             f"choisissez un tapis plus grand ou découpez en plusieurs morceaux.")
+    elif p.machine_max_mm <= 0:            # cut by hand: no cutting width
+        pass
     elif min(sheet_w, sheet_h) > p.machine_max_mm:
         warnings.append(f"La feuille ({sheet_w:.0f} × {sheet_h:.0f} mm) est plus large que la largeur de coupe "
                         f"de la machine ({p.machine_max_mm:.0f} mm), même tournée : il faudra la découper en plusieurs morceaux.")

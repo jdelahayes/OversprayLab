@@ -653,6 +653,12 @@ try {
     "Machine de découpe": "Cutting machine", "Silhouette Cameo 4 (largeur de coupe 305 mm)": "Silhouette Cameo 4 (305 mm cutting width)",
     "Silhouette Cameo 5 (largeur de coupe 305 mm)": "Silhouette Cameo 5 (305 mm cutting width)",
     "Silhouette Cameo Pro (largeur de coupe 610 mm)": "Silhouette Cameo Pro (610 mm cutting width)", "Autre machine": "Other machine",
+    "Découpe manuelle (cutter)": "Hand cutting (craft knife)", "Découpe manuelle": "Hand cutting",
+    "PDF des couches": "Layer PDFs", "A4 en mosaïque": "Tiled A4", "Taille réelle": "Actual size",
+    "A4 et taille réelle": "A4 and actual size",
+    "PDF A4": "A4 PDF", "PDF taille réelle": "Actual-size PDF", "PDF A4 + taille réelle": "A4 + actual-size PDF",
+    "Ajoute à l'export un PDF par pochoir, à imprimer à taille réelle pour le découper au cutter : en pages A4 à assembler (bande commune, traits d'assemblage), sur une seule page à la taille de la feuille (imprimeur, traceur, impression « poster » du lecteur PDF), ou les deux.":
+      "Adds one PDF per stencil to the export, to print at actual size and cut with a craft knife: on A4 pages to assemble (shared strip, assembly lines), on a single page as large as the sheet (print shop, plotter, \"poster\" printing of the PDF reader), or both.",
     "Largeur de coupe (mm)": "Cutting width (mm)", "Tapis de découpe": "Cutting mat",
     "Tapis standard 12 × 12″ (304,8 × 304,8 mm)": "Standard mat 12 × 12″ (304.8 × 304.8 mm)", "Tapis long 12 × 24″ (304,8 × 609,6 mm)": "Long mat 12 × 24″ (304.8 × 609.6 mm)",
     "Tapis Cameo Pro 24 × 24″ (609,6 × 609,6 mm)": "Cameo Pro mat 24 × 24″ (609.6 × 609.6 mm)", "Sans tapis (matière en rouleau)": "No mat (roll material)",
@@ -1195,7 +1201,8 @@ try {
     "Marge de la feuille autour du support : elle porte les repères de calage et le numéro de couche.": "Sheet margin around the support: it carries the registration marks and the layer number.",
     "Bordure de matière autour du motif (feuille dans le support) : elle protège le support et porte les croix.": "Material border around the design (sheet inside the support): it protects the support and carries the crosses.",
     "Affiche les cotes à la règle pour tracer les croix de calage sur le support (feuille posée dans le support).": "Shows ruler dimensions to draw the registration crosses on the support (sheet laid inside the support).",
-    "Machine de découpe : fixe la largeur de coupe et les tapis utilisables.": "Cutting machine: sets the cutting width and the usable mats.",
+    "Machine de découpe : fixe la largeur de coupe et les tapis utilisables. Découpe manuelle : pochoir découpé à la main au cutter, sans largeur de coupe ni tapis à respecter.":
+      "Cutting machine: sets the cutting width and the usable mats. Hand cutting: stencil cut by hand with a craft knife, no cutting width or mat to respect.",
     "Largeur de coupe maximale de la machine, en mm (utile surtout sans tapis, matière en rouleau).": "Maximum cutting width of the machine, in mm (mostly useful without a mat, roll material).",
     "Tapis de découpe utilisé : vérifie que la feuille tient dessus et l'affiche dans la mise en page.": "Cutting mat used: checks that the sheet fits on it and shows it in the layout.",
     "Largeur du tapis, en mm (sens d'entrée dans la machine).": "Mat width, in mm (feed direction into the machine).", "Longueur du tapis, en mm.": "Mat length, in mm.",
@@ -1576,8 +1583,8 @@ try {
     [/^Traits dans les couches : aucun détail clé ajouté( dans les zones peintes du masque)?\. Augmentez la sensibilité \(actuellement (\d+)\) ou réduisez la longueur mini d'un trait\.$/,
       (m, z, s) => `Lines in the layers: no key detail added${z ? " in the painted areas of the mask" : ""}. Increase the sensitivity (currently ${s}) or reduce the minimum line length.`],
     [/^Image ajustée au support : (\d+) × (\d+) mm$/, (m, a, b) => `Image fitted to the support: ${a} × ${b} mm`],
-    [/^Image ajustée (au tapis|à la feuille|à la largeur de coupe), bordure comprise : (\d+) × (\d+) mm(.*)$/,
-      (m, w, a, b, x) => `Image fitted to the ${{ "au tapis": "mat", "à la feuille": "sheet", "à la largeur de coupe": "cutting width" }[w]}, border included: ${a} × ${b} mm${
+    [/^Image ajustée (au tapis|à la feuille|à la largeur de coupe|au support), bordure comprise : (\d+) × (\d+) mm(.*)$/,
+      (m, w, a, b, x) => `Image fitted to the ${{ "au tapis": "mat", "à la feuille": "sheet", "à la largeur de coupe": "cutting width", "au support": "support" }[w]}, border included: ${a} × ${b} mm${
         x.replace(" (feuille tournée d'un quart de tour)", " (sheet turned a quarter turn)").replace(/ \(tapis passé en (paysage|portrait)\)/, (q, o) => ` (mat switched to ${o === "paysage" ? "landscape" : "portrait"})`)}`],
     [/^Projet ouvert : (.+)$/, (m, f) => `Project opened: ${f}`], [/^Serveur injoignable : (.+)$/, (m, e) => `Server unreachable: ${e}`],
     [/^(.+) \(projet\)$/, (m, f) => `${f} (project)`],

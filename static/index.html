@@ -1486,6 +1486,7 @@
       <option value="cameo5">Silhouette Cameo 5 (largeur de coupe 305 mm)</option>
       <option value="pro">Silhouette Cameo Pro (largeur de coupe 610 mm)</option>
       <option value="custom">Autre machine</option>
+      <option value="hand">Découpe manuelle (cutter)</option>
     </select>
     <div id="rowMachineW" hidden><label class="row" id="machineWLabel">Largeur de coupe (mm) <input type="number" id="machine_max_mm" value="305" min="100" max="2000" step="1"></label></div>
     <div class="nameform" hidden>
@@ -1529,6 +1530,14 @@
     </div>
     <p class="hint keep" id="matHint"></p>
     </div>
+    <label class="row sel" for="pdf_layers">PDF des couches
+      <select id="pdf_layers">
+        <option value="none">Aucun</option>
+        <option value="a4">A4 en mosaïque</option>
+        <option value="full">Taille réelle</option>
+        <option value="both">A4 et taille réelle</option>
+      </select>
+    </label>
   </fieldset>
 
   <fieldset>
@@ -1953,7 +1962,9 @@ function syncPresetFromSize() {
 // Preset -> dimensions; "No mat" sends 0 × 0 (the engine then only checks the width).
 // ---------------- Cutting machine ----------------
 const MACHINES = { cameo4: 305, cameo5: 305, pro: 610 };
-function machineWidth(v) {         // cutting width of a list entry (★ included), or undefined ("custom")
+// "hand": stencil cut with a craft knife, no machine: neither cutting width nor mat to respect
+function handCut() { return $("machine").value === "hand"; }
+function machineWidth(v) {         // cutting width of a list entry (★ included), or undefined ("custom", "hand")
   if (v.startsWith("user:")) { const m = (UP.machine || {})[v.slice(5)]; return m ? +m.machine_max_mm : undefined; }
   return MACHINES[v];
 }
@@ -2012,6 +2023,10 @@ function syncMat() {
   // cutting width: editable only for another (or a ★) machine; only useful without a mat (roll)
   $("rowMachineW").hidden = !custom;
   $("machine_max_mm").disabled = !custom;
+  // cut by hand: no mat, no machine to save as ★
+  const hand = mach === "hand";
+  $("cutMatBar").hidden = $("optMat").hidden = $("machBar").querySelector(".picons").hidden = hand;
+  if (hand) { $("machBar").querySelector(".nameform").hidden = true; return; }
   // mats wider than the machine: not offered
   [...$("mat_preset").options].forEach(o => {
     const s = matSize(o.value);
@@ -2041,7 +2056,7 @@ function syncMat() {
 }
 function cutMat() {             // current mat (mm) or null ("No mat")
   const v = $("mat_preset").value;
-  if (v === "none") return null;
+  if (v === "none" || handCut()) return null;
   const pw = val("mat_w_mm"), ph = val("mat_h_mm");      // physical dimensions (width = machine direction)
   if (!(pw > 0 && ph > 0)) return null;
   const land = $("mat_orient").value === "landscape";
@@ -2118,8 +2133,9 @@ function syncStock() {
     (tooBig ? ". La feuille est plus grande que le tapis : recoupez-la." : "");
   updateWarnings();
 }
-function matParams(p) {           // "No mat": no mat check
-  if ($("mat_preset").value === "none") { p.mat_w_mm = 0; p.mat_h_mm = 0; }
+function matParams(p) {           // "No mat": no mat check; cut by hand: no width check either
+  if ($("mat_preset").value === "none" || handCut()) { p.mat_w_mm = 0; p.mat_h_mm = 0; }
+  if (handCut()) p.machine_max_mm = 0;
   return p;
 }
 function val(id) { const e = $(id); return e.type === "checkbox" ? e.checked : (e.type === "number" || e.type === "range") ? parseFloat(e.value) : e.value; }
@@ -2579,6 +2595,7 @@ function fitToStencil() {
   let boxes, what;
   const mat = cutMat();
   if (mat) { boxes = [[mat.w, mat.h, false], [mat.h, mat.w, true]]; what = "au tapis"; }
+  else if (handCut()) { boxes = [[1e5, 1e5, false]]; what = "au support"; }
   else { const mw = val("machine_max_mm"); boxes = [[mw, 1e5, false], [1e5, mw, true]]; what = "à la largeur de coupe"; }
   let best = null;
   for (const [BW, BH, swap] of boxes) {
@@ -2988,7 +3005,7 @@ let DEFAULTS = null;   // interface state before the last settings are restored 
 function collectSettings(all) {
   const s = {};
   PARAMS.filter(k => all || !NOT_REMEMBERED.has(k)).forEach(k => s[k] = val(k));
-  ["material", "support_preset", "orientation", "align_margin_mm", "keep_ratio", "preview_sim", "preview_nobridges", "show_support", "show_mat", "mat_preset", "machine", "auto_calc", "show_stock", "show_reg", "stock_preset", "stock_orient", "stock_w_mm", "stock_h_mm"].forEach(k => s[k] = val(k));
+  ["material", "support_preset", "orientation", "align_margin_mm", "keep_ratio", "preview_sim", "preview_nobridges", "show_support", "show_mat", "mat_preset", "machine", "pdf_layers", "auto_calc", "show_stock", "show_reg", "stock_preset", "stock_orient", "stock_w_mm", "stock_h_mm"].forEach(k => s[k] = val(k));
   return s;
 }
 function rememberSettings() {
@@ -3125,7 +3142,9 @@ const SECTION_SUMMARY = {
   },
   "Machine de découpe": () => {
     const m = $("machine").selectedOptions[0], mat = cutMat();
-    return [m ? m.text.split(" (")[0].replace(/^Silhouette /, "") : "", mat ? mat.label : "Rouleau"].filter(Boolean).join(" · ");
+    const pdf = { a4: "PDF A4", full: "PDF taille réelle", both: "PDF A4 + taille réelle" }[$("pdf_layers").value] || "";
+    if (handCut()) return ["Découpe manuelle", pdf].filter(Boolean).join(" · ");
+    return [m ? m.text.split(" (")[0].replace(/^Silhouette /, "") : "", mat ? mat.label : "Rouleau", pdf].filter(Boolean).join(" · ");
   },
   "Matériau & découpe": () => `${$("material").selectedOptions[0] ? $("material").selectedOptions[0].text : ""} · ${val("reg_corners")} coins · ${{ equerre: "équerres", croix: "croix", rond: "trous" }[val("reg_shape")] || ""}`,
   "Vectorisation & aperçu": () => `tol. ${val("tolerance_mm")} mm`,
@@ -3241,7 +3260,8 @@ const TIPS = {
   margin_mm: "Marge de la feuille autour du support : elle porte les repères de calage et le numéro de couche.",
   sheet_border_mm: "Bordure de matière autour du motif (feuille dans le support) : elle protège le support et porte les croix.",
   reg_dims: "Affiche les cotes à la règle pour tracer les croix de calage sur le support (feuille posée dans le support).",
-  machine: "Machine de découpe : fixe la largeur de coupe et les tapis utilisables.",
+  pdf_layers: "Ajoute à l'export un PDF par pochoir, à imprimer à taille réelle pour le découper au cutter : en pages A4 à assembler (bande commune, traits d'assemblage), sur une seule page à la taille de la feuille (imprimeur, traceur, impression « poster » du lecteur PDF), ou les deux.",
+  machine: "Machine de découpe : fixe la largeur de coupe et les tapis utilisables. Découpe manuelle : pochoir découpé à la main au cutter, sans largeur de coupe ni tapis à respecter.",
   stock_preset: "Format de la feuille de matière dans laquelle le pochoir est découpé : sert uniquement à vérifier que le pochoir y tient en entier (il ne change pas le pochoir).",
   stock_orient: "Portrait ou paysage : intervertit la largeur et la hauteur de la feuille de matière.",
   stock_w_mm: "Largeur de la feuille de matière, en mm.",
@@ -4122,6 +4142,8 @@ async function init() {
     if (VIEW === "layout" || showMatAll()) render(); schedule();
   });
   $("machine").addEventListener("change", () => {
+    // cut by hand: the stencils are printed, so their PDF is asked for (A4 unless chosen already)
+    if (handCut() && $("pdf_layers").value === "none") $("pdf_layers").value = "a4";
     applyMachine(); MACHBAR.setDirty(false); MACHBAR.update();
     if (VIEW === "layout" || showMatAll()) render(); schedule();
   });
@@ -4134,6 +4156,8 @@ async function init() {
   }));
   $("mat_orient").addEventListener("change", () => { syncMat(); if (VIEW === "layout" || showMatAll()) render(); schedule(); });
   $("show_mat").addEventListener("change", () => { render(); rememberSettings(); });
+  // export option only: no computation, but a change of the project (saved with it)
+  $("pdf_layers").addEventListener("change", () => { historySoon(); rememberSettings(); });
   $("show_stock").addEventListener("change", () => {
     render(); rememberSettings();
     if ($("show_stock").checked && !stockSheet()) status("Choisissez le format de la feuille de matière (section Matériau & découpe)", true);
@@ -4388,7 +4412,8 @@ async function init() {
       await fetch("/api/palette", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: SID, palette: projectPalette() }) });
     } catch (e) { /* exported without it */ }
-    location.href = "/api/export/" + SID + "?lang=" + I18N.lang + "&name=" + encodeURIComponent(PROJECT_NAME);
+    location.href = "/api/export/" + SID + "?lang=" + I18N.lang + "&name=" + encodeURIComponent(PROJECT_NAME) +
+      "&pdf=" + val("pdf_layers");
   };
   // page reloaded: back to its session ("New project" starts empty)
   if (fresh) { try { sessionStorage.removeItem(RESUME_KEY); } catch (e) { /* storage unavailable */ } }
@@ -4590,7 +4615,7 @@ function dropInfo() {
 // ("projet" key), with the original image and the mask. "Open a project" reads the zip back
 // (everything is restored) or only the .json (settings; the image is asked for next).
 const UI_EXTRA = ["layer_locks", "material", "support_preset", "orientation", "crop_ratio", "keep_ratio", "align_margin_mm",
-  "preview_sim", "show_support", "show_mat", "mat_preset", "machine", "show_stock", "show_reg", "stock_preset", "stock_orient", "stock_w_mm", "stock_h_mm"];
+  "preview_sim", "show_support", "show_mat", "mat_preset", "machine", "pdf_layers", "show_stock", "show_reg", "stock_preset", "stock_orient", "stock_w_mm", "stock_h_mm"];
 let PENDING_PROJECT = null;
 function uiState() {
   const values = {};
@@ -4653,6 +4678,7 @@ function applyProjectSettings(info) {
   if (mat && [...$("material").options].some(o => o.value === mat)) $("material").value = mat;
   setVals(migrateSens(vals));
   if (!("machine" in vals)) { machineFromWidth(); syncMat(); }
+  if (!("pdf_layers" in vals)) $("pdf_layers").value = "none";      // project saved before the option
   if (crop && crop.w > 0 && crop.h > 0) CROP = { x: +crop.x, y: +crop.y, w: +crop.w, h: +crop.h };
   HIDDEN.clear();
   ((ui && ui.hidden_layers) || []).forEach(i => HIDDEN.add(i));

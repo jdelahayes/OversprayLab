@@ -67,7 +67,8 @@ English or French (**Preferences**, sliders icon under the project buttons).
 1. **Drop an image** on the image box (`samples/test_visage.png` is a good first test).
 2. **Surface to paint**: size (A4, 24 × 30 cm, 6F…) and colour of your support.
 3. **Simplification**: number of stencils (3 is a good start).
-4. **Cutting machine** and **Material & cutting**: your Cameo, mat and material (e.g. Mylar).
+4. **Cutting machine** and **Material & cutting**: your Cameo, mat and material (e.g. Mylar), or
+   **Hand cutting** when you cut the stencils yourself with a craft knife (no cutting width or mat to check).
 5. Check the **Preview** and the stencil cards on the right, then **Export the project**.
 
 Open the SVG files in Silhouette Studio, cut, and spray layer 1, 2, 3… in order.
@@ -177,7 +178,11 @@ difference (ΔE).
 - `silhouette.svg` for Silhouette Studio (one compound path per layer) and an `inkscape.svg` document;
 - an overview SVG, the simulated render (PNG) and the **spraying sheet** (PDF): colours in spraying
   order, ruler measurements for the registration crosses;
-- the original image, the masks and `infos.json` with every setting, so the project can be reopened.
+- the original image, the masks and `infos.json` with every setting, so the project can be reopened;
+- optionally (**Layer PDFs**, *Cutting machine* section, set to A4 when you choose *Hand cutting*), a
+  `pdf/` folder with each stencil at actual size, to print and cut with a craft knife: tiled on A4
+  pages (10 mm shared strip, assembly lines, page numbers) and/or on one page as large as the sheet;
+  every page carries a 50 mm bar to check the print scale.
 
 ![Spraying sheet (PDF) of the example project](docs/screenshots/spray_sheet.jpg)
 
@@ -200,6 +205,8 @@ difference (ΔE).
 
 1. In Silhouette Studio (Designer Edition or higher for SVG import), open `silhouette.svg` or one
    layer file. Sizes are in mm: do not rescale. Do a test cut, then cut each layer.
+   By hand: print the layer PDFs at 100 %, check the 50 mm bar, assemble the A4 pages, fix the print
+   on the material and cut out the grey areas with a craft knife.
 2. Fix the support; for stencils inside the support, pencil the registration crosses using the ruler
    measurements of the spraying sheet.
 3. Spray layer 1 (lightest), then 2, 3… aligning the marks each time; finish with the outline
