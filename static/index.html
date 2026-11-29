@@ -1099,6 +1099,7 @@
 
   <fieldset>
     <legend>Prétraitement</legend>
+    <label class="full"><input type="checkbox" id="pre_invert"> Négatif (tons et couleurs inversés)</label>
     <div style="display:flex; align-items:center; gap:8px; margin:6px 0 2px">
       <label class="full" style="margin:0"><input type="checkbox" id="pre_auto_levels"> Niveaux automatiques</label>
       <button type="button" id="preReset" class="vt-small" title="Aucun prétraitement">Réinitialiser</button>
@@ -1158,7 +1159,57 @@
         <select id="stencil_style">
           <option value="fill">Couleurs pleines (aplats)</option>
           <option value="line">Trait seul (dessin au trait)</option>
+          <option value="halftone">Trame (demi-teintes)</option>
         </select></label>
+      <div id="htBox" hidden>
+        <label class="row sel" for="halftone_shape">Forme de la trame
+          <select id="halftone_shape">
+            <option value="round">Points ronds</option>
+            <option value="square">Points carrés</option>
+            <option value="lines">Lignes</option>
+          </select></label>
+        <div class="pair">
+          <label class="row">Pas (mm) <input type="number" id="halftone_pitch_mm" value="4" min="1.5" max="30" step="0.5"></label>
+          <label class="row">Angle (°) <input type="number" id="halftone_angle" value="45" min="0" max="180" step="5"></label>
+        </div>
+        <div class="pair">
+          <label class="row">Taille mini (mm) <input type="number" id="halftone_dmin_mm" value="0" min="0" max="10" step="0.1"></label>
+          <label class="row">Espacement mini (mm) <input type="number" id="halftone_gap_mm" value="0" min="0" max="20" step="0.1"></label>
+        </div>
+        <label class="row sel" for="halftone_mod" id="htModRow">Variation
+          <select id="halftone_mod">
+            <option value="size">Taille des points</option>
+            <option value="density">Densité des points</option>
+            <option value="both">Taille et densité</option>
+          </select></label>
+        <label class="row" id="htFlatRow">Aplat au-delà de (%) <span class="v" id="halftone_flat_pct_v"></span>
+          <input type="range" id="halftone_flat_pct" min="0" max="100" step="1" value="100"></label>
+        <div class="check" id="htUnderBox"><input type="checkbox" id="halftone_flat_under"><label for="halftone_flat_under">Aplat sous les teintes plus foncées</label></div>
+        <label class="row sel" for="halftone_overlap" id="htOverlapBox">Chevauchement
+          <select id="halftone_overlap">
+            <option value="overlap">Les points se chevauchent</option>
+            <option value="covered">Se chevauchent, sans les parties recouvertes</option>
+            <option value="offset">Points décalés</option>
+            <option value="darkest">Seul le plus foncé</option>
+          </select></label>
+        <label class="row" id="htCoverRow">Marge de recouvrement (mm) <input type="number" id="halftone_cover_margin_mm" value="0.3" min="0" max="3" step="0.05"></label>
+        <div class="check" id="htJoinBox"><input type="checkbox" id="halftone_join" checked><label for="halftone_join">Les gros points s'allongent en lignes avant l'aplat</label></div>
+        <div id="htTrimBox">
+          <div class="check"><input type="checkbox" id="halftone_trim"><label for="halftone_trim">Lignes seulement où elles sont nécessaires</label></div>
+          <label class="row" id="htTrimRow">Seuil (%) <input type="number" id="halftone_trim_pct" value="15" min="1" max="90" step="5"></label>
+          <div class="check"><input type="checkbox" id="halftone_bridges"><label for="halftone_bridges">Ponts de trame (en travers des lignes)</label></div>
+          <div id="htBridgeBox">
+            <div class="pair">
+              <label class="row">Largeur (mm) <input type="number" id="halftone_bridge_w_mm" value="1.5" min="0.3" max="20" step="0.1"></label>
+              <label class="row">Espacement (mm) <input type="number" id="halftone_bridge_every_mm" value="40" min="3" max="1000" step="5"></label>
+            </div>
+            <div class="check"><input type="checkbox" id="halftone_bridge_stagger" checked><label for="halftone_bridge_stagger">Décalés d'une ligne à l'autre</label></div>
+            <div class="check" id="htUnderBrBox"><input type="checkbox" id="halftone_under_bridges"><label for="halftone_under_bridges">Ligne claire sous les ponts des lignes foncées</label></div>
+          </div>
+        </div>
+        <div class="check" id="htHueBox"><input type="checkbox" id="halftone_hue_guard" checked><label for="halftone_hue_guard">Pas de trame d'une couleur éloignée de la zone</label></div>
+        <p class="hint" id="htInfo"></p>
+      </div>
       <p class="hint" id="styleHint" hidden>Trait seul : aucune couche pleine, seulement des pochoirs de traits (un par couleur de trait), réglés dans « Détails clés ». « Teintes du coloriage » fixe le nombre de zones de teinte du coloriage, indépendamment du nombre de pochoirs.</p>
       <label class="full" for="n_layers" id="nLayersLbl">Nombre de pochoirs</label>
       <div class="nchips" id="nLayerChips" role="group" aria-label="Nombre de pochoirs"></div>
@@ -1218,12 +1269,15 @@
     <div id="fillOnly">
       <div class="subhead">Couches</div>
       <div class="ogroup">
+        <div id="layeringRow">
         <label class="row sel" for="layering">Superposition des couches
           <select id="layering">
             <option value="exclusive" selected>Exclusive (chaque couleur seule)</option>
             <option value="cumulative">Cumulative (du clair au foncé, chevauchement)</option>
           </select></label>
         <p class="hint">Cumulatif : chaque pochoir ouvre sa couleur + les plus foncées. Moins de pièces fragiles et pas de liseré entre couleurs.</p>
+        </div>
+        <p class="hint" id="htLayerHint" hidden>Trame : superposition cumulative (chaque pochoir est plein sous les teintes plus foncées et tramé entre sa teinte et la précédente).</p>
         <div class="check"><input type="checkbox" id="skip_support" checked><label for="skip_support">La teinte la plus proche du support reste nue (pas de pochoir)</label></div>
         <div class="check"><input type="checkbox" id="fill_gaps" checked><label for="fill_gaps">Combler les trous laissés par les limites du matériau</label></div>
         <div class="check"><input type="checkbox" id="under_darker"><label for="under_darker">Une couche claire peut peindre sous une couche plus foncée</label></div>
@@ -1916,11 +1970,11 @@ let SID = null, MATS = {}, LAST = null, VIEW = "preview", SEL = null, timer = nu
 const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "bridge_spacing_mm"];
 const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_mm", "primer", "primer_color", "primer_inset_mm", "primer_lines",
   "image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "margin_mm", "sheet_mode", "sheet_border_mm", "reg_dims", "machine_max_mm", "mat_w_mm", "mat_h_mm", "mat_orient", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
-  "pre_auto_levels", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_curve",
+  "pre_invert", "pre_auto_levels", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_curve",
   "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg",
   "layer_colors", "layer_effects", "manual_bridges",
   "n_layers", "detail", "detail_mode", "smooth_passes", "smooth_strength", "simplify_mm", "detail_area_mm2", "hue_weight", "color_vividness", "flat_auto", "flat_tolerance", "flat_tolerances", "flat_exempt", "color_mode", "layering", "skip_support", "fill_gaps", "under_darker", "protect_lines",
-  "outline", "outline_target", "outline_exclusive", "outline_method", "outline_sensitivity", "outline_width_mm", "outline_min_length_mm", "outline_gap_every_mm", "outline_gap_mm", "outline_gap_jitter", "outline_subject", "outline_subject_mask", "outline_subject_pos", "outline_subject_width_mm", "outline_subject_min_length_mm", "outline_subject_weak", "outline_subject_de", "outline_subject_gap_every_mm", "outline_subject_gap_mm", "outline_subject_gap_jitter", "stencil_style", "line_zones", "line_zones_color", "line_zones_width_mm", "line_zones_min_length_mm", "line_zones_gap_every_mm", "line_zones_gap_mm", "line_zones_gap_jitter", "line_zones_width_max_mm", "line_zones_min_de", "line_zones_min_area_mm2", "line_zones_smooth_mm", "line_zones_pos", "line_zones_mask", "line_zones_frame", "line_sil_color", "outline_auto_color", "outline_color", "outline_zones", "outline_ref", "outline_whole_lines", "outline_line_sens", "outline_close_lines", "outline_channel", "outline_follow_mm", "outline_clahe",
+  "outline", "outline_target", "outline_exclusive", "outline_method", "outline_sensitivity", "outline_width_mm", "outline_min_length_mm", "outline_gap_every_mm", "outline_gap_mm", "outline_gap_jitter", "outline_subject", "outline_subject_mask", "outline_subject_pos", "outline_subject_width_mm", "outline_subject_min_length_mm", "outline_subject_weak", "outline_subject_de", "outline_subject_gap_every_mm", "outline_subject_gap_mm", "outline_subject_gap_jitter", "stencil_style", "halftone_shape", "halftone_pitch_mm", "halftone_angle", "halftone_dmin_mm", "halftone_gap_mm", "halftone_join", "halftone_hue_guard", "halftone_trim", "halftone_trim_pct", "halftone_bridges", "halftone_bridge_w_mm", "halftone_bridge_every_mm", "halftone_bridge_stagger", "halftone_flat_pct", "halftone_flat_under", "halftone_overlap", "halftone_mod", "halftone_cover_margin_mm", "halftone_under_bridges", "line_zones", "line_zones_color", "line_zones_width_mm", "line_zones_min_length_mm", "line_zones_gap_every_mm", "line_zones_gap_mm", "line_zones_gap_jitter", "line_zones_width_max_mm", "line_zones_min_de", "line_zones_min_area_mm2", "line_zones_smooth_mm", "line_zones_pos", "line_zones_mask", "line_zones_frame", "line_sil_color", "outline_auto_color", "outline_color", "outline_zones", "outline_ref", "outline_whole_lines", "outline_line_sens", "outline_close_lines", "outline_channel", "outline_follow_mm", "outline_clahe",
   ...MAT_FIELDS, "merge_amount", "merge_channel_mm", "merge_channels", "merge_islands", "merge_line_islands",
   "tolerance_mm", "smooth_curves", "spray_mm", "px_per_mm", "px_per_mm_auto"];
 const REG_DEFAULT = { equerre: 10, croix: 8, rond: 5 };
@@ -3079,6 +3133,9 @@ function showValues() {
     const o = $(k + "_v");
     if (o) o.textContent = k.startsWith("image_") ? (+$(k).value).toFixed(1) : k === "pre_gamma" ? (+$(k).value).toFixed(2) : $(k).value;
   });
+  // halftone flat threshold: 0 = automatic, 100 = never flat
+  const hf = +$("halftone_flat_pct").value;
+  $("halftone_flat_pct_v").textContent = hf <= 0 ? "auto" : hf >= 100 ? "jamais" : hf;
   renderLayerChips();
   mergeHint();
 }
@@ -3108,6 +3165,7 @@ const SECTION_SUMMARY = {
   "Position de l'image": () => IMG ? `${$("img_width_mm").value} × ${$("img_height_mm").value} mm` : "",
   "Prétraitement": () => {
     const a = [];
+    if (val("pre_invert")) a.push("négatif");
     if (val("pre_auto_levels")) a.push("niveaux");
     if (val("pre_clahe") > 0) a.push(`contraste ${val("pre_clahe")}`);
     if (val("pre_contrast")) a.push(`contraste global ${val("pre_contrast")}`);
@@ -3123,7 +3181,7 @@ const SECTION_SUMMARY = {
     if (val("pre_remove_bg")) a.push("fond supprimé");
     return a.length ? a.join(" · ") : "aucun";
   },
-  "Simplification": () => (val("stencil_style") === "line" ? `trait seul · ${val("n_layers")} teinte${val("n_layers") > 1 ? "s" : ""}` : `${val("n_layers")} pochoir${val("n_layers") > 1 ? "s" : ""}`) + ` · détail ${val("detail_mode") === "expert" ? "expert" : val("detail")}` +
+  "Simplification": () => (val("stencil_style") === "line" ? `trait seul · ${val("n_layers")} teinte${val("n_layers") > 1 ? "s" : ""}` : `${val("stencil_style") === "halftone" ? "trame · " : ""}${val("n_layers")} pochoir${val("n_layers") > 1 ? "s" : ""}`) + ` · détail ${val("detail_mode") === "expert" ? "expert" : val("detail")}` +
     (val("hue_weight") !== 40 ? ` · teinte ${val("hue_weight")} %` : "") +
     (val("color_vividness") > 0 ? ` · vivacité ${val("color_vividness")} %` : "") +
     (val("flat_auto") > 0 ? ` · aplats ${val("flat_auto")}` : "") + (!flatEmpty() ? " · zones d'aplat" : ""),
@@ -3249,6 +3307,7 @@ const TIPS = {
   pre_black: "Point noir : les tons plus sombres que cette luminance deviennent noirs.",
   pre_white: "Point blanc : les tons plus clairs que cette luminance deviennent blancs.",
   pre_gamma: "Tons moyens : au-dessus de 1 éclaircit, en dessous assombrit, sans toucher au noir et au blanc.",
+  pre_invert: "Passe l'image en négatif (comme un film photo) : les clairs deviennent foncés et chaque couleur sa complémentaire. Appliqué avant tous les autres réglages ; les couleurs des couches sont mesurées sur le négatif.",
   pre_saturation: "Saturation des couleurs (100 % = inchangée) : plus haut sépare mieux les teintes proches d'une image couleur.",
   pre_sharpen: "Netteté (masque flou, ≈ 0,3 mm) : surtout utile au pochoir de contours ; trop forte, elle crée du bruit.",
   pre_remove_bg: "Le fond détouré (masque Sujet) reste support nu : aucun pochoir n'y est découpé.",
@@ -3315,7 +3374,26 @@ const TIPS = {
   outline_follow_mm: "Traits dessinés (DoG, fluide) et contours appris (TEED) : distance sur laquelle un trait retenu est prolongé le long de lui-même, tant qu'il reste presque aussi marqué. Plus long : traits d'un seul tenant, moins de trous ; mais un trait faible partant d'un départ marqué est aussi prolongé. 0 : point par point. Conseillé : 12 mm en DoG, 4 mm en fluide, 8 mm en TEED.",
   outline_subject: "Trace le contour d'un masque (le sujet sélectionné, un masque dédié à la silhouette ou le masque des détails clés), avec ou sans les détails clés. Utile quand le sujet se détache mal du fond. Le bord de l'image n'est pas tracé.",
   outline_subject_mask: "Masque dont le contour est tracé : le masque sujet (objet sélectionné ou zone détourée), le masque silhouette dédié (onglet Masques), ou le masque des détails clés.",
-  stencil_style: "Couleurs pleines : une couche de peinture par teinte (aplats), avec des traits en option. Trait seul : pas d'aplat, seulement des pochoirs de traits — détails clés, silhouette et/ou limites entre zones (coloriage) — un pochoir par couleur de trait.",
+  stencil_style: "Couleurs pleines : une couche de peinture par teinte (aplats), avec des traits en option. Trait seul : pas d'aplat, seulement des pochoirs de traits — détails clés, silhouette et/ou limites entre zones (coloriage) — un pochoir par couleur de trait. Trame : chaque pochoir rend les dégradés de l'image par des points (ou des lignes) dont la taille varie, comme une photo imprimée ; un seul pochoir donne une trame classique en une couleur.",
+  halftone_shape: "Points ronds : la trame classique. Points carrés : couvrent un peu plus avant de laisser la place à l'aplat. Lignes : lignes continues d'un bord à l'autre de l'image, dont la largeur suit les tons le long de chaque ligne (fines dans les clairs, larges dans les foncés), sans aplat ; angle 0° = lignes verticales. Les bandes de matière entre elles ne tiennent que par leurs bouts : voir les ponts structurels.",
+  halftone_pitch_mm: "Distance entre les centres de deux points voisins (ou entre deux lignes). Petit : image plus fine, mais les points restent au moins à l'ouverture mini du matériau et séparés par la bande mini, donc la couverture possible diminue. Grand : effet pop art.",
+  halftone_angle: "Orientation de la grille de points (ou des lignes). La grille est la même pour tous les pochoirs, ancrée sur le support.",
+  halftone_join: "Une fois à leur taille maximale (la bande mini de matériau entre deux points), les points s'allongent en chaînes puis en lignes : les tons foncés restent tramés plus longtemps avant de passer à l'aplat. Les bandes de matériau entre les lignes ne tiennent que par leurs bouts. Décochée : les points restent ronds (ou carrés) et l'aplat vient plus tôt.",
+  halftone_flat_pct: "Points : ton (part du chemin vers la teinte de la couche) à partir duquel la couche est découpée pleine. Plus bas : plus d'aplats, image plus contrastée. Tout à droite (100) = jamais d'aplat, les points restent à leur taille maximale (par défaut). Tout à gauche (0) = automatique : à mi-chemin entre la couverture maximale des points et 100 %.",
+  halftone_flat_under: "Plusieurs pochoirs : sous les teintes plus foncées, une couche est découpée pleine (les points foncés sont posés sur sa couleur : rendu le plus fidèle). Décochée : elle y garde ses plus gros points, les couches foncées posent les leurs en leur centre (points à cœur foncé, un peu de support nu entre eux : rendu plus graphique). Le curseur « Aplat au-delà de » règle l'aplat dans les tons propres de chaque couche.",
+  halftone_mod: "Points : ce qui suit les tons. Taille : les points grossissent dans les tons foncés (trame classique), et s'espacent seulement sous la plus petite taille découpable. Densité : tous les points ont la plus grande taille et sont plus ou moins serrés (gros points épars dans les clairs). Taille et densité : dans les tons clairs, des points moyens plus ou moins serrés, puis ils grossissent.",
+  halftone_under_bridges: "Lignes, « sans les parties recouvertes » : sous les ponts (de trame ou structurels) des lignes foncées, la ligne claire est gardée, pour qu'on y voie sa couleur plutôt que le support. Décochée : elle reste supprimée là où elle est recouverte, ponts compris (moins de petits morceaux à découper ; le pont laisse voir le support).",
+  halftone_cover_margin_mm: "Lignes, « sans les parties recouvertes » : la ligne claire n'est pas découpée là où le liseré qu'elle laisserait dépasser de chaque côté de la ligne foncée est plus étroit que cette marge ; le flou de pulvérisation le recouvre. 0 = seulement là où la ligne foncée est au moins aussi large (rendu strictement identique).",
+  halftone_overlap: "Plusieurs pochoirs, comment les points des couches se rencontrent. Se chevauchent : les points foncés sont posés au centre des gros points clairs (points à cœur foncé). Décalés : aucun point sur un autre, les couleurs côte à côte ; la grille d'une couche sur deux est décalée d'une demi-cellule, entre deux teintes les points clairs rétrécissent pendant que les foncés grossissent (points ronds seulement, un peu de support nu entre eux). Seul le plus foncé : même grille, un point clair qui toucherait un point ou un aplat plus foncé est retiré entièrement. Avec « Aplat sous les teintes plus foncées », les points se chevauchent toujours. Lignes : les lignes foncées se posent au centre des lignes claires les plus larges, ou (seule la plus foncée) la ligne claire s'arrête là où la foncée commence : chaque ligne change de couleur sur sa longueur. Se chevauchent, sans les parties recouvertes (lignes) : comme « se chevauchent », mais la ligne claire n'est pas découpée là où la ligne foncée est aussi large qu'elle (même rendu, moins de découpe, pochoir plus solide).",
+  halftone_bridges: "Lignes : coupe chaque ligne à intervalle régulier par un pont de matière perpendiculaire, qui relie les bandes de matière entre les lignes : le pochoir tient sans dépendre des bouts des lignes. Avec plusieurs pochoirs, les ponts d'une couche sont décalés de ceux des autres (sous le pont d'une ligne foncée, la ligne claire reste ouverte).",
+  halftone_bridge_w_mm: "Largeur des ponts de trame, le long de la ligne ; jamais moins que la bande mini du matériau.",
+  halftone_bridge_every_mm: "Distance entre deux ponts de trame le long d'une même ligne.",
+  halftone_bridge_stagger: "Décale les ponts d'une demi-distance d'une ligne à la suivante : ils ne s'alignent pas en barres à travers l'image.",
+  halftone_trim: "Lignes : ne découpe une ligne que là où l'image est plus foncée que le seuil ; dans les zones plus claires, le support reste nu et la ligne s'arrête. Décochée : les lignes vont d'un bord à l'autre de l'image, fines dans les clairs. Les bandes de matière entre les lignes se rejoignent dans ces zones claires : le pochoir tient mieux.",
+  halftone_trim_pct: "Part du chemin du ton le plus clair à la première peinture en dessous de laquelle aucune ligne n'est découpée. Plus haut : seules les zones assez foncées ont des lignes.",
+  halftone_hue_guard: "Plusieurs pochoirs : la trame mélange deux teintes voisines en luminosité. Cochée, une zone n'est pas tramée avec une teinte de couleur trop différente (par exemple des points verts sur un dégradé saumon) : elle reste dans sa propre teinte. Les teintes peu colorées (gris, noir) se mélangent avec toutes.",
+  halftone_gap_mm: "Matière laissée au minimum entre deux points ou deux lignes voisins. Plus grand : points et lignes plus fins, pochoir plus solide, image plus claire. 0 = la bande mini du matériau (jamais moins).",
+  halftone_dmin_mm: "Diamètre des plus petits points, ou largeur des lignes dans les tons les plus clairs. En dessous, les points sont espacés au lieu de rétrécir. 0 = l'ouverture mini du matériau.",
   line_zones: "Trace la limite entre les zones de teinte calculées, comme un coloriage. « Teintes du coloriage » et le niveau de détail fixent le nombre et la finesse des zones.",
   line_zones_width_mm: "Largeur des limites découpées ; jamais plus fine que l'ouverture mini du matériau.",
   line_zones_min_length_mm: "Les limites plus courtes sont ignorées (petites zones, bruit).",
@@ -3460,7 +3538,7 @@ function renderFx(force) {
   FXSIG = sig;
   $("fxAll").checked = s.on;
   $("fxSync").checked = s.sync; $("fxFreed").value = s.freed;
-  const cumul = val("layering") === "cumulative";
+  const cumul = cumulOn();
   $("fxSync").disabled = $("fxFreed").disabled = $("fill_gaps").disabled = $("under_darker").disabled = $("outline_exclusive").disabled = cumul; $("fxExclHint").hidden = !cumul;
   // focused control kept across the rebuild (keyboard use of the sliders)
   const a = document.activeElement, keep = a && box.contains(a)
@@ -4104,9 +4182,9 @@ async function init() {
   setupPickPop();
   setupCurve(); setupHisto(); drawHisto();
   const PRE_SLIDERS = ["pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_saturation", "pre_sharpen"];
-  ["pre_auto_levels", ...PRE_SLIDERS].forEach(k => $(k).addEventListener("change", () => { updateSummaries(); recommend(false); }));
+  ["pre_invert", "pre_auto_levels", ...PRE_SLIDERS].forEach(k => $(k).addEventListener("change", () => { updateSummaries(); recommend(false); }));
   PRE_SLIDERS.forEach(k => $(k).addEventListener("input", preprocessPreview));
-  ["pre_auto_levels", "pre_remove_bg"].forEach(k => $(k).addEventListener("change", preprocessPreview));
+  ["pre_invert", "pre_auto_levels", "pre_remove_bg"].forEach(k => $(k).addEventListener("change", preprocessPreview));
   $("pre_remove_bg").addEventListener("change", () => {
     updateSummaries();
     if (val("pre_remove_bg") && SUBJ_EMPTY) status("Peignez le sujet dans l'onglet « Masques » (masque Sujet) pour supprimer le fond");
@@ -4116,7 +4194,7 @@ async function init() {
   $("manual_thresholds").addEventListener("change", () => { updateSummaries(); drawHisto(); });
   $("thrAuto").onclick = () => { $("manual_thresholds").checked = false; updateSummaries(); drawHisto(); schedule(); };
   $("preReset").onclick = () => {
-    $("pre_auto_levels").checked = false; $("pre_clahe").value = 0; $("pre_gamma").value = 1;
+    $("pre_invert").checked = false; $("pre_auto_levels").checked = false; $("pre_clahe").value = 0; $("pre_gamma").value = 1;
     ["pre_contrast", "pre_shadows", "pre_highlights", "pre_black"].forEach(k => $(k).value = 0);
     $("pre_white").value = 100; $("pre_curve").value = "";
     $("pre_saturation").value = 100; $("pre_sharpen").value = 0; $("pre_remove_bg").checked = false;
@@ -4313,7 +4391,13 @@ async function init() {
   ["outline_sensitivity", "outline_width_mm", "outline_min_length_mm", "outline_follow_mm", "outline_clahe"].forEach(k => $(k).addEventListener("change", enableOutline));
   ["outline_method", "outline_subject", "outline_subject_mask", "outline_subject_pos", "outline_subject_width_mm", "outline_subject_min_length_mm", "outline_subject_weak", "outline_subject_de", "outline_subject_gap_every_mm", "outline_subject_gap_mm", "outline_subject_gap_jitter", "outline_gap_every_mm", "outline_gap_mm", "outline_gap_jitter"].forEach(k => $(k).addEventListener("change", detectPreview));
   $("outline_subject_weak").addEventListener("change", syncSilhouetteSource);
-  $("stencil_style").addEventListener("change", () => { syncStyle(); detectPreview(); });
+  $("stencil_style").addEventListener("change", () => {
+    // halftone: one stencil to start with (a classic one-colour screen), more stay possible
+    if (val("stencil_style") === "halftone") setLayers(1, false);
+    syncStyle(); detectPreview(); renderFx(true); syncZoneExcl(); renderOutlineSwatches();
+  });
+  ["halftone_shape", "halftone_pitch_mm", "halftone_dmin_mm", "halftone_gap_mm", "halftone_join", "halftone_trim", "halftone_bridges", "halftone_flat_pct", "halftone_flat_under", "halftone_mod", "halftone_overlap", "min_opening_mm", "min_strip_mm", "px_per_mm"]
+    .forEach(id => ["input", "change"].forEach(ev => $(id).addEventListener(ev, htInfo)));
   $("detail_mode").addEventListener("change", () => {
     // to expert: the settings start from the current level of detail (same result)
     if (val("detail_mode") === "expert") Object.entries(autoDetail(val("detail"))).forEach(([k, v]) => { $(k).value = v; });
@@ -5259,7 +5343,7 @@ async function recommend(apply) {
   const r = await fetch("/api/recommend", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id: SID, color_mode: val("color_mode"), skip_support: val("skip_support"),
       crop: { crop_x: CROP.x, crop_y: CROP.y, crop_w: CROP.w, crop_h: CROP.h,
-              pre_auto_levels: val("pre_auto_levels"), pre_clahe: val("pre_clahe"), pre_gamma: val("pre_gamma"),
+              pre_invert: val("pre_invert"), pre_auto_levels: val("pre_auto_levels"), pre_clahe: val("pre_clahe"), pre_gamma: val("pre_gamma"),
               pre_contrast: val("pre_contrast"), pre_shadows: val("pre_shadows"), pre_highlights: val("pre_highlights"),
               pre_black: val("pre_black"), pre_white: val("pre_white"), pre_curve: val("pre_curve"),
               pre_saturation: val("pre_saturation"), pre_sharpen: val("pre_sharpen") } }) });
@@ -5269,7 +5353,7 @@ async function recommend(apply) {
   renderReco();
 }
 function setLayers(n, run = true) {
-  $("n_layers").value = n; showValues(); renderReco(); updateSummaries();
+  $("n_layers").value = n; showValues(); renderReco(); updateSummaries(); htInfo();
   if (run) schedule();
 }
 const N_LAYERS_MAX = 8;
@@ -5423,6 +5507,7 @@ async function process() {
     return;
   }
   CALC_KEY = calcKey();       // state being computed (a snapshot needs an up-to-date result)
+  htInfo();                   // the material may have changed through a preset
   busy = true; status("Calcul en cours…");
   document.querySelector("header").classList.add("busy");
   const gen = CALC_GEN = GEN; updateCalcBtn();
@@ -5820,15 +5905,59 @@ function syncDetailMode() {
   const expert = val("detail_mode") === "expert";
   $("detailRow").hidden = expert; $("detailExpert").hidden = !expert;
 }
+// Halftone style: the layers are always nested (the server forces the cumulative stacking)
+const cumulOn = () => val("layering") === "cumulative" || val("stencil_style") === "halftone";
+// screen geometry allowed by the material (same computation as halftone_limits on the server)
+function htInfo() {
+  if (val("stencil_style") !== "halftone") return;
+  // material between two dots or lines: the one chosen, never less than the material's (halftone_limits)
+  const margin = 1.5 / val("px_per_mm"), strip = Math.max(val("halftone_gap_mm"), val("min_strip_mm")) + margin;
+  const dmin = Math.max(val("halftone_dmin_mm"), val("min_opening_mm")) + margin;
+  const pitch = Math.max(val("halftone_pitch_mm"), dmin + strip + 0.1), dmax = pitch - strip;
+  const shape = val("halftone_shape"), join = val("halftone_join") && shape !== "lines";
+  $("htJoinBox").hidden = $("htFlatRow").hidden = $("htModRow").hidden = shape === "lines";
+  $("htTrimBox").hidden = shape !== "lines"; $("htTrimRow").hidden = !val("halftone_trim");
+  $("htBridgeBox").hidden = !val("halftone_bridges");
+  const cov = d => shape === "round" ? Math.PI * d * d / (4 * pitch * pitch) : shape === "square" ? (d / pitch) ** 2 : d / pitch;
+  const cmax = join ? dmax / pitch : cov(dmax);   // joined: lines as wide as the largest dot
+  // below this size the dots are spread out instead of shrinking (halftone_limits)
+  const dsw = { size: dmin, density: dmax, both: (dmin + dmax) / 2 }[val("halftone_mod")] ?? dmin;
+  $("htHueBox").hidden = val("n_layers") < 2;
+  $("htUnderBox").hidden = shape === "lines" || val("n_layers") < 2;
+  $("htOverlapBox").hidden = val("n_layers") < 2;
+  // lines: no room between the lines for side by side ones (the strip of material)
+  const ov = $("halftone_overlap"), lines = shape === "lines";
+  ov.querySelector('option[value="offset"]').hidden = lines;
+  ov.querySelector('option[value="covered"]').hidden = !lines;     // dots: not offered (taken as overlap)
+  if (lines && ov.value === "offset") ov.value = "darkest";
+  if (!lines && ov.value === "covered") ov.value = "overlap";
+  $("htCoverRow").hidden = !lines || ov.value !== "covered" || val("n_layers") < 2;
+  // with the screen bridges only (the structural ones follow the same choice)
+  $("htUnderBrBox").hidden = $("htCoverRow").hidden || !val("halftone_bridges");
+  ov.querySelector('option[value="overlap"]').textContent = lines ? "Les lignes se chevauchent" : "Les points se chevauchent";
+  ov.querySelector('option[value="darkest"]').textContent = lines ? "Seule la plus foncée" : "Seul le plus foncé";
+  $("halftone_overlap").disabled = !lines && val("halftone_flat_under");   // over a flat part, the dots overlap on purpose
+  const pc = c => Math.round(c * 100), f = x => x.toFixed(1);
+  // continuous lines: from the thinnest to the widest, never flat
+  $("htInfo").textContent = (shape === "lines"
+    ? `Lignes continues de ${f(dmin)} à ${f(dmax)} mm : couverture de ${pc(dmin / pitch)} à ${pc(dmax / pitch)} %. Les bandes de matière entre les lignes ne tiennent que par leurs bouts : ponts structurels conseillés.`
+    : `Points de ${f(dsw)} à ${f(dmax)} mm : couverture de ${pc(cov(dsw) / 64)} à ${pc(cmax)} %, `
+      // flat threshold: chosen (100 = never), else half way from the largest coverage to 1 (halftone_limits)
+      + (val("halftone_flat_pct") >= 100 ? "jamais d'aplat." : `aplat au-delà de ${val("halftone_flat_pct") > 0 ? Math.round(val("halftone_flat_pct")) : pc((1 + cmax) / 2)} %.`))
+    + (pitch > val("halftone_pitch_mm") + 0.05 ? ` Pas porté à ${f(pitch)} mm (matériau).` : "")
+    // same as halftone_limits: a largest size under twice the smallest hardly shows any gradient
+    + (dmax < 2 * dmin ? ` Presque aucun dégradé : pas conseillé ${f(Math.ceil((3 * dmin + strip) * 2) / 2)} mm ou plus.` : "");
+}
 function syncStyle() {
-  const line = val("stencil_style") === "line";
+  const line = val("stencil_style") === "line", ht = val("stencil_style") === "halftone";
   $("styleHint").hidden = !line; $("fillOnly").hidden = line; $("lineBox").hidden = !line; $("targetBox").hidden = line;
+  $("htBox").hidden = !ht; $("layeringRow").hidden = ht; $("htLayerHint").hidden = !ht; htInfo();
   // lines only: the number set is the one of the tone zones of the colouring book, the stencils
   // are the line colours
   $("nLayersLbl").textContent = line ? "Teintes du coloriage" : "Nombre de pochoirs";
   $("nLayerChips").setAttribute("aria-label", line ? "Teintes du coloriage" : "Nombre de pochoirs");
   // merges of line stencils: islands enclosed by the lines only (a line is never closed)
-  $("mergeFill").hidden = line; $("mergeLineIsl").hidden = line; $("mergeLineHint").hidden = !line;
+  $("mergeFill").hidden = line || ht; $("mergeLineIsl").hidden = line; $("mergeLineHint").hidden = !line;
   syncOutlineTarget(); syncSilhouetteSource();
 }
 function createSubj() {
@@ -6022,7 +6151,7 @@ const TARGET_HINTS = {
 const LAYER_HINT = "Découpés dans cette couche, sauf là où une couche peinte après la recouvrirait (au-delà de la dernière couche : la dernière).";
 // "excluded from the other layers": only for a zone cut into a colour layer, in exclusive stacking
 function syncZoneExcl() {
-  const s = zState(), z = zCur(s), cumul = val("layering") === "cumulative";
+  const s = zState(), z = zCur(s), cumul = cumulOn();
   $("zoneExclBox").hidden = isGroup(z.dest) || cumul;
   $("silExclBox").hidden = isGroup(s.sil_dest) || cumul;
 }
@@ -6876,7 +7005,7 @@ function render() {
     warns.push(`Pochoir de contours : aucun détail clé trouvé${MASK_EMPTY ? "" : " dans les zones peintes du masque"}. Augmentez la sensibilité (actuellement ${val("outline_sensitivity")}) ou réduisez la longueur mini d'un trait.`);
   if (fill) {   // sprayed on the bare support in its own colour (cumulative: only the first layer is)
     const paints = LAST.layers.filter(L => L.kind === "color"), onSupport = supportLike();
-    const same = (val("layering") === "cumulative" ? paints.slice(0, 1) : paints).filter(L => onSupport(L.color));
+    const same = (cumulOn() ? paints.slice(0, 1) : paints).filter(L => onSupport(L.color));
     if (same.length)
       warns.push(`Couche ${same.map(L => L.index).join(", ")} : couleur du support, rien ne change là où elle est peinte. Donnez-lui une autre couleur.`);
   }
@@ -8393,7 +8522,7 @@ const paPaints = () => {
   return p && Array.isArray(p.colors) ? p.colors : null;
 };
 // True when a change of colour can change the stencils (same conditions as colors_only() on the server)
-const paCutDepends = () => val("stencil_style") !== "fill" || val("outline")
+const paCutDepends = () => val("stencil_style") === "line" || val("outline")
   || (val("merge_amount") > 0 && (val("merge_channels") || val("merge_islands")))
   || (val("outline_subject") && val("outline_subject_weak"));
 const paTargetOf = L => {                    // index in PA.targets of what paints this layer
@@ -9061,7 +9190,7 @@ function renderOutlineSwatches() {
   box.hidden = !gs.length;
   const cols = ["#1e1e1e", "#ffffff"];
   if (LAST) LAST.layers.filter(isPaint).forEach(L => { if (!cols.includes(L.color)) cols.push(L.color); });
-  const exclOn = val("layering") !== "cumulative" && val("stencil_style") !== "line";
+  const exclOn = !cumulOn() && val("stencil_style") !== "line";
   const opt = (v, t, cur) => `<option value="${v}"${cur === v ? " selected" : ""}>${t}</option>`;
   box.innerHTML = gs.map(g => {
     const gc = s.groups[g] || { auto: true, color: "#1e1e1e" }, auto = gc.auto !== false;

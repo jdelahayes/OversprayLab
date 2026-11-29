@@ -37,7 +37,7 @@ LOCK = threading.Lock()
 
 # (+ the smoothing and simplification of Params.detail_settings: level of detail or expert settings)
 PREP_KEYS = ("support_w_mm", "support_h_mm", "px_per_mm", "n_layers", "color_mode", "skip_support",
-             "pre_auto_levels", "pre_clahe", "pre_gamma", "pre_contrast", "pre_shadows", "pre_highlights",
+             "pre_invert", "pre_auto_levels", "pre_clahe", "pre_gamma", "pre_contrast", "pre_shadows", "pre_highlights",
              "pre_black", "pre_white", "pre_curve", "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg", "protect_lines", "hue_weight", "color_vividness",
              "flat_auto", "flat_tolerance", "flat_tolerances")
 
@@ -247,9 +247,9 @@ def api_recommend():
     skip = bool(data.get("skip_support", True))
     p = pl.Params.from_dict(data.get("crop", {}))
     x0, y0, x1, y1 = pl.crop_rect(p, sess["img"].shape)
-    src = pl.preprocess_image(sess["img"][y0:y1, x0:x1], p)   # recommendation on the preprocessed image
+    src = pl.preprocess_image(pl.source_image(sess["img"][y0:y1, x0:x1], p), p)   # recommendation on the preprocessed image
     gray = pl.is_grayscale(src) if mode == "auto" else mode == "gray"
-    key = (gray, skip, x0, y0, x1, y1, p.pre_auto_levels, p.pre_clahe, p.pre_gamma, p.pre_contrast, p.pre_shadows,
+    key = (gray, skip, x0, y0, x1, y1, p.pre_invert, p.pre_auto_levels, p.pre_clahe, p.pre_gamma, p.pre_contrast, p.pre_shadows,
            p.pre_highlights, p.pre_black, p.pre_white, p.pre_curve, p.pre_saturation, p.pre_sharpen)
     cache = sess.setdefault("reco", {})
     if key not in cache:
@@ -508,7 +508,8 @@ def api_prepreview():
     r = (round(vx0 * ppm * k), round(vy0 * ppm * k), round(vx1 * ppm * k), round(vy1 * ppm * k))
     r = (r[0], r[1], min(size[0], max(r[0] + 1, r[2])), min(size[1], max(r[1] + 1, r[3])))
     x0, y0, x1, y1 = lay.src_rect
-    source = cv2.resize(sess["img"][y0:y1, x0:x1], (r[2] - r[0], r[3] - r[1]), interpolation=cv2.INTER_AREA)
+    source = pl.source_image(cv2.resize(sess["img"][y0:y1, x0:x1], (r[2] - r[0], r[3] - r[1]),
+                                        interpolation=cv2.INTER_AREA), p)
     part = pl.preprocess_image(source, p, ppm * k)        # same sharpening radius in mm as in the full computation
     if part is source:
         part = source.copy()
@@ -724,6 +725,15 @@ def compute(sess, data):
             res = pl.build(sess["prep"], p, zone_regions=regions, src_map=src_map, keep=keep)
     except teed.TeedError as e:          # learned edges: model missing or unreadable
         return jsonify(error=str(e)), 503
+    if p.stencil_style == "halftone":
+        lim = pl.halftone_limits(p)
+        if lim["narrow"]:
+            warnings.append(f"Trame : au pas de {lim['pitch']:.1f} mm, la largeur ne varie que de {lim['dmin']:.1f} "
+                            f"à {lim['dmax']:.1f} mm (ouverture et bande mini du matériau) : presque aucun dégradé. "
+                            f"Pas conseillé : {lim['advised']:.1f} mm ou plus")
+        elif lim["pitch"] > lim["requested"] + 0.05:
+            warnings.append(f"Trame : pas porté à {lim['pitch']:.1f} mm, pour laisser au matériau la place "
+                            f"d'un point et d'une bande")
     if p.stencil_style == "line" and not res.layers:
         warnings.append("Trait seul : aucun trait (cochez les détails clés, la silhouette ou le coloriage)")
     sheet = hex_to_bgr((data.get("material") or {}).get("sheet_color", "#c8d3dc"))
@@ -813,8 +823,11 @@ def compute(sess, data):
         out[:] = res.support_color.astype(np.uint8)
         out[r[1]:r[3], r[0]:r[2]] = cv2.resize(im, (r[2] - r[0], r[3] - r[1]), interpolation=cv2.INTER_AREA)
         return out
-    ref = on_support(res.prepared.raw if res.prepared.raw is not None else res.prepared.resized)
-    pre_on = pl.preprocess_active(p) or res.prepared.fg is not None
+    ref = res.prepared.raw if res.prepared.raw is not None else res.prepared.resized
+    # negative: the stencils are made from it (prepared.raw), the Original view shows the source as
+    # loaded and the preprocessed view the negative
+    ref = on_support(pl.source_image(ref, p) if res.prepared.raw is not None else ref)
+    pre_on = pl.preprocess_active(p) or p.pre_invert or res.prepared.fg is not None
     # the layers and the other images of the answer are independent: made in parallel
     *layers, ref_png, pre_png, de = pl.run_threads(
         [(lambda L=L: layer_out(L)) for L in res.layers]

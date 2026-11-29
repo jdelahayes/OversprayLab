@@ -104,7 +104,18 @@ measured on the original photo. For a deeper preparation of the source image, se
 
 ### Simplification
 
-- **Stencil style**: flat colours (one layer per tone) or **lines only** (a line drawing / colouring book).
+- **Stencil style**: flat colours (one layer per tone), **lines only** (a line drawing / colouring book)
+  or **halftone**: each stencil renders the gradients of the image with round or square dots whose
+  size follows the tones, like a printed photo, or with **continuous lines** whose width swells
+  along them in the dark tones (the strips of material between them are held by their ends, or by
+  screen bridges cut across the lines at a chosen width and spacing). One stencil (the default) gives a classic one-colour halftone, from the
+  lightest to the darkest tone of the image. The dots stay within the material limits (smallest
+  opening, strip between two dots), grow with the tones, or keep one size and get closer together
+  (density), or both; they stretch into lines in the dark tones on request, and a slider sets the
+  tone beyond which the layer is cut flat (never, by default). With
+  several stencils the layers are nested: under the darker tones a layer keeps its largest dots or
+  widest lines, the darker ones laid in their middle (or, for dots, is cut flat on request), and a
+  zone is not screened with a tone of a distant hue.
 - **Level of detail**, **hue weight** (split colours of similar lightness), **colour vividness**.
   In **expert** mode the level of detail is replaced by the four settings it drives: smoothing passes and
   strength before the tones, shape simplification radius, and extra minimum area of a piece.

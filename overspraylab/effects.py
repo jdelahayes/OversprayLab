@@ -1313,6 +1313,11 @@ def pass_on(orig: list, out: list, ctx: Context, changed: set, opts: dict) -> se
     return touched
 
 
+def _cumulative(p) -> bool:
+    """Nested layers: cumulative stacking, or the halftone style (see pipeline.cumulative)."""
+    return getattr(p, "layering", "exclusive") == "cumulative" or getattr(p, "stencil_style", "") == "halftone"
+
+
 def apply_all(masks: list, effects: dict, p, image_bgr: np.ndarray, off_px: tuple,
               limit: np.ndarray | None = None, opts: dict | None = None, under: dict | None = None) -> list:
     """Applies the stacks to the colour layer masks (image area), in spraying order.
@@ -1322,7 +1327,7 @@ def apply_all(masks: list, effects: dict, p, image_bgr: np.ndarray, off_px: tupl
     orig = list(masks)
     out = list(masks)
     ctx = Context(ppm=p.px_per_mm, off_px=off_px, image_bgr=image_bgr, masks=out,
-                  cumulative=getattr(p, "layering", "exclusive") == "cumulative")
+                  cumulative=_cumulative(p))
     done = set()
     for i in range(len(out)):
         stack = effects.get(i + 1)
@@ -1335,7 +1340,7 @@ def apply_all(masks: list, effects: dict, p, image_bgr: np.ndarray, off_px: tupl
             m = APPLY[kind](m, ctx, args)
         out[i] = m
         done.add(i)
-    if opts and getattr(p, "layering", "exclusive") == "exclusive":
+    if opts and not _cumulative(p):
         ctx.touched |= pass_on(orig, out, ctx, done | ctx.touched, opts)
     for i in sorted(done | ctx.touched):
         out[i] = clean_after(out[i], p, limit)

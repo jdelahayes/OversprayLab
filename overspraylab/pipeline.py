@@ -32,12 +32,24 @@ OUTLINE_TARGETS = ("stencil", "darkest", "nearest")   # + "L<n>": into the colou
 _LAYER_DEST = re.compile(r"^L[1-9]\d?$")
 
 
+def cumulative(p) -> bool:
+    """Nested layers (each one paints its tone and the darker ones): the cumulative stacking, and
+    always in the halftone style (a layer stopping at the flat part of a darker one would leave
+    islands, held by bridges of bare support across the screen). `p.layering` keeps the choice
+    made for the other styles."""
+    return p.layering == "cumulative" or p.stencil_style == "halftone"
+
+
 def into_layers(d) -> bool:
     """Destination in the colour layers: darkest, nearest tone, or a given layer ("L<n>")."""
     return d in ("darkest", "nearest") or (isinstance(d, str) and bool(_LAYER_DEST.match(d)))
 OUTLINE_REFS = ("layers", "effects", "image")
 CLOSE_LINES = ("", "median", "outer", "inner")
 OUTLINE_CHANNELS = ("light", "colour", "both")
+STENCIL_STYLES = ("fill", "line", "halftone")
+HALFTONE_SHAPES = ("round", "square", "lines")
+HALFTONE_OVERLAPS = ("overlap", "covered", "offset", "darkest")
+HALFTONE_COVER_TOL_MM = 1e-4   # lines "covered": a lighter line is left uncut where a darker one is as wide (float margin)
 CURVE_MAX_POINTS = 16
 TONE_RANGE_STRENGTH = 1.5          # shadows / highlights at 100; above ~1.9 the tones would fold back
 
@@ -65,6 +77,9 @@ class Params:
     # default; settings saved before it existed are read as off (setVals in index.html)
     px_per_mm_auto: bool = True
     # Image preprocessing (before simplification)
+    # negative: tones and colours inverted, as the image itself (before every other setting, and
+    # also where the paints are measured: see source_image)
+    pre_invert: bool = False
     pre_auto_levels: bool = False  # automatic levels stretch (luminance)
     pre_clahe: float = 0.0         # local contrast (CLAHE), 0..100
     pre_gamma: float = 1.0         # midtones: > 1 lightens, < 1 darkens
@@ -174,8 +189,47 @@ class Params:
     outline_auto_color: bool = True     # auto colour = tone with the most contrast against the support
     # Stencil style: fill = flat colour layers (+ optional lines); line = line stencils only, from the
     # key details (`outline`), the silhouette (`outline_subject`) and/or the limits between the
-    # tone zones (`line_zones`, colouring-book style); one stencil per line colour.
+    # tone zones (`line_zones`, colouring-book style); one stencil per line colour; halftone = the
+    # colour layers render the continuous tones of the image with a screen of dots (or lines)
+    # whose size follows the image between two successive tones (see halftone_masks).
     stencil_style: str = "fill"
+    halftone_shape: str = "round"       # round dots | square dots | lines
+    halftone_pitch_mm: float = 4.0      # distance between two dot centres (or two lines)
+    halftone_angle: float = 45.0        # orientation of the screen, degrees
+    halftone_dmin_mm: float = 0.0       # smallest dot (or line width); 0 = the minimum opening
+    halftone_gap_mm: float = 0.0        # least material between two dots or lines; 0 = the minimum strip
+    halftone_join: bool = True          # past the largest dot, the dots stretch into lines (darker before the flat part)
+    halftone_hue_guard: bool = True     # no screen of a tone whose hue is far from the zone's (left flat instead)
+    # lines: cut only where the image is darker than this share of the way from the lightest tone
+    # to the first paint (else from one edge of the image to the other)
+    halftone_trim: bool = False
+    # lines: bridges across the lines (material holding the strips between them): width, spacing
+    # along each line (mm), shifted by half a spacing from one line to the next
+    halftone_bridges: bool = False
+    halftone_bridge_w_mm: float = 1.5
+    halftone_bridge_every_mm: float = 40.0
+    halftone_bridge_stagger: bool = True
+    halftone_trim_pct: float = 15.0
+    # dots: share of the way to the layer's tone beyond which it is cut flat (0 = automatic: half way
+    # from the largest coverage of the screen to 1; 100 = never flat, the default)
+    halftone_flat_pct: float = 100.0
+    # dots, several stencils: a layer is flat under the darker tones (else it keeps its largest dots
+    # there, the darker layers painting theirs in their middle)
+    halftone_flat_under: bool = False
+    # dots, several stencils: how the dots of the layers meet: overlap (darker ones in the middle of
+    # the lighter ones) | offset (side by side, shifted grids) | darkest (only the darkest kept);
+    # see halftone_masks
+    halftone_overlap: str = "overlap"
+    # dots: what follows the tones: size (the dots grow) | density (dots of the largest size, more or
+    # less close together) | both (mid-size dots spread out in the light tones, then growing)
+    halftone_mod: str = "size"
+    # lines, "covered": a lighter line is not cut where the rim it would show on each side of the
+    # darker one is not wider than this (mm; the spray blurs such a rim away)
+    halftone_cover_margin_mm: float = 0.3
+    # lines, "covered", screen bridges on: the lighter line is kept under the bridges (screen and
+    # structural) of the darker lines, which then show its colour instead of the bare support (more
+    # pieces to cut)
+    halftone_under_bridges: bool = False
     line_zones: bool = False
     # colouring book: its own settings, independent of the key details and of the silhouette
     line_zones_color: str = ""          # "" = automatic (tone with the most contrast against the support) | "tones" = darker tone of the two zones | #hex
@@ -310,8 +364,25 @@ class Params:
                                          if re.fullmatch(r"t\d{1,2}", z.strip())}, key=lambda z: int(z[1:])))
         if p.outline_subject_mask not in ("subject", "outline", "silhouette"):
             p.outline_subject_mask = "subject"
-        if p.stencil_style not in ("fill", "line"):
+        if p.stencil_style not in STENCIL_STYLES:
             p.stencil_style = "fill"
+        if p.halftone_shape not in HALFTONE_SHAPES:
+            p.halftone_shape = "round"
+        p.halftone_pitch_mm = float(np.clip(p.halftone_pitch_mm, 1.5, 30))
+        p.halftone_angle = float(np.clip(p.halftone_angle, 0, 180))
+        p.halftone_dmin_mm = float(np.clip(p.halftone_dmin_mm, 0, 10))
+        p.halftone_gap_mm = float(np.clip(p.halftone_gap_mm, 0, 20))
+        p.halftone_trim_pct = float(np.clip(p.halftone_trim_pct, 1, 90))
+        p.halftone_bridge_w_mm = float(np.clip(p.halftone_bridge_w_mm, 0.3, 20))
+        p.halftone_bridge_every_mm = float(np.clip(p.halftone_bridge_every_mm, 3, 1000))
+        if "halftone_overlap" not in d and d.get("halftone_no_overlap") in (True, "true", "1", 1):
+            p.halftone_overlap = "offset"   # former tick box of the same branch
+        p.halftone_cover_margin_mm = float(np.clip(p.halftone_cover_margin_mm, 0, 3))
+        if p.halftone_mod not in HALFTONE_MODS:
+            p.halftone_mod = "size"
+        if p.halftone_overlap not in HALFTONE_OVERLAPS:
+            p.halftone_overlap = "overlap"
+        p.halftone_flat_pct = float(np.clip(p.halftone_flat_pct, 0, 100))
         for k in ("line_zones_color", "line_sil_color"):
             v = str(getattr(p, k) or "").strip().lower()
             ok = v in ("", "tones") if k == "line_zones_color" else v == ""
@@ -719,6 +790,13 @@ def tone_lut(p: Params) -> np.ndarray:
     return np.clip(v * 255 + 0.5, 0, 255).astype(np.uint8)
 
 
+def source_image(img: np.ndarray, p: Params) -> np.ndarray:
+    """The image the stencils are made from: the source, or its negative (`pre_invert`). Taken as
+    the image itself, not as a preprocessing: the paints are measured on it, and the compare
+    views and the exported image show it."""
+    return 255 - img if p.pre_invert else img
+
+
 def preprocess_active(p: Params) -> bool:
     return bool(p.pre_auto_levels or p.pre_clahe > 0 or tone_active(p)
                 or abs(p.pre_saturation - 100) > 1e-3 or p.pre_sharpen > 0)
@@ -899,7 +977,7 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     H = max(4, min(SH - oy, int(round((vy1 - vy0) * ppm))))
     h0, w0 = src.shape[:2]
     interp = cv2.INTER_AREA if W < w0 else cv2.INTER_CUBIC
-    raw = cv2.resize(src, (W, H), interpolation=interp)
+    raw = source_image(cv2.resize(src, (W, H), interpolation=interp), p)
     check_cancel()
     resized = preprocess_image(raw, p, ppm)
     check_cancel()
@@ -1361,7 +1439,7 @@ def area_exempt(prep: "Prepared", p: Params, color_ids: list) -> list:
     zones = {t: forced[t] for t in p.flat_exempt_tones() if t in forced}
     out = []
     for li, ci in enumerate(color_ids):
-        painted = set(color_ids[li:]) if p.layering == "cumulative" else {ci}
+        painted = set(color_ids[li:]) if cumulative(p) else {ci}
         mine = [z for t, z in zones.items() if t in painted]
         other = [z for t, z in zones.items() if t not in painted]
         out.append(None if not zones else (np.logical_or.reduce(mine) if mine else None,
@@ -2901,12 +2979,13 @@ def merge_line_islands(opening: np.ndarray, p: Params, color, support) -> tuple[
 
 
 def colors_only(p: Params) -> bool:
-    """True when the layer paints (`layer_colors`) do not change the cut: flat-colour style, no
-    merge (weighted by the colour difference), no key-detail search (made against the simulated
-    render of the paints), no silhouette limited to weak edges (same). A change of paint alone can
-    then reuse the geometry of the previous result (see `recolor`)."""
+    """True when the layer paints (`layer_colors`) do not change the cut: flat-colour or halftone
+    style (the screen follows the tones measured on the image, not the paints), no merge (weighted
+    by the colour difference), no key-detail search (made against the simulated render of the
+    paints), no silhouette limited to weak edges (same). A change of paint alone can then reuse the
+    geometry of the previous result (see `recolor`)."""
     merges = p.merge_amount > 0 and (p.merge_channels or p.merge_islands)
-    return (p.stencil_style == "fill" and not merges and not p.outline
+    return (p.stencil_style != "line" and not merges and not p.outline
             and not (p.outline_subject and p.outline_subject_weak))
 
 
@@ -2919,6 +2998,12 @@ def recolor(res: "Result", p: Params) -> "Result":
               else replace(L, color=paints.get(L.index, res.prepared.palette[L.tone]))
               for L in res.layers]
     return replace(res, params=p, layers=layers)
+
+
+def job_params(p: Params) -> Params:
+    """Settings of the colour layer jobs: in the halftone style, no channel merge (the dots are
+    narrow openings it would close)."""
+    return replace(p, merge_channels=False) if p.stencil_style == "halftone" else p
 
 
 def layer_job(job):
@@ -2957,6 +3042,538 @@ def _outline_paints(cut0: np.ndarray, s: np.ndarray, opening: np.ndarray, merged
     cut by its manual bridges, `s` its opening before the automatic bridges, `opening` after."""
     cut = _bridge_cut(cut0 | _cut_by(s, opening), opening, merged)
     return (opening > 0) if cut is None else ((opening > 0) | cut)
+
+
+# --------------------------------------------------------------------------
+# Halftone style: the colour layers render the continuous tones of the image with a screen
+# --------------------------------------------------------------------------
+# Each pixel of the image is placed, by its lightness, on the chain of the tones sprayed one over
+# the other (what shows before the first layer, then the tone of each layer, light to dark): between
+# tone k-1 and tone k, layer k covers the share t of the surface with its dots, over layer k-1 (flat
+# there). The hue counts through the tone zones only (which tone a pixel is near).
+# A stencil keeps a strip of material between two dots, so a screen cannot cover more than
+# `cmax`; beyond half the way from it to 1, the layer is cut flat, and the coverage bends towards
+# `cmax` before (halftone_knee) so that the darkest screened tones keep a gradient. Below the
+# smallest dot that can be cut, the dots are thinned out (ordered dithering) instead of shrinking.
+# Below a given size the dots are spread out instead of shrinking (ordered dithering, `halftone_mod`).
+# The edges of the dots and lines are dithered at the pixel: their sizes are right on average
+# instead of moving by whole pixels (bands), and the cut outline follows the mean edge.
+
+_BAYER4 = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], np.float32) + 0.5) / 16
+
+
+def _bayer(n: int) -> np.ndarray:
+    """Ordered dither thresholds of an n x n Bayer matrix (n a power of 2), in (0, 1)."""
+    m = np.zeros((1, 1), np.int32)
+    while len(m) < n:
+        m = np.block([[4 * m, 4 * m + 2], [4 * m + 3, 4 * m + 1]])
+    return (m.astype(np.float32) + 0.5) / (n * n)
+
+
+_BAYER8 = _bayer(8)           # dots spread out by density: 64 levels
+HALFTONE_MODS = ("size", "density", "both")
+HALFTONE_MARGIN_PX = 1.5   # margin on the material limits: their opening / closing must not join or drop dots
+HALFTONE_NARROW = 2.0      # largest / smallest size of the screen below which a warning advises a larger pitch
+HALFTONE_NEVER_FLAT = 1.01 # coverage asked for "never flat": above any tone (t <= 1)
+
+
+def halftone_limits(p: Params) -> dict:
+    """Screen geometry allowed by the material: pitch (mm, enlarged when the material does not leave
+    room for a dot and a strip), smallest and largest dot (Ø, side or line width, mm), the coverage
+    they give (cmin, cdot), the largest coverage of the screen (cmax: the largest dots, or the
+    lines they join into) and the coverage above which the layer is cut flat (cfull)."""
+    ppm = p.px_per_mm
+    margin = HALFTONE_MARGIN_PX / ppm
+    # material left between two dots or lines: the one chosen, never less than the material's
+    strip = max(p.halftone_gap_mm, p.min_strip_mm) + margin
+    dmin = max(p.halftone_dmin_mm, p.min_opening_mm) + margin
+    pitch = max(p.halftone_pitch_mm, dmin + strip + 0.1)
+    dmax = pitch - strip
+    shape = p.halftone_shape
+
+    def cov(d):
+        if shape == "round":
+            return math.pi * d * d / (4 * pitch * pitch)
+        if shape == "square":
+            return (d / pitch) ** 2
+        return d / pitch
+    cmin, cdot = cov(dmin), cov(dmax)
+    # below this size the dots are spread out (density) instead of shrinking: the smallest dot
+    # (size), the largest (density: all the dots the same size) or half way (both)
+    mod = p.halftone_mod if shape != "lines" else "size"
+    dsw = {"size": dmin, "density": dmax, "both": (dmin + dmax) / 2}[mod]
+    csw = cov(dsw)
+    join = p.halftone_join and shape != "lines"
+    cmax = dmax / pitch if join else cdot          # joined: lines as wide as the largest dot
+    # continuous lines: from the thinnest to the widest, never flat; dots: flat beyond the share
+    # chosen (100 % = never), else half way from the largest coverage of the screen to 1
+    if shape == "lines" or p.halftone_flat_pct >= 100:
+        cfull = HALFTONE_NEVER_FLAT if shape != "lines" else 1.0
+    elif p.halftone_flat_pct > 0:
+        cfull = p.halftone_flat_pct / 100.0
+    else:
+        cfull = (1 + cmax) / 2
+    # a screen whose largest size is not at least twice its smallest one hardly shows any gradient:
+    # advised pitch for a largest size three times the smallest (rounded up to 0.5 mm)
+    advised = math.ceil((3 * dmin + strip) * 2) / 2
+    return dict(pitch=pitch, requested=p.halftone_pitch_mm, dmin=dmin, dmax=dmax, strip=strip,
+                cmin=cmin, cdot=cdot, cmax=cmax, cfull=cfull, join=join, dsw=dsw, csw=csw,
+                narrow=dmax < HALFTONE_NARROW * dmin, advised=advised)
+
+
+def _capsule_lut(w: float, pitch: float, n: int = 64) -> tuple[np.ndarray, np.ndarray]:
+    """Round dots joining into lines: (coverage of the cell, length) of a capsule of width `w`
+    stretched along u from a disc (length w) to a full line (length pitch + w), clipped to its cell."""
+    lens = np.linspace(w, pitch + w, n)
+    us = (np.arange(400) + 0.5) / 400 * pitch - pitch / 2
+    covs = []
+    for ln in lens:
+        e = np.maximum(np.abs(us) - (ln - w) / 2, 0)
+        h = np.sqrt(np.maximum((w / 2) ** 2 - e ** 2, 0))
+        covs.append(float((2 * h).mean() / pitch))
+    return np.array(covs), lens
+
+
+def _halftone_dot(shape: str, c: np.ndarray, lim: dict) -> tuple[np.ndarray, np.ndarray]:
+    """(width across the u direction, length along it) of the dot covering the share c of its cell
+    (mm; width = length for a disc or a square). Past the largest dot, joined dots stretch along u
+    into lines (`lim["join"]`), else they stay at the largest size."""
+    pitch, dmax = lim["pitch"], lim["dmax"]
+    if shape == "round":
+        d = np.minimum(2 * pitch * np.sqrt(c / math.pi), dmax)
+    else:
+        d = np.minimum(pitch * np.sqrt(c), dmax)
+    w, ln = d, d.copy()
+    if lim["join"]:
+        more = c > lim["cdot"]
+        if more.any():
+            if shape == "round":
+                covs, lens = _capsule_lut(dmax, pitch)
+                ln[more] = np.interp(c[more], covs, lens)
+            else:                                   # rectangle: reaches the cell border at c = dmax / pitch
+                ln[more] = np.minimum(c[more] * pitch * pitch / dmax, pitch * 1.001)
+    return w, ln
+
+
+def halftone_knee(c: np.ndarray, lim: dict) -> np.ndarray:
+    """Coverage the screen gives for the coverage `c` asked: the same up to a knee, then rising
+    more slowly to the largest coverage `cmax`, reached where the layer turns flat (`cfull`):
+    the darkest screened tones keep a gradient instead of all ending at the largest size."""
+    cmax, cfull = lim["cmax"], lim["cfull"]
+    c0 = max(0.0, 2 * cmax - cfull)
+    if cfull - c0 < 1e-6:
+        return np.minimum(c, cmax)
+    return np.where(c > c0, c0 + (np.minimum(c, cfull) - c0) * (cmax - c0) / (cfull - c0), c)
+
+
+def halftone_chain(prep: Prepared, color_ids: list, sup: int | None,
+                   support) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(Lab of the chain, float L* 0..100: what shows before the first layer, i.e. the tone left to
+    the support or else the support, then the tone of each colour layer; inside of the image (subject);
+    L* of the prepared image). The tones are measured on the prepared image, the one the screen
+    follows."""
+    lab = cv2.cvtColor(prep.resized.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
+    inside = prep.fg if prep.fg is not None else np.ones(prep.labels.shape, bool)
+
+    def mean(ci):
+        z = (prep.labels == ci) & inside
+        return lab[z].mean(axis=0) if z.any() else _lab(prep.palette[ci])[0]
+    first = mean(sup) if sup is not None else _lab(support)[0]
+    chain = np.array([first] + [mean(ci) for ci in color_ids], np.float32)
+    return chain, inside, lab[..., 0].copy()
+
+
+HALFTONE_RANGE_PCT = 1.0       # the ends of the chain reach the tones of the image but these extremes (%)
+HALFTONE_NEUTRAL_C = 6.0       # hue guard: a tone with less chroma than this (grey, black) goes with any hue
+HALFTONE_HUE_DEG = 45.0        # ... two chromatic tones farther apart in hue do not mix in a screen
+
+
+def halftone_stretch(chainL: np.ndarray, L: np.ndarray, inside: np.ndarray) -> np.ndarray:
+    """Ends of the chain moved out to the tones of the image (but the extreme `HALFTONE_RANGE_PCT` %):
+    the last layer goes flat at the darkest tone only, instead of past the mean of the darkest tone
+    zone. With a single stencil, the screen also starts at the lightest tone (a one-colour halftone
+    of the whole image); with several, the light end stays the tone left to the support, so that the
+    highlights of a light zone (skin) do not open onto the bare support."""
+    out = chainL.copy()
+    vals = L[inside] if inside.any() else L.ravel()
+    lo, hi = np.percentile(vals, (HALFTONE_RANGE_PCT, 100 - HALFTONE_RANGE_PCT))
+    if len(out) == 2 and out[0] > out[1]:         # one stencil, light support: from the lightest tone
+        out[0] = max(out[0], hi)
+    if len(out) > 1 and out[-1] < out[-2]:        # towards the darkest tone of the image
+        out[-1] = min(out[-1], lo)
+    return out
+
+
+def halftone_compatible(chain: np.ndarray) -> np.ndarray:
+    """ok[i, j]: a zone of tone i may be screened with tone j of the chain (hue guard): the neutral
+    tones (little chroma) go with any tone, two chromatic tones go together when their hues are
+    close. The first tone (tone left to the support) counts too: a skin zone does not open onto the
+    bare support where it is nearly as light as a bluish background."""
+    a, b = chain[:, 1], chain[:, 2]
+    chroma = np.hypot(a, b)
+    hue = np.degrees(np.arctan2(b, a))
+    d = np.abs((hue[:, None] - hue[None, :] + 180) % 360 - 180)
+    neutral = chroma < HALFTONE_NEUTRAL_C
+    ok = (d <= HALFTONE_HUE_DEG) | neutral[:, None] | neutral[None, :]
+    return ok
+
+
+HALFTONE_OFF_ZONE = 0.5    # L*: a segment away from the pixel's own tone is taken only when nearer by this
+
+
+def halftone_position(L: np.ndarray, k_of: np.ndarray, chain: np.ndarray,
+                      ok: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Place of each pixel on the chain of tones, by its lightness: (segment 1..n, i.e. between tone
+    k-1 and tone k, int8; position t along it, 0 = tone k-1 .. 1 = tone k, float32). `k_of`: chain
+    index of the pixel's tone zone; the segments on either side of it are preferred, so that a chain
+    that folds back in lightness (light paints on a dark support) is followed through the zones,
+    while a gradient crossing the limit of two zones stays continuous (same segment on both sides).
+    `ok` (see halftone_compatible): a pixel whose segment reaches a tone of another hue than its
+    zone's is left at the tone of its zone instead (flat), so that no screen of a foreign colour
+    shows over it."""
+    H, W = L.shape
+    best = np.full((H, W), np.inf, np.float32)
+    seg = np.ones((H, W), np.int8)
+    tt = np.zeros((H, W), np.float32)
+    for k in range(1, len(chain)):
+        check_cancel()
+        a, b = float(chain[k - 1]), float(chain[k])
+        if abs(a - b) < 1e-3:               # two tones of the same lightness: reached at once
+            t = np.ones((H, W), np.float32)
+        else:
+            t = np.clip((a - L) / (a - b), 0, 1).astype(np.float32)
+        cost = np.abs(L - (a + t * (b - a))) + np.where((k_of == k) | (k_of == k - 1), 0, HALFTONE_OFF_ZONE)
+        upd = cost < best
+        best[upd] = cost[upd]
+        seg[upd] = k
+        tt[upd] = t[upd]
+    if ok is not None and not ok.all():
+        si = seg.astype(np.intp)
+        bad = ~(ok[k_of, si - 1] & ok[k_of, si])
+        if bad.any():
+            seg = np.where(bad, np.maximum(k_of, 1), seg).astype(np.int8)
+            tt = np.where(bad, (k_of > 0).astype(np.float32), tt)
+    return seg, tt
+
+
+def halftone_masks(prep: Prepared, p: Params, color_ids: list, sup: int | None, support,
+                   extra_area_mm2: float = 0.0, covered: dict | None = None) -> list:
+    """Halftone style: the opening of each colour layer (image area, uint8 0/255), before the
+    material cleaning of `effects.clean_after`. The screen is anchored to the support (the same grid
+    for every layer). `covered`: filled with {layer position: line pixels left uncut because a
+    darker line covers them} (lines, "covered"; see halftone_under_bridges).
+    The layers are nested (see `cumulative`): under everything darker than its
+    tone, a layer keeps its widest lines or largest dots, the darker layers painting theirs in their
+    middle, or is flat (dots, `halftone_flat_under`)."""
+    n = len(color_ids)
+    if not n:
+        return []
+    ppm = p.px_per_mm
+    H, W = prep.labels.shape
+    lim = halftone_limits(p)
+    pitch, dmin, dmax, strip = lim["pitch"], lim["dmin"], lim["dmax"], lim["strip"]
+    cmin, cfull = lim["cmin"], lim["cfull"]
+    chain, inside_img, L_img = halftone_chain(prep, color_ids, sup, support)
+    shape = p.halftone_shape
+    # tones at the scale of the screen: a plain blur, about the area of a cell (not zone by zone:
+    # the limits of the tone zones would show as steps in the gradients)
+    L = cv2.GaussianBlur(L_img, (0, 0), max(0.5, 0.35 * pitch * ppm))
+    if shape != "lines":
+        del L_img
+    chainL = halftone_stretch(chain[:, 0], L, inside_img)
+    del inside_img
+    k_of = np.zeros(max(len(prep.palette), int(prep.labels.max()) + 1), np.int8)   # tone -> chain index
+    for li, ci in enumerate(color_ids):
+        k_of[ci] = li + 1
+    k_of = k_of[prep.labels]
+    # hue guard with several stencils only (one stencil screens the whole image in its colour)
+    ok = halftone_compatible(chain) if p.halftone_hue_guard and not prep.gray and n > 1 else None
+    seg, t = halftone_position(L, k_of, chainL, ok)
+    del L
+    # painted flat zones stay flat: the tone of their zone, without screen
+    flat = prep.flat_zones.copy() if prep.flat_zones is not None else None
+    for z in (prep.flat_forced_zones or {}).values():
+        flat = z.copy() if flat is None else (flat | z)
+    if flat is not None:
+        seg = np.where(flat, np.maximum(k_of, 1), seg).astype(np.int8)
+        t = np.where(flat, (k_of > 0).astype(np.float32), t)
+    check_cancel()
+    inside = prep.fg
+    th = math.radians(p.halftone_angle)
+    c, s = math.cos(th), math.sin(th)
+    ys, xs = np.mgrid[0:H, 0:W].astype(np.float32)
+    X = (xs + 0.5 + prep.off_px[0]) / ppm
+    Y = (ys + 0.5 + prep.off_px[1]) / ppm
+    del xs, ys
+    u = X * c + Y * s
+    v = -X * s + Y * c
+    del X, Y
+    # dots, several stencils, how the dots of the layers meet (`halftone_overlap`):
+    #  overlap: the darker dots laid in the middle of the lighter ones;
+    #  offset: no dot over another one: the grid of every other layer is shifted half a cell
+    #    diagonally (its dots in the gaps of the previous one), the dots of two successive tones are
+    #    laid side by side (the lighter ones shrink as the darker ones grow) and each dot shrinks to
+    #    stay clear of the layers laid before it;
+    #  darkest: same grid, a lighter dot that would touch a darker dot or flat part is left out
+    #    whole (a dot hollowed by a darker one would leave an island of material); the layers are
+    #    made from the darkest one.
+    # Over a flat part (`halftone_flat_under`) the dots overlap on purpose: overlap only.
+    # Lines: overlap (darker lines in the middle of the lighter ones), covered (the same, but a
+    # lighter line is not cut where a darker one is as wide: same render, less cutting, a stronger
+    # stencil) or darkest (the lighter line stops where the darker one starts: the line changes
+    # colour along it); "offset" has no room between the lines (the strip of material), taken as
+    # darkest. Dots: "covered" is taken as overlap.
+    if n < 2:
+        mode = "overlap"
+    elif shape == "lines":
+        mode = {"offset": "darkest"}.get(p.halftone_overlap, p.halftone_overlap)
+    else:
+        mode = p.halftone_overlap if not p.halftone_flat_under else "overlap"
+        mode = "overlap" if mode == "covered" else mode
+    no_overlap = mode == "offset"
+    if no_overlap:                          # round dots only: joined lines would leave no gap
+        lim = halftone_limits(replace(p, halftone_join=False))
+        cmin, cfull = lim["cmin"], lim["cfull"]
+
+    def grid(o: float = 0.0):
+        """Cells of the screen shifted by `o` mm along u and v: (centre of each pixel's cell in image
+        pixels x, y; dither threshold of the cell; distance to the centre along u, along v, mm)."""
+        iu = np.floor((u - o) / pitch)
+        iv = np.floor((v - o) / pitch)
+        cu = (iu + 0.5) * pitch + o         # centre of the grid cell
+        cv_ = (iv + 0.5) * pitch + o
+        gx = np.clip(np.floor((cu * c - cv_ * s) * ppm - prep.off_px[0]), 0, W - 1).astype(np.int32)
+        gy = np.clip(np.floor((cu * s + cv_ * c) * ppm - prep.off_px[1]), 0, H - 1).astype(np.int32)
+        gb = _BAYER8[np.mod(iu, 8).astype(np.int8), np.mod(iv, 8).astype(np.int8)]
+        return gx, gy, gb, np.abs(u - cu), np.abs(v - cv_)
+    if shape == "lines":
+        # continuous lines: the width is read on the centre line of each band, from the image
+        # blurred a little (not zone by zone: no limit of the tone zones shows along a line), so
+        # that it follows the image along the line and stays the same across it
+        cu = (np.floor(u / pitch) + 0.5) * pitch
+        mx = ((cu * c - v * s) * ppm - prep.off_px[0] - 0.5).astype(np.float32)
+        my = ((cu * s + v * c) * ppm - prep.off_px[1] - 0.5).astype(np.float32)
+        del cu
+        Lc = cv2.remap(cv2.GaussianBlur(L_img, (0, 0), max(0.5, 0.25 * pitch * ppm)), mx, my,
+                       cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        ix = np.clip(np.rint(mx), 0, W - 1).astype(np.int32)
+        iy = np.clip(np.rint(my), 0, H - 1).astype(np.int32)
+        del mx, my, L_img
+        seg_c, t_c = halftone_position(Lc, k_of[iy, ix], chainL, ok)
+        if flat is not None:
+            fc = flat[iy, ix]
+            seg_c = np.where(fc, np.maximum(k_of[iy, ix], 1), seg_c).astype(np.int8)
+            t_c = np.where(fc, (k_of[iy, ix] > 0).astype(np.float32), t_c)
+        del Lc, ix, iy
+    del k_of
+    # lines: au = distance to the centre line of the band
+    px, py, bay, au, av = base = grid()
+    # lines: bridges across them (`halftone_bridges`), every `every` mm along each line, shifted by
+    # half a spacing from one line to the next (`halftone_bridge_stagger`) and by a share of it from
+    # one layer to the next (under a bridge of a darker line, the lighter one stays open)
+    bridge_dist = None
+    # lines, "covered": the lighter line kept under the bridges of the darker ones (screen bridges on)
+    under_br = p.halftone_under_bridges and p.halftone_bridges
+    if shape == "lines" and p.halftone_bridges:
+        bw = max(p.halftone_bridge_w_mm, p.min_strip_mm + HALFTONE_MARGIN_PX / ppm)
+        every = max(p.halftone_bridge_every_mm, 2 * bw + dmin)
+        band = np.floor(u / pitch)
+        # the lines are followed from the top of the image (from the left when horizontal)
+        sign = 1.0 if c > 1e-9 else -1.0     # v grows downwards when c > 0; horizontal: leftwards
+        along = sign * v
+        # where the centre line of each band enters and leaves the image: no bridge nearer either
+        # end of a line than half a spacing
+        b0 = int(band.min())
+        uc = (np.arange(b0, int(band.max()) + 1) + 0.5) * pitch
+        x0, y0 = prep.off_px[0] / ppm, prep.off_px[1] / ppm
+        x1, y1 = x0 + W / ppm, y0 + H / ppm
+        v_lo, v_hi = np.full(len(uc), -np.inf), np.full(len(uc), np.inf)
+        for A, B, lo, hi in ((uc * c, -s, x0, x1), (uc * s, c, y0, y1)):
+            if abs(B) > 1e-9:               # A + B v within [lo, hi]
+                e1, e2 = (lo - A) / B, (hi - A) / B
+                v_lo, v_hi = np.maximum(v_lo, np.minimum(e1, e2)), np.minimum(v_hi, np.maximum(e1, e2))
+        start, end = (v_lo, v_hi) if sign > 0 else (-v_hi, -v_lo)
+        ib = (band - b0).astype(np.int32)
+        ok_b = np.isfinite(start) & np.isfinite(end)
+        start = np.where(ok_b, start, 0.0)[ib]
+        end = np.where(ok_b, end, -np.inf)[ib]
+
+        def bridge_dist(k: int) -> np.ndarray:
+            """Distance (mm), along the line, to the middle of the nearest bridge of layer k."""
+            share = (k - 1) / n + (0.5 * np.mod(band, 2) if p.halftone_bridge_stagger else 0)
+            first = start + every * (0.5 + np.mod(share, 1))
+            last = np.floor((end - every / 2 - first) / every)    # index of the last bridge kept
+            m = np.clip(np.rint((along - first) / every), 0, np.maximum(last, 0))
+            return np.where(last >= 0, np.abs(along - (first + m * every)), np.inf)
+    if not no_overlap:
+        del u, v
+    # pixel dither of the edges: a pixel is opened in proportion to its share inside the shape, so
+    # that the widths are right on average instead of moving by whole pixels (bands of equal width)
+    edge_dither = 0.5 - _BAYER4[np.arange(H)[:, None] % 4, np.arange(W)[None, :] % 4]
+    # dots: under the darker tones a layer is flat (`halftone_flat_under`: the darker dots on its
+    # colour, the truest render) or keeps its largest dots, the darker ones in their middle
+    under_flat = p.halftone_flat_under
+    out = []
+    for k in (range(n, 0, -1) if mode == "darkest" else range(1, n + 1)):
+        check_cancel()
+        if shape == "lines":
+            # no flat part: under the darker tones the layer keeps its widest lines, the darker
+            # layers paint theirs in their middle (lines with a darker core); painted flat zones
+            # stay flat
+            full = flat & (seg >= k) if flat is not None else np.zeros((H, W), bool)
+        else:
+            # flat in its own tones beyond the threshold (never at 100 %), and under the darker
+            # tones when asked; painted flat zones stay flat
+            full = (seg == k) & (t >= cfull)
+            if under_flat:
+                full |= seg > k
+            if flat is not None:
+                full |= flat & (seg >= k)
+        if inside is not None:
+            full &= inside
+        full = clean_mask(np.where(full, 255, 0).astype(np.uint8), p, extra_area_mm2)
+        room = cv2.distanceTransform((full == 0).astype(np.uint8), cv2.DIST_L2, 5) / ppm - strip
+        line_all = None
+        if shape == "lines":
+            # from the thinnest line (lightest tone of the layer) to the widest one (its tone)
+            # under the darker tones: the widest line (darker ones in its middle), or none (darkest:
+            # the whole width left to the darker line, a hollowed line would leave an island)
+            cov = np.where(seg_c == k, t_c, np.where(seg_c > k, -1.0 if mode == "darkest" else 1.0, -1.0))
+            if mode == "covered":
+                # widest darker line at each point: the next layer at its width in its own tones,
+                # every darker layer at its widest beyond them; this layer's line is at its widest
+                # under the darker tones: left uncut where a darker one is as wide
+                dark = np.where(seg_c == k + 1, dmin + (dmax - dmin) * t_c, np.where(seg_c > k + 1, dmax, 0))
+                # covered: the rim of the light line left on each side of the darker one is not wider
+                # than the margin chosen (the spray blurs it away)
+                cover = dmax - 2 * p.halftone_cover_margin_mm - HALFTONE_COVER_TOL_MM
+                gone = ((seg_c > k) & (dark >= cover)).astype(np.uint8)
+                # the light line goes on under the ends of the darker one (the larger of the minimum
+                # opening and strip), whose corners and ends the material limits round off
+                # (halftone_clean): hidden there, it fills them (render checked identical)
+                r = max(p.min_opening_mm, p.min_strip_mm) * ppm + HALFTONE_MARGIN_PX
+                gone = cv2.erode(gone, disk(r)) > 0
+                if bridge_dist is not None and under_br:
+                    # kept open under the bridges of the darker lines (and a little past them)
+                    for j in range(k + 1, n + 1):
+                        gone &= bridge_dist(j) > bw / 2 + r / ppm
+                # the line as it would be cut without it (for the bridges of the darker lines)
+                full_w = np.minimum(np.where(cov >= 0, dmin + (dmax - dmin) * np.clip(cov, 0, 1), 0), 2 * room)
+                sd_all = np.where(full_w >= dmin, full_w / 2 - au, -np.inf)
+                if bridge_dist is not None:
+                    sd_all = np.minimum(sd_all, bridge_dist(k) - bw / 2)
+                line_all = sd_all * ppm + edge_dither >= 0
+                del sd_all
+                del full_w
+                cov = np.where(gone, -1.0, cov)
+                del dark, gone
+            if k == 1 and p.halftone_trim:
+                # only where the bare support is not light enough: no line below the threshold,
+                # the thinnest line at it
+                tau = p.halftone_trim_pct / 100.0
+                cov = np.where(seg_c == 1, np.where(t_c < tau, -1.0, (t_c - tau) / (1 - tau)), cov)
+            size = np.where(cov >= 0, dmin + (dmax - dmin) * np.clip(cov, 0, 1), 0)
+            size = np.minimum(size, 2 * room)           # tapers off before the flat part
+            sd = np.where(size >= dmin, size / 2 - au, -np.inf)
+            if bridge_dist is not None:     # material across the line at each bridge
+                sd = np.minimum(sd, bridge_dist(k) - bw / 2)
+        else:
+            if no_overlap:                  # every other layer on the shifted grid
+                px, py, bay, au, av = grid(pitch / 2) if k % 2 == 0 else base
+            sc, tc = seg[py, px], t[py, px]
+            if no_overlap:
+                # side by side: between this tone and the next one, the dots of this layer shrink
+                # as those of the next one grow in their gaps; beyond, none
+                cov = np.where(sc == k, halftone_knee(tc, lim), np.where(sc == k + 1, lim["cdot"] * (1 - tc), 0))
+            else:                           # under the darker tones: the largest dots
+                cov = np.where(sc == k, halftone_knee(tc, lim), np.where((not under_flat) & (sc > k), lim["cmax"], 0))
+            del sc, tc
+            w, ln = _halftone_dot(shape, cov, lim)
+            # spread out instead of shrinking (below the size where the density takes over)
+            tiny = cov < lim["csw"]
+            w = np.where(tiny, np.where(cov > lim["csw"] * bay, lim["dsw"], 0), w)
+            ln = np.where(tiny, w, ln)
+            # kept a strip away from the flat part: the dot shrinks to fit (half its length, or half
+            # the diagonal of a rectangle, within the room around its centre)
+            ext = ln if shape == "round" else np.hypot(ln, w)
+            fit = room[py, px]
+            clear = None
+            if mode != "overlap" and out:   # ... and clear of the layers made before it
+                prev = np.zeros((H, W), np.uint8)
+                for m_prev in out:
+                    prev |= m_prev
+                clear = (cv2.distanceTransform((prev == 0).astype(np.uint8), cv2.DIST_L2, 5) / ppm)[py, px]
+                clear -= HALFTONE_MARGIN_PX / ppm
+                del prev
+                if no_overlap:              # side by side: the dot shrinks to fit
+                    fit = np.minimum(fit, clear)
+            f = np.clip(2 * fit / np.maximum(ext, 1e-6), 0, 1)
+            if mode == "darkest" and clear is not None:
+                f = np.where(ext * f / 2 <= clear, f, 0)   # touching a darker one: left out whole
+            del fit, clear
+            w, ln = w * f, ln * f
+            if shape == "round":
+                e = np.maximum(au - (ln - w) / 2, 0)
+                sd = w / 2 - np.sqrt(e * e + av * av)
+            else:
+                sd = np.minimum(ln / 2 - au, w / 2 - av)
+            sd = np.where(w >= dmin, sd, -np.inf)
+            del w, ln, ext, f, tiny
+        dots = sd * ppm + edge_dither >= 0              # signed distance to the edge, in pixels
+        if line_all is not None and covered is not None:
+            left = line_all & ~dots
+            if inside is not None:
+                left &= inside
+            if left.any():
+                covered[k - 1] = left
+        del cov, room, sd, line_all
+        m = (full > 0) | dots
+        if inside is not None:
+            m &= inside
+        out.append(np.where(m, 255, 0).astype(np.uint8))
+    return out[::-1] if mode == "darkest" else out
+
+
+def halftone_under_bridges(covered: dict, layers: list, p: Params, box: tuple) -> dict:
+    """Lines "covered": the pieces of the lighter lines left uncut (`covered` of halftone_masks)
+    that go back under the bridges of the darker lines, which would otherwise show the bare support
+    there instead of the lighter colour: {layer position: pieces (image area, bool)}. A piece goes
+    on a little past the bridge under the darker line. `layers`: the colour layers, `box`: (x, y,
+    width, height) of the image area in the sheet."""
+    X0, Y0, W, H = box
+    r = max(p.min_opening_mm, p.min_strip_mm) * p.px_per_mm + HALFTONE_MARGIN_PX
+    out = {}
+    for li, left in sorted(covered.items()):
+        cut = None
+        for L in layers[li + 1:]:
+            if L.bridge_cut is not None:
+                c = L.bridge_cut[Y0:Y0 + H, X0:X0 + W]
+                cut = c.copy() if cut is None else (cut | c)
+        if cut is None or not cut.any():
+            continue
+        piece = left & (cv2.dilate(cut.astype(np.uint8), disk(r)) > 0)
+        if piece.any():
+            out[li] = piece
+    return out
+
+
+def halftone_clean(mask: np.ndarray, p: Params, limit: np.ndarray | None) -> np.ndarray:
+    """Material limits of a halftone layer (`effects.clean_after`, which keeps the small openings),
+    with the dithered edge pixels it rubbed off put back: the opening and closing round them away,
+    while the screen already keeps its sizes clear of the limits (`HALFTONE_MARGIN_PX`)."""
+    c = fxmod.clean_after(mask, p, limit)
+    c = c | (mask & cv2.dilate(c, np.ones((3, 3), np.uint8)))
+    # what they put back may enclose a few pixels of material: filled (pieces of material too small
+    # to hold, as in clean_after)
+    amin = max(4, int(p.min_area_mm2 * p.px_per_mm ** 2))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(255 - c, connectivity=4)
+    H, W = c.shape
+    x, y, w, h, a = (st[:, i] for i in range(5))
+    small = (a < amin) & (x > 0) & (y > 0) & (x + w < W) & (y + h < H)
+    small[0] = False
+    if small.any():
+        c = np.where(small[lab], np.uint8(255), c)
+    return c
 
 
 # True: the first computation of the colour layers keeps its bridges when an exclusive outline
@@ -3107,18 +3724,28 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
     targets, cleaned_all = [], []
     if p.stencil_style == "line":
         color_ids = []
-    for li, ci in enumerate(color_ids):
-        if p.layering == "cumulative":
+    halftone = p.stencil_style == "halftone"
+    pj = job_params(p)
+    if halftone:
+        # the screen is made within the material limits: cleaned without dropping the small openings
+        ht_covered = {}                    # lines "covered": light lines left uncut, for the bridges
+        targets = halftone_masks(prep, p, color_ids, sup, support, extra_area,
+                                 ht_covered if p.halftone_under_bridges and p.halftone_bridges else None)
+        limit = None if prep.fg is None else np.where(prep.fg, 255, 0).astype(np.uint8)
+        cleaned_all = run_threads([(lambda t=t: halftone_clean(t, p, limit)) for t in targets])
+    for li, ci in enumerate(color_ids if not halftone else []):
+        if cumulative(p):
             t = np.isin(labels, color_ids[li:])
         else:
             t = labels == ci
         if prep.fg is not None:            # removed background: left as bare support
             t &= prep.fg
         targets.append(np.where(t, 255, 0).astype(np.uint8))
-    # the layers are cleaned independently of each other: in parallel
-    cleaned_all = run_threads([(lambda t=t, e=e: clean_mask(t, p, extra_area, e))
-                               for t, e in zip(targets, exempts)])
-    if p.fill_gaps and p.layering == "exclusive" and cleaned_all:   # cumulative: the layer below shows
+    if not halftone:
+        # the layers are cleaned independently of each other: in parallel
+        cleaned_all = run_threads([(lambda t=t, e=e: clean_mask(t, p, extra_area, e))
+                                   for t, e in zip(targets, exempts)])
+    if p.fill_gaps and not cumulative(p) and cleaned_all:   # cumulative: the layer below shows
         cleaned_all, targets = fill_gaps(cleaned_all, targets, labels, prep.palette, color_ids, p)
 
     # Effects of the layers (each layer its own stack), applied before lines, merges and bridges
@@ -3131,7 +3758,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
         limit = None if prep.fg is None else np.where(prep.fg, 255, 0).astype(np.uint8)
         cleaned_all = fxmod.apply_all(cleaned_all, fx, p, prep.resized, prep.off_px, limit,
                                       fxmod.options(p.layer_effects), fx_under)
-    excl = p.layering == "exclusive"
+    excl = not cumulative(p)
     if excl:                              # each spot painted by one layer only (material limits)
         cleaned_all = exclusive_layers(cleaned_all, targets, p, extra_area, fx_under, exempts)
 
@@ -3226,7 +3853,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
                 later |= c2
             hidden = place(later) > 0
         # visibility of a merge: contrast between this paint and what shows without it
-        under = colors[li - 1] if (p.layering == "cumulative" and li > 0) else support
+        under = colors[li - 1] if (cumulative(p) and li > 0) else support
         de = float(np.linalg.norm(_lab(colors[li]) - _lab(under)))
         protect = place(strokes[li]) > 0 if li in strokes else None
         # exclusive: the merges may not paint the areas of the lighter layers (nor of the darker
@@ -3240,7 +3867,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
             others = place(o) > 0 if o.any() else None
         if forbid_extra is not None:      # outline stencils excluded from the colour layers
             others = forbid_extra if others is None else (others | forbid_extra)
-        return (place(cleaned), hidden, p, float(np.clip(de / 40.0, 0.15, 1.0)), protect,
+        return (place(cleaned), hidden, pj, float(np.clip(de / 40.0, 0.15, 1.0)), protect,
                 manual.segments(by_layer.get(li + 1, [])), others)
 
     def color_layer(li, ci, result, mb=manual):
@@ -3263,11 +3890,26 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
     # computation skips the automatic bridges (render of the sheet once they are retouched): they
     # are computed once, in the second one, which every colour layer then goes through.
     two_pass = bool(excl and color_ids and any(group_exclusive(p, groups[g]) for g in order))
-    p_first = replace(p, bridges=False) if two_pass and p.bridges and not FIRST_PASS_BRIDGES else None
+    p_first = replace(pj, bridges=False) if two_pass and p.bridges and not FIRST_PASS_BRIDGES else None
     jobs1 = [layer_job_of(li, ci) for li, ci in enumerate(color_ids)]
     # layer_job changes the opening of its job: jobs1 kept as is for the second computation
-    results = run_layer_jobs([(j[0].copy(), j[1], p_first or p, *j[3:]) for j in jobs1])
+    results = run_layer_jobs([(j[0].copy(), j[1], p_first or pj, *j[3:]) for j in jobs1])
     layers = [color_layer(li, ci, r) for (li, ci), r in zip(enumerate(color_ids), results)]
+    if halftone and ht_covered:
+        # a bridge of a darker line would show the bare support where the lighter line is left
+        # uncut beneath: the lighter line goes back under it, and that layer is computed again
+        # from the darkest one: the bridges of a layer computed again are those the lighter ones see
+        for li in sorted(ht_covered, reverse=True):
+            piece = halftone_under_bridges({li: ht_covered[li]}, layers, p, (X0, Y0, W, H)).get(li)
+            if piece is None:
+                continue
+            u = np.where(piece, np.uint8(255), np.uint8(0))
+            limit = None if prep.fg is None else np.where(prep.fg, 255, 0).astype(np.uint8)
+            cleaned_all[li] = halftone_clean(cleaned_all[li] | u, p, limit)   # no stray pixel of material
+            targets[li] = targets[li] | u
+            jobs1[li] = layer_job_of(li, color_ids[li])
+            j = jobs1[li]
+            layers[li] = color_layer(li, color_ids[li], run_layer_jobs([(j[0].copy(), j[1], p_first or pj, *j[3:])])[0])
     res = make_result(layers, detect_sim=detect_sim, detect_painted=detect_painted, lines_added=lines_added,
                       detect_sim_pre=detect_sim_pre, zone_lines=_zone_lines(entries))
 
@@ -3516,6 +4158,7 @@ def rebridge(old: Result, p: Params, ctx: dict) -> tuple | None:
     exclusive outline stencil painting something else; build is needed then.
     Returns (result, ctx of that result)."""
     mb = ManualBridges(p, *ctx["manual_args"])
+    pj = job_params(p)
     body = [L for L in old.layers if L.kind != "primer"]    # positions as in build (primer added last)
     by_layer = mb.assign("color", ctx["refs"])
     jobs, first = dict(ctx["jobs"]), dict(ctx["first"])
@@ -3524,10 +4167,10 @@ def rebridge(old: Result, p: Params, ctx: dict) -> tuple | None:
         segs = mb.segments(by_layer.get(li + 1, []))
         if segs != j[5]:
             changed.append(li)
-            jobs[li] = (j[0], j[1], p, j[3], j[4], segs, j[6])
+            jobs[li] = (j[0], j[1], pj, j[3], j[4], segs, j[6])
             if li in first:
                 j1, paint = first[li]
-                first[li] = ((j1[0], j1[1], p, j1[3], j1[4], segs, j1[6]), paint)
+                first[li] = ((j1[0], j1[1], pj, j1[3], j1[4], segs, j1[6]), paint)
     outlines, redo_out = [], []
     for o in ctx["outlines"]:
         mine = mb.assign("outline", [(o["n_out"], o["g"])]).get(o["n_out"], [])
@@ -3537,7 +4180,7 @@ def rebridge(old: Result, p: Params, ctx: dict) -> tuple | None:
             redo_out.append((o, mine))
         outlines.append(o)
     # colour layers: their last computation, and the first one where the lines were searched on it
-    p1 = replace(p, bridges=False) if ctx["first_no_bridges"] else p
+    p1 = replace(pj, bridges=False) if ctx["first_no_bridges"] else pj
     again1 = [li for li in changed if li in first]
     run = ([(jobs[li][0].copy(), *jobs[li][1:]) for li in changed]
            + [(first[li][0][0].copy(), first[li][0][1], p1, *first[li][0][3:]) for li in again1])

@@ -583,8 +583,68 @@ try {
     "Couleur de la silhouette": "Silhouette colour",
     "0 = trait continu. En trait seul, s'applique à tous les traits : les boucles fermées (silhouette, zones du coloriage) découpent des îlots ; les interruptions les tiennent comme des ponts.":
       "0 = continuous line. In lines only, applies to every line: closed loops (silhouette, colouring-book zones) cut islands out; the interruptions hold them like bridges.",
-    "Couleurs pleines : une couche de peinture par teinte (aplats), avec des traits en option. Trait seul : pas d'aplat, seulement des pochoirs de traits — détails clés, silhouette et/ou limites entre zones (coloriage) — un pochoir par couleur de trait.":
-      "Flat colours: one paint layer per tone, with optional lines. Lines only: no flat colour, only line stencils — key details, silhouette and/or limits between zones (colouring book) — one stencil per line colour.",
+    "Couleurs pleines : une couche de peinture par teinte (aplats), avec des traits en option. Trait seul : pas d'aplat, seulement des pochoirs de traits — détails clés, silhouette et/ou limites entre zones (coloriage) — un pochoir par couleur de trait. Trame : chaque pochoir rend les dégradés de l'image par des points (ou des lignes) dont la taille varie, comme une photo imprimée ; un seul pochoir donne une trame classique en une couleur.":
+      "Flat colours: one paint layer per tone, with optional lines. Lines only: no flat colour, only line stencils — key details, silhouette and/or limits between zones (colouring book) — one stencil per line colour. Halftone: each stencil renders the gradients of the image with dots (or lines) of varying size, like a printed photo; a single stencil gives a classic one-colour halftone.",
+    "Trame (demi-teintes)": "Halftone",
+    "Forme de la trame": "Screen shape", "Points ronds": "Round dots", "Points carrés": "Square dots",
+    "Les gros points s'allongent en lignes avant l'aplat": "Large dots stretch into lines before the flat area",
+    "Une fois à leur taille maximale (la bande mini de matériau entre deux points), les points s'allongent en chaînes puis en lignes : les tons foncés restent tramés plus longtemps avant de passer à l'aplat. Les bandes de matériau entre les lignes ne tiennent que par leurs bouts. Décochée : les points restent ronds (ou carrés) et l'aplat vient plus tôt.":
+      "Once at their largest size (the minimum strip of material between two dots), the dots stretch into chains then lines: the dark tones stay screened longer before turning into a flat area. The strips of material between the lines are held by their ends only. Unticked: the dots stay round (or square) and the flat area comes sooner.",
+    "Pas (mm)": "Pitch (mm)", "Angle (°)": "Angle (°)", "Taille mini (mm)": "Smallest size (mm)",
+    "Espacement mini (mm)": "Least spacing (mm)",
+    "Matière laissée au minimum entre deux points ou deux lignes voisins. Plus grand : points et lignes plus fins, pochoir plus solide, image plus claire. 0 = la bande mini du matériau (jamais moins).":
+      "Least material left between two neighbouring dots or lines. Larger: thinner dots and lines, a stronger stencil, a lighter image. 0 = the material's minimum strip (never less).",
+    "Trame : superposition cumulative (chaque pochoir est plein sous les teintes plus foncées et tramé entre sa teinte et la précédente).":
+      "Halftone: cumulative stacking (each stencil is flat under the darker tones and screened between its tone and the previous one).",
+    "Points ronds : la trame classique. Points carrés : couvrent un peu plus avant de laisser la place à l'aplat. Lignes : lignes continues d'un bord à l'autre de l'image, dont la largeur suit les tons le long de chaque ligne (fines dans les clairs, larges dans les foncés), sans aplat ; angle 0° = lignes verticales. Les bandes de matière entre elles ne tiennent que par leurs bouts : voir les ponts structurels.":
+      "Round dots: the classic screen. Square dots: cover a little more before giving way to the flat area. Lines: continuous lines from one edge of the image to the other, whose width follows the tones along each line (thin in the light tones, wide in the dark ones), never flat; angle 0° = vertical lines. The strips of material between them are held by their ends only: see the structural bridges.",
+    "Pas de trame d'une couleur éloignée de la zone": "No screen of a colour far from the zone's",
+    "Lignes seulement où elles sont nécessaires": "Lines only where they are needed",
+    "Ponts de trame (en travers des lignes)": "Screen bridges (across the lines)", "Espacement (mm)": "Spacing (mm)",
+    "Décalés d'une ligne à l'autre": "Shifted from one line to the next",
+    "Lignes : coupe chaque ligne à intervalle régulier par un pont de matière perpendiculaire, qui relie les bandes de matière entre les lignes : le pochoir tient sans dépendre des bouts des lignes. Avec plusieurs pochoirs, les ponts d'une couche sont décalés de ceux des autres (sous le pont d'une ligne foncée, la ligne claire reste ouverte).":
+      "Lines: cuts each line at regular intervals with a bridge of material across it, which links the strips of material between the lines: the stencil holds without depending on the ends of the lines. With several stencils, the bridges of a layer are shifted from those of the others (under the bridge of a dark line, the light line stays open).",
+    "Largeur des ponts de trame, le long de la ligne ; jamais moins que la bande mini du matériau.":
+      "Width of the screen bridges, along the line; never less than the material's minimum strip.",
+    "Distance entre deux ponts de trame le long d'une même ligne.":
+      "Distance between two screen bridges along the same line.",
+    "Décale les ponts d'une demi-distance d'une ligne à la suivante : ils ne s'alignent pas en barres à travers l'image.":
+      "Shifts the bridges by half a spacing from one line to the next: they do not line up into bars across the image.",
+    "Seuil (%)": "Threshold (%)",
+    "Aplat au-delà de (%)": "Flat beyond (%)",
+    "Aplat sous les teintes plus foncées": "Flat under the darker tones",
+    "Variation": "Variation", "Taille des points": "Dot size", "Densité des points": "Dot density", "Taille et densité": "Size and density",
+    "Points : ce qui suit les tons. Taille : les points grossissent dans les tons foncés (trame classique), et s'espacent seulement sous la plus petite taille découpable. Densité : tous les points ont la plus grande taille et sont plus ou moins serrés (gros points épars dans les clairs). Taille et densité : dans les tons clairs, des points moyens plus ou moins serrés, puis ils grossissent.":
+      "Dots: what follows the tones. Size: the dots grow in the dark tones (classic screen), and only spread out below the smallest size that can be cut. Density: all the dots have the largest size and are more or less close together (large scattered dots in the light tones). Size and density: in the light tones, mid-size dots more or less close together, then they grow.",
+    "Chevauchement": "Overlap", "Les points se chevauchent": "The dots overlap", "Points décalés": "Dots side by side",
+    "Seul le plus foncé": "Only the darkest",
+    "Les lignes se chevauchent": "The lines overlap",
+    "Se chevauchent, sans les parties recouvertes": "Overlap, without the covered parts",
+    "Marge de recouvrement (mm)": "Covering margin (mm)",
+    "Ligne claire sous les ponts des lignes foncées": "Light line under the bridges of the dark lines",
+    "Lignes, « sans les parties recouvertes » : sous les ponts (de trame ou structurels) des lignes foncées, la ligne claire est gardée, pour qu'on y voie sa couleur plutôt que le support. Décochée : elle reste supprimée là où elle est recouverte, ponts compris (moins de petits morceaux à découper ; le pont laisse voir le support).":
+      "Lines, “without the covered parts”: under the bridges (screen or structural) of the dark lines, the light line is kept, so that its colour shows there rather than the support. Unticked: it stays removed where it is covered, bridges included (fewer small pieces to cut; the bridge shows the support).",
+    "Lignes, « sans les parties recouvertes » : la ligne claire n'est pas découpée là où le liseré qu'elle laisserait dépasser de chaque côté de la ligne foncée est plus étroit que cette marge ; le flou de pulvérisation le recouvre. 0 = seulement là où la ligne foncée est au moins aussi large (rendu strictement identique).":
+      "Lines, “without the covered parts”: the light line is not cut where the rim it would show on each side of the dark line is narrower than this margin; the spray blur covers it. 0 = only where the dark line is at least as wide (strictly the same render).", "Seule la plus foncée": "Only the darkest",
+    "Plusieurs pochoirs, comment les points des couches se rencontrent. Se chevauchent : les points foncés sont posés au centre des gros points clairs (points à cœur foncé). Décalés : aucun point sur un autre, les couleurs côte à côte ; la grille d'une couche sur deux est décalée d'une demi-cellule, entre deux teintes les points clairs rétrécissent pendant que les foncés grossissent (points ronds seulement, un peu de support nu entre eux). Seul le plus foncé : même grille, un point clair qui toucherait un point ou un aplat plus foncé est retiré entièrement. Avec « Aplat sous les teintes plus foncées », les points se chevauchent toujours. Lignes : les lignes foncées se posent au centre des lignes claires les plus larges, ou (seule la plus foncée) la ligne claire s'arrête là où la foncée commence : chaque ligne change de couleur sur sa longueur. Se chevauchent, sans les parties recouvertes (lignes) : comme « se chevauchent », mais la ligne claire n'est pas découpée là où la ligne foncée est aussi large qu'elle (même rendu, moins de découpe, pochoir plus solide).":
+      "Several stencils, how the dots of the layers meet. Overlap: the dark dots are laid in the middle of the large light ones (dots with a dark core). Side by side: no dot over another, the colours next to each other; the grid of every other layer is shifted half a cell, between two tones the light dots shrink as the dark ones grow (round dots only, a little bare support between them). Only the darkest: same grid, a light dot that would touch a darker dot or flat area is left out entirely. With “Flat under the darker tones”, the dots always overlap. Lines: the dark lines are laid in the middle of the widest light lines, or (only the darkest) the light line stops where the dark one starts: each line changes colour along its length. Overlap, without the covered parts (lines): as “overlap”, but the light line is not cut where the dark line is as wide as it (same render, less cutting, a stronger stencil).",
+    "Plusieurs pochoirs : sous les teintes plus foncées, une couche est découpée pleine (les points foncés sont posés sur sa couleur : rendu le plus fidèle). Décochée : elle y garde ses plus gros points, les couches foncées posent les leurs en leur centre (points à cœur foncé, un peu de support nu entre eux : rendu plus graphique). Le curseur « Aplat au-delà de » règle l'aplat dans les tons propres de chaque couche.":
+      "Several stencils: under the darker tones, a layer is cut flat (the dark dots are laid on its colour: the truest render). Unticked: it keeps its largest dots there, the darker layers lay theirs in their middle (dots with a darker core, a little bare support between them: a more graphic render). The “Flat beyond” slider sets the flat area in each layer's own tones.",
+    "Points : ton (part du chemin vers la teinte de la couche) à partir duquel la couche est découpée pleine. Plus bas : plus d'aplats, image plus contrastée. Tout à droite (100) = jamais d'aplat, les points restent à leur taille maximale (par défaut). Tout à gauche (0) = automatique : à mi-chemin entre la couverture maximale des points et 100 %.":
+      "Dots: tone (share of the way to the layer's tone) from which the layer is cut flat. Lower: more flat areas, more contrast. Far right (100) = never flat, the dots stay at their largest size (default). Far left (0) = automatic: half way from the largest coverage of the dots to 100 %.",
+    "jamais": "never",
+    "Lignes : ne découpe une ligne que là où l'image est plus foncée que le seuil ; dans les zones plus claires, le support reste nu et la ligne s'arrête. Décochée : les lignes vont d'un bord à l'autre de l'image, fines dans les clairs. Les bandes de matière entre les lignes se rejoignent dans ces zones claires : le pochoir tient mieux.":
+      "Lines: cuts a line only where the image is darker than the threshold; in lighter areas the support stays bare and the line stops. Unticked: the lines run from one edge of the image to the other, thin in the light tones. The strips of material between the lines join in these light areas: the stencil holds better.",
+    "Part du chemin du ton le plus clair à la première peinture en dessous de laquelle aucune ligne n'est découpée. Plus haut : seules les zones assez foncées ont des lignes.":
+      "Share of the way from the lightest tone to the first paint below which no line is cut. Higher: only the dark enough areas get lines.",
+    "Plusieurs pochoirs : la trame mélange deux teintes voisines en luminosité. Cochée, une zone n'est pas tramée avec une teinte de couleur trop différente (par exemple des points verts sur un dégradé saumon) : elle reste dans sa propre teinte. Les teintes peu colorées (gris, noir) se mélangent avec toutes.":
+      "Several stencils: the screen mixes two tones next to each other in lightness. Ticked, a zone is not screened with a tone of a too different colour (e.g. green dots on a salmon gradient): it stays in its own tone. Tones with little colour (grey, black) mix with all of them.",
+    "Distance entre les centres de deux points voisins (ou entre deux lignes). Petit : image plus fine, mais les points restent au moins à l'ouverture mini du matériau et séparés par la bande mini, donc la couverture possible diminue. Grand : effet pop art.":
+      "Distance between the centres of two neighbouring dots (or between two lines). Small: finer image, but the dots stay at least at the material's minimum opening and apart by the minimum strip, so the coverage they can reach drops. Large: pop-art look.",
+    "Orientation de la grille de points (ou des lignes). La grille est la même pour tous les pochoirs, ancrée sur le support.":
+      "Orientation of the dot grid (or of the lines). The grid is the same for every stencil, anchored to the support.",
+    "Diamètre des plus petits points, ou largeur des lignes dans les tons les plus clairs. En dessous, les points sont espacés au lieu de rétrécir. 0 = l'ouverture mini du matériau.":
+      "Diameter of the smallest dots, or width of the lines in the lightest tones. Below it, the dots are spread out instead of shrinking. 0 = the material's minimum opening.",
     "Trace la limite entre les zones de teinte calculées, comme un coloriage. « Teintes du coloriage » et le niveau de détail fixent le nombre et la finesse des zones.":
       "Draws the limit between the computed tone zones, like a colouring book. “Colouring-book tones” and the level of detail set the number and fineness of the zones.",
     "Couleur du trait des limites : celle des détails clés, la teinte de la plus foncée des deux zones (un pochoir par teinte), ou une couleur choisie.":
@@ -822,6 +882,10 @@ try {
     "une teinte de plus n'améliore presque plus le rendu": "one more tone hardly improves the render",
     "une teinte de plus ne couvrirait qu'une surface négligeable": "one more tone would only cover a negligible area",
     // Summaries
+    "négatif": "negative",
+    "Négatif (tons et couleurs inversés)": "Negative (tones and colours inverted)",
+    "Passe l'image en négatif (comme un film photo) : les clairs deviennent foncés et chaque couleur sa complémentaire. Appliqué avant tous les autres réglages ; les couleurs des couches sont mesurées sur le négatif.":
+      "Turns the image into its negative (like a photographic film): light tones become dark and each colour its complement. Applied before every other setting; the colours of the layers are measured on the negative.",
     "aucun": "none", "désactivé": "disabled", "niveaux": "levels", "seuils manuels": "manual thresholds", "fond supprimé": "background removed",
     "toute l'image": "whole image", "masque": "mask", "croix": "crosses", "équerres": "l-brackets", "trous": "holes",
     "tient sur le tapis ✓": "fits on the mat ✓",
@@ -1432,6 +1496,16 @@ try {
     [/^Détails ([A-Z])$/, (m, g) => `Key details ${g}`],
     [/^trait seul · (\d+) teintes? · détail (\d+|expert)(?: · teinte (\d+) %)?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, n, d, h, v, f, z) =>
       `lines only · ${plural(n, "tone")} · detail ${d}${h ? ` · hue ${h} %` : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
+    [/^Points de ([\d.]+) à ([\d.]+) mm : couverture de (\d+) à (\d+) %, (?:aplat au-delà de (\d+) %|(jamais d'aplat))\.( Pas porté à ([\d.]+) mm \(matériau\)\.)?( Presque aucun dégradé : pas conseillé ([\d.]+) mm ou plus\.)?$/,
+      (m, a, b, c, d, e, n, p, q, x, y) => `Dots from ${a} to ${b} mm: coverage from ${c} to ${d} %, ${n ? "never flat" : `flat beyond ${e} %`}.${p ? ` Pitch raised to ${q} mm (material).` : ""}${x ? ` Hardly any gradient: pitch of ${y} mm or more advised.` : ""}`],
+    [/^Lignes continues de ([\d.]+) à ([\d.]+) mm : couverture de (\d+) à (\d+) %\. Les bandes de matière entre les lignes ne tiennent que par leurs bouts : ponts structurels conseillés\.( Pas porté à ([\d.]+) mm \(matériau\)\.)?( Presque aucun dégradé : pas conseillé ([\d.]+) mm ou plus\.)?$/,
+      (m, a, b, c, d, p, q, x, y) => `Continuous lines from ${a} to ${b} mm: coverage from ${c} to ${d} %. The strips of material between the lines are held by their ends only: structural bridges advised.${p ? ` Pitch raised to ${q} mm (material).` : ""}${x ? ` Hardly any gradient: pitch of ${y} mm or more advised.` : ""}`],
+    [/^Trame : au pas de ([\d.]+) mm, la largeur ne varie que de ([\d.]+) à ([\d.]+) mm \(ouverture et bande mini du matériau\) : presque aucun dégradé\. Pas conseillé : ([\d.]+) mm ou plus$/,
+      (m, a, b, c, d) => `Halftone: at a pitch of ${a} mm, the width only varies from ${b} to ${c} mm (minimum opening and strip of the material): hardly any gradient. Advised pitch: ${d} mm or more`],
+    [/^Trame : pas porté à ([\d.]+) mm, pour laisser au matériau la place d'un point et d'une bande$/,
+      (m, a) => `Halftone: pitch raised to ${a} mm, to leave the material room for a dot and a strip`],
+    [/^trame · (\d+) pochoirs? · détail (\d+|expert)(?: · teinte (\d+) %)?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, n, d, h, v, f, z) =>
+      `halftone · ${plural(n, "stencil")} · detail ${d}${h ? ` · hue ${h} %` : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
     [/^(trait seul · )?(\d+) pochoirs? · détail (\d+|expert)(?: · teinte (\d+) %)?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, l, n, d, h, v, f, z) =>
       `${l ? "lines only · " : ""}${plural(n, "stencil")} · detail ${d}${h ? ` · hue ${h} %` : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
     [/^Zones d'aplat : ([\d.]+) % de l'image — chaque zone séparée prend sa teinte principale \(tolérance (\d+)\)\.$/,
