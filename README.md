@@ -148,7 +148,8 @@ with optional interruptions to hold it like bridges.
 
 ### Bridges and material
 
-Material presets set the minimum opening, strip and piece area. Bridges are short, kept away from
+Material presets set the minimum opening, strip and piece area, and the colour of the material on
+the layer views (preview only). Bridges are short, kept away from
 other edges and placed where possible under darker paint. **Structural bridges** hold long thin
 strips and large pieces; a **support map** on the cards shows how well each part is held. You can
 also **draw bridges by hand** or remove automatic ones.

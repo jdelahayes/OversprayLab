@@ -1306,6 +1306,9 @@ try {
     "Surface minimale d'une ouverture ou d'un morceau de matière, en mm².": "Minimum area of an opening or a piece of material, in mm².",
     "Ajoute des ponts pour que les îlots de matière (centre d'un O…) restent attachés à la feuille.": "Adds bridges so that material islands (the centre of an O…) stay attached to the sheet.",
     "Largeur des ponts, en mm.": "Bridge width, in mm.",
+    "Couleur de la matière sur les vues des couches (aperçu seulement : la découpe ne change pas). Enregistrée avec le matériau.":
+      "Colour of the material on the layer views (preview only: the cut does not change). Saved with the material.",
+    "Couleur dans la vue des couches": "Colour on the layer views",
     "Nombre minimal de ponts par îlot (2 ou plus = îlot mieux tenu, mais plus de ponts visibles).": "Minimum number of bridges per island (2 or more = better-held island, but more visible bridges).",
     "Au-delà de cette surface (mm²), un îlot reçoit au moins 2 ponts.": "Above this area (mm²), an island gets at least 2 bridges.",
     "Tolérance de simplification des contours : plus haut = moins de nœuds, contours moins fidèles.": "Outline simplification tolerance: higher = fewer nodes, less faithful outlines.",

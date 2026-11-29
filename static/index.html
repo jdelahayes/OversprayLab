@@ -1607,6 +1607,7 @@
       <label class="row">Ouverture mini (mm) <input type="number" id="min_opening_mm" step="0.1" min="0" max="10"></label>
       <label class="row">Bande de matière mini (mm) <input type="number" id="min_strip_mm" step="0.1" min="0" max="10"></label>
       <label class="row">Surface mini d'une pièce (mm²) <input type="number" id="min_area_mm2" step="0.5" min="0" max="500"></label>
+      <label class="row">Couleur dans la vue des couches <input type="color" id="sheet_color" value="#cfd6dc" style="width:84px;height:28px;padding:0;border:1px solid var(--line);border-radius:6px"></label>
     </div>
     </div>
     <div id="stockBar">
@@ -1970,7 +1971,7 @@
 const $ = id => document.getElementById(id);
 let SID = null, MATS = {}, LAST = null, VIEW = "preview", SEL = null, timer = null, busy = false, again = false;
 
-const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "bridge_spacing_mm"];
+const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "bridge_spacing_mm", "sheet_color"];
 const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_mm", "primer", "primer_color", "primer_inset_mm", "primer_lines",
   "image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "margin_mm", "sheet_mode", "sheet_border_mm", "reg_dims", "machine_max_mm", "mat_w_mm", "mat_h_mm", "mat_orient", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
   "pre_invert", "pre_auto_levels", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_curve",
@@ -3428,6 +3429,7 @@ const TIPS = {
   min_area_mm2: "Surface minimale d'une ouverture ou d'un morceau de matière, en mm².",
   bridges: "Ajoute des ponts pour que les îlots de matière (centre d'un O…) restent attachés à la feuille.",
   bridge_width_mm: "Largeur des ponts, en mm.",
+  sheet_color: "Couleur de la matière sur les vues des couches (aperçu seulement : la découpe ne change pas). Enregistrée avec le matériau.",
   merge_amount: "Au lieu d'un pont, ferme un chenal étroit (l'îlot se soude au reste de la feuille) ou supprime un petit îlot (il est peint), si la zone modifiée reste petite. 0 = toujours des ponts. Une zone repeinte ensuite par une couche plus foncée ne compte pas ; la modification compte moins si les deux teintes sont proches.",
   merge_channel_mm: "Seuls les passages d'ouverture plus étroits que cette largeur peuvent être fermés (au-delà, c'est une vraie zone peinte).",
   merge_channels: "Ferme les chenaux d'ouverture étroits qui séparent un îlot du reste de la matière (la peinture de ce chenal est perdue).",

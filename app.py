@@ -704,7 +704,13 @@ def compute(sess, data):
              *[m for _, m in sorted((sess.get("zmasks") or {}).items())]))
     old = sess.get("geom")
     same_masks = (old is not None and len(old[1]) == len(geom[1]) and all(a is b for a, b in zip(old[1], geom[1])))
-    recolored = (sess.get("result") is not None and same_masks and pl.colors_only(p) and old[0] == geom[0])
+    prev = sess.get("result")
+    recolored = (prev is not None and same_masks and pl.colors_only(p) and old[0] == geom[0])
+    # Nothing that the cut depends on changed, nor the paints (the material colour of the layer
+    # views, say): the previous result as it is, whatever the style
+    unchanged = (prev is not None and same_masks and old[0] == geom[0]
+                 and (prev.params.layer_colors, prev.params.primer_color) == (p.layer_colors, p.primer_color))
+    recolored = recolored or unchanged
     # Only the manual bridges changed: only the layers whose manual bridges changed are computed
     # again (pl.rebridge), from what the build of the current result kept (sess["rebridge"])
     # (the paints must be the same too: `geom` leaves them out, and rebridge keeps the colours of the
@@ -720,6 +726,8 @@ def compute(sess, data):
             rebridged = pl.rebridge(sess["result"], p, rb[1])
         if rebridged is not None:
             res, keep = rebridged
+        elif unchanged:      # kept whole, with what a manual bridge change can start from
+            res, keep = prev, (rb[1] if rb is not None and rb[0] is prev else None)
         elif recolored:
             res, keep = pl.recolor(sess["result"], p), None
         else:
