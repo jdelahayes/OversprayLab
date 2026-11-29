@@ -600,16 +600,16 @@ try {
       "Round dots: the classic screen. Square dots: cover a little more before giving way to the flat area. Lines: continuous lines from one edge of the image to the other, whose width follows the tones along each line (thin in the light tones, wide in the dark ones), never flat; angle 0° = vertical lines. The strips of material between them are held by their ends only: see the structural bridges.",
     "Pas de trame d'une couleur éloignée de la zone": "No screen of a colour far from the zone's",
     "Lignes seulement où elles sont nécessaires": "Lines only where they are needed",
-    "Ponts de trame (en travers des lignes)": "Screen bridges (across the lines)", "Espacement (mm)": "Spacing (mm)",
+    "Ponts de trame (en travers des lignes)": "Screen bridges (across the lines)", "Ligne sans pont maxi (mm)": "Longest line without a bridge (mm)",
     "Décalés d'une ligne à l'autre": "Shifted from one line to the next",
     "Lignes : coupe chaque ligne à intervalle régulier par un pont de matière perpendiculaire, qui relie les bandes de matière entre les lignes : le pochoir tient sans dépendre des bouts des lignes. Avec plusieurs pochoirs, les ponts d'une couche sont décalés de ceux des autres (sous le pont d'une ligne foncée, la ligne claire reste ouverte).":
       "Lines: cuts each line at regular intervals with a bridge of material across it, which links the strips of material between the lines: the stencil holds without depending on the ends of the lines. With several stencils, the bridges of a layer are shifted from those of the others (under the bridge of a dark line, the light line stays open).",
     "Largeur des ponts de trame, le long de la ligne ; jamais moins que la bande mini du matériau.":
       "Width of the screen bridges, along the line; never less than the material's minimum strip.",
-    "Distance entre deux ponts de trame le long d'une même ligne.":
-      "Distance between two screen bridges along the same line.",
-    "Décale les ponts d'une demi-distance d'une ligne à la suivante : ils ne s'alignent pas en barres à travers l'image.":
-      "Shifts the bridges by half a spacing from one line to the next: they do not line up into bars across the image.",
+    "Longueur maximale d'un tronçon de ligne ouvert sans pont. Chaque tronçon réellement découpé (entre les bords de l'image, les aplats, les zones masquées ou les tons clairs où la ligne s'arrête) reçoit des ponts à intervalle fixe, avec exactement cette longueur de ligne ouverte entre deux ponts ; à chaque bout, il reste entre la moitié de cette longueur et cette longueur. Un tronçon plus court n'en reçoit aucun.":
+      "Longest stretch of open line left without a bridge. Every stretch actually cut (between the edges of the image, the flat areas, the masked zones or the light tones where the line stops) gets bridges at a fixed interval, with exactly this length of open line between two bridges; at each end, between half this length and this length is left. A shorter stretch gets none.",
+    "Décale les ponts d'une ligne à la suivante : ils ne s'alignent pas en barres à travers l'image.":
+      "Shifts the bridges from one line to the next: they do not line up into bars across the image.",
     "Seuil (%)": "Threshold (%)",
     "Aplat au-delà de (%)": "Flat beyond (%)",
     "Aplat sous les teintes plus foncées": "Flat under the darker tones",

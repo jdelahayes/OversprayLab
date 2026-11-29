@@ -203,11 +203,11 @@ class Params:
     # lines: cut only where the image is darker than this share of the way from the lightest tone
     # to the first paint (else from one edge of the image to the other)
     halftone_trim: bool = False
-    # lines: bridges across the lines (material holding the strips between them): width, spacing
-    # along each line (mm), shifted by half a spacing from one line to the next
+    # lines: bridges across the lines (material holding the strips between them): width, longest
+    # stretch of open line left without a bridge (mm), shifted from one line to the next
     halftone_bridges: bool = False
     halftone_bridge_w_mm: float = 1.5
-    halftone_bridge_every_mm: float = 40.0
+    halftone_bridge_max_mm: float = 40.0
     halftone_bridge_stagger: bool = True
     halftone_trim_pct: float = 15.0
     # dots: share of the way to the layer's tone beyond which it is cut flat (0 = automatic: half way
@@ -374,7 +374,10 @@ class Params:
         p.halftone_gap_mm = float(np.clip(p.halftone_gap_mm, 0, 20))
         p.halftone_trim_pct = float(np.clip(p.halftone_trim_pct, 1, 90))
         p.halftone_bridge_w_mm = float(np.clip(p.halftone_bridge_w_mm, 0.3, 20))
-        p.halftone_bridge_every_mm = float(np.clip(p.halftone_bridge_every_mm, 3, 1000))
+        if "halftone_bridge_max_mm" not in d and d.get("halftone_bridge_every_mm") is not None:
+            # former spacing of the same branch: the open stretch between two bridges
+            p.halftone_bridge_max_mm = float(d["halftone_bridge_every_mm"]) - p.halftone_bridge_w_mm
+        p.halftone_bridge_max_mm = float(np.clip(p.halftone_bridge_max_mm, 3, 1000))
         if "halftone_overlap" not in d and d.get("halftone_no_overlap") in (True, "true", "1", 1):
             p.halftone_overlap = "offset"   # former tick box of the same branch
         p.halftone_cover_margin_mm = float(np.clip(p.halftone_cover_margin_mm, 0, 3))
@@ -3368,54 +3371,15 @@ def halftone_masks(prep: Prepared, p: Params, color_ids: list, sup: int | None, 
     del k_of
     # lines: au = distance to the centre line of the band
     px, py, bay, au, av = base = grid()
-    # lines: bridges across them (`halftone_bridges`), every `every` mm along each line, shifted by
-    # half a spacing from one line to the next (`halftone_bridge_stagger`) and by a share of it from
-    # one layer to the next (under a bridge of a darker line, the lighter one stays open)
-    bridge_dist = None
-    # lines, "covered": the lighter line kept under the bridges of the darker ones (screen bridges on)
-    under_br = p.halftone_under_bridges and p.halftone_bridges
-    if shape == "lines" and p.halftone_bridges:
-        bw = max(p.halftone_bridge_w_mm, p.min_strip_mm + HALFTONE_MARGIN_PX / ppm)
-        every = max(p.halftone_bridge_every_mm, 2 * bw + dmin)
-        band = np.floor(u / pitch)
-        # the lines are followed from the top of the image (from the left when horizontal)
-        sign = 1.0 if c > 1e-9 else -1.0     # v grows downwards when c > 0; horizontal: leftwards
-        along = sign * v
-        # where the centre line of each band enters and leaves the image: no bridge nearer either
-        # end of a line than half a spacing
-        b0 = int(band.min())
-        uc = (np.arange(b0, int(band.max()) + 1) + 0.5) * pitch
-        x0, y0 = prep.off_px[0] / ppm, prep.off_px[1] / ppm
-        x1, y1 = x0 + W / ppm, y0 + H / ppm
-        v_lo, v_hi = np.full(len(uc), -np.inf), np.full(len(uc), np.inf)
-        for A, B, lo, hi in ((uc * c, -s, x0, x1), (uc * s, c, y0, y1)):
-            if abs(B) > 1e-9:               # A + B v within [lo, hi]
-                e1, e2 = (lo - A) / B, (hi - A) / B
-                v_lo, v_hi = np.maximum(v_lo, np.minimum(e1, e2)), np.minimum(v_hi, np.maximum(e1, e2))
-        start, end = (v_lo, v_hi) if sign > 0 else (-v_hi, -v_lo)
-        ib = (band - b0).astype(np.int32)
-        ok_b = np.isfinite(start) & np.isfinite(end)
-        start = np.where(ok_b, start, 0.0)[ib]
-        end = np.where(ok_b, end, -np.inf)[ib]
-
-        def bridge_dist(k: int) -> np.ndarray:
-            """Distance (mm), along the line, to the middle of the nearest bridge of layer k."""
-            share = (k - 1) / n + (0.5 * np.mod(band, 2) if p.halftone_bridge_stagger else 0)
-            first = start + every * (0.5 + np.mod(share, 1))
-            last = np.floor((end - every / 2 - first) / every)    # index of the last bridge kept
-            m = np.clip(np.rint((along - first) / every), 0, np.maximum(last, 0))
-            return np.where(last >= 0, np.abs(along - (first + m * every)), np.inf)
-    if not no_overlap:
-        del u, v
     # pixel dither of the edges: a pixel is opened in proportion to its share inside the shape, so
     # that the widths are right on average instead of moving by whole pixels (bands of equal width)
     edge_dither = 0.5 - _BAYER4[np.arange(H)[:, None] % 4, np.arange(W)[None, :] % 4]
     # dots: under the darker tones a layer is flat (`halftone_flat_under`: the darker dots on its
     # colour, the truest render) or keeps its largest dots, the darker ones in their middle
     under_flat = p.halftone_flat_under
-    out = []
-    for k in (range(n, 0, -1) if mode == "darkest" else range(1, n + 1)):
-        check_cancel()
+
+    def flat_part(k: int) -> tuple:
+        """(flat part of layer k, uint8 0/255; room left beside it for the screen, mm)."""
         if shape == "lines":
             # no flat part: under the darker tones the layer keeps its widest lines, the darker
             # layers paint theirs in their middle (lines with a darker core); painted flat zones
@@ -3433,51 +3397,173 @@ def halftone_masks(prep: Prepared, p: Params, color_ids: list, sup: int | None, 
             full &= inside
         full = clean_mask(np.where(full, 255, 0).astype(np.uint8), p, extra_area_mm2)
         room = cv2.distanceTransform((full == 0).astype(np.uint8), cv2.DIST_L2, 5) / ppm - strip
+        return full, room
+
+    def line_geom(k: int) -> tuple:
+        """Lines: (flat part of layer k; signed distance to the edge of its line, mm, without its
+        bridges; "covered": the same for the line as it would be cut where a darker one covers
+        it, else None)."""
+        full, room = flat_part(k)
+        # from the thinnest line (lightest tone of the layer) to the widest one (its tone)
+        # under the darker tones: the widest line (darker ones in its middle), or none (darkest:
+        # the whole width left to the darker line, a hollowed line would leave an island)
+        cov = np.where(seg_c == k, t_c, np.where(seg_c > k, -1.0 if mode == "darkest" else 1.0, -1.0))
+        sd_all = None
+        if mode == "covered":
+            # widest darker line at each point: the next layer at its width in its own tones,
+            # every darker layer at its widest beyond them; this layer's line is at its widest
+            # under the darker tones: left uncut where a darker one is as wide
+            dark = np.where(seg_c == k + 1, dmin + (dmax - dmin) * t_c, np.where(seg_c > k + 1, dmax, 0))
+            # covered: the rim of the light line left on each side of the darker one is not wider
+            # than the margin chosen (the spray blurs it away)
+            cover = dmax - 2 * p.halftone_cover_margin_mm - HALFTONE_COVER_TOL_MM
+            gone = ((seg_c > k) & (dark >= cover)).astype(np.uint8)
+            # the light line goes on under the ends of the darker one (the larger of the minimum
+            # opening and strip), whose corners and ends the material limits round off
+            # (halftone_clean): hidden there, it fills them (render checked identical)
+            r = max(p.min_opening_mm, p.min_strip_mm) * ppm + HALFTONE_MARGIN_PX
+            gone = cv2.erode(gone, disk(r)) > 0
+            if bridge_dist is not None and under_br:
+                # kept open under the bridges of the darker lines (and a little past them)
+                for j in range(k + 1, n + 1):
+                    gone &= bridge_dist(j) > bw / 2 + r / ppm
+            # the line as it would be cut without it (for the bridges of the darker lines)
+            full_w = np.minimum(np.where(cov >= 0, dmin + (dmax - dmin) * np.clip(cov, 0, 1), 0), 2 * room)
+            sd_all = np.where(full_w >= dmin, full_w / 2 - au, -np.inf)
+            del full_w, dark
+            cov = np.where(gone, -1.0, cov)
+            del gone
+        if k == 1 and p.halftone_trim:
+            # only where the bare support is not light enough: no line below the threshold,
+            # the thinnest line at it
+            tau = p.halftone_trim_pct / 100.0
+            cov = np.where(seg_c == 1, np.where(t_c < tau, -1.0, (t_c - tau) / (1 - tau)), cov)
+        size = np.where(cov >= 0, dmin + (dmax - dmin) * np.clip(cov, 0, 1), 0)
+        size = np.minimum(size, 2 * room)           # tapers off before the flat part
+        sd = np.where(size >= dmin, size / 2 - au, -np.inf)
+        return full, sd, sd_all
+
+    geo = {}                                # layer -> line_geom, made ahead for the bridges
+
+    def geom(k: int) -> tuple:
+        if k not in geo:
+            geo[k] = line_geom(k)
+        return geo[k]
+
+    # lines: bridges across them (`halftone_bridges`). Each stretch of line actually cut (between
+    # the edges of the image, flat parts, masked zones, light tones where the line stops) gets as
+    # many bridges as it needs for no stretch of open line to be longer than `halftone_bridge_max_mm`,
+    # spread evenly along it; shifted by half a period from one line to the next
+    # (`halftone_bridge_stagger`) and by a share of it from one layer to the next (under a bridge of
+    # a darker line, the lighter one stays open)
+    bridge_dist = None
+    # lines, "covered": the lighter line kept under the bridges of the darker ones (screen bridges on)
+    under_br = p.halftone_under_bridges and p.halftone_bridges
+    if shape == "lines" and p.halftone_bridges:
+        bw = max(p.halftone_bridge_w_mm, p.min_strip_mm + HALFTONE_MARGIN_PX / ppm)
+        lmax = max(p.halftone_bridge_max_mm, bw + dmin)
+        band = np.floor(u / pitch)
+        b0 = int(band.min())
+        ib = (band - b0).astype(np.int32)
+        nb = int(ib.max()) + 1
+        del band
+        along = v                           # position along the line (mm)
+        hb = 1.0 / ppm                      # stretches found on bins of one pixel along the lines
+        a0 = float(along.min())
+        ia = np.floor((along - a0) / hb).astype(np.int32)
+        nbins = int(ia.max()) + 1
+        # a gap of a pixel or two (dithered edges) does not part two stretches; any wider gap of
+        # material is an end of line, which the bridges keep away from
+        gk = 3
+        bdc = {}                            # layer -> distance to its bridges
+
+        def bridge_dist(k: int) -> np.ndarray:
+            """Distance (mm), along the line, to the middle of the nearest bridge of layer k (inf
+            where its band has none)."""
+            if k in bdc:
+                return bdc[k]
+            op = geom(k)[1] * ppm + edge_dither >= 0
+            if inside is not None:
+                op &= inside
+            # only what is wide enough to be cut: a sliver of line left beside a masked zone or a
+            # flat part (narrower than the minimum opening) is rubbed off by the material cleaning
+            # and does not join two stretches
+            op = cv2.morphologyEx(op.astype(np.uint8), cv2.MORPH_OPEN, disk(p.min_opening_mm * ppm / 2)) > 0
+            occ = np.zeros((nb, nbins), np.uint8)
+            occ[ib[op], ia[op]] = 1
+            del op
+            occ = cv2.morphologyEx(occ, cv2.MORPH_CLOSE, np.ones((1, gk), np.uint8))
+            z = np.zeros((nb, nbins + 2), np.int8)
+            z[:, 1:-1] = occ
+            d = np.diff(z, axis=1)
+            del z, occ
+            row, s0 = np.nonzero(d == 1)
+            _, e0 = np.nonzero(d == -1)     # same row order: the stretches pair up
+            del d
+            a = a0 + s0 * hb                # start of each stretch, its length (mm)
+            ell = (e0 - s0) * hb
+            # bridges at a fixed period: exactly lmax of open line between two of them; the rest of
+            # the stretch goes to its two ends, whose open pieces are kept between lmax / 2 (from the
+            # end to the middle of the bridge) and lmax: e1 + e2 + (m - 1) per = ell, each e within
+            # [lmax / 2, lmax + bw / 2], a range of half a period, so one count m always fits
+            per = lmax + bw
+            e_lo, e_hi = lmax / 2, lmax + bw / 2
+            m = np.maximum(np.ceil((ell - 2 * e_hi) / per - 1e-9) + 1, 1)
+            e = (ell - (m - 1) * per) / 2       # both ends alike...
+            # ... unless there is room to shift the bridges onto the screen's own grid of bridges:
+            # shifted by a share of the period from one layer to the next and by half a period from
+            # one line to the next (`halftone_bridge_stagger`), as far as both ends stay in range
+            share = (k - 1) / n + (0.5 * np.mod(row + b0, 2) if p.halftone_bridge_stagger else 0)
+            want = np.mod(share * per - (a + e) + per / 2, per) - per / 2
+            slack = np.maximum(np.minimum(e - e_lo, e_hi - e), 0)
+            first = a + e + np.clip(want, -slack, slack)
+            cnt = np.where(ell > lmax, m, 0).astype(np.int64)
+            ri = np.repeat(np.arange(len(a)), cnt)
+            j = np.arange(int(cnt.sum())) - np.repeat(np.cumsum(cnt) - cnt, cnt)
+            x = first[ri] + j * per
+            row = row[ri]
+            if not len(x):
+                bdc[k] = np.full((H, W), np.inf, np.float32)
+                return bdc[k]
+            # nearest bridge of each bin of its band, then the distance pixel by pixel
+            span = (nbins + 2) * hb + 4 * (lmax + bw)
+            key = row * span + (x - a0)
+            o = np.argsort(key, kind="stable")
+            key, x, row = key[o], x[o], row[o]
+            rr = np.repeat(np.arange(nb), nbins)
+            ck = rr * span + (np.tile(np.arange(nbins), nb) + 0.5) * hb
+            i = np.searchsorted(key, ck)
+            lo, hi = np.clip(i - 1, 0, len(key) - 1), np.clip(i, 0, len(key) - 1)
+            dlo = np.where(row[lo] == rr, np.abs(key[lo] - ck), np.inf)
+            dhi = np.where(row[hi] == rr, np.abs(key[hi] - ck), np.inf)
+            near = np.where(dlo <= dhi, x[lo], x[hi])
+            near = np.where(np.isfinite(np.minimum(dlo, dhi)), near, np.nan).astype(np.float32)
+            del i, lo, hi, dlo, dhi, ck, rr
+            dist = np.abs(along - near.reshape(nb, nbins)[ib, ia])
+            bdc[k] = np.where(np.isnan(dist), np.float32(np.inf), dist).astype(np.float32)
+            return bdc[k]
+    if not no_overlap:
+        del u, v
+    out = []
+    for k in (range(n, 0, -1) if mode == "darkest" else range(1, n + 1)):
+        check_cancel()
         line_all = None
         if shape == "lines":
-            # from the thinnest line (lightest tone of the layer) to the widest one (its tone)
-            # under the darker tones: the widest line (darker ones in its middle), or none (darkest:
-            # the whole width left to the darker line, a hollowed line would leave an island)
-            cov = np.where(seg_c == k, t_c, np.where(seg_c > k, -1.0 if mode == "darkest" else 1.0, -1.0))
-            if mode == "covered":
-                # widest darker line at each point: the next layer at its width in its own tones,
-                # every darker layer at its widest beyond them; this layer's line is at its widest
-                # under the darker tones: left uncut where a darker one is as wide
-                dark = np.where(seg_c == k + 1, dmin + (dmax - dmin) * t_c, np.where(seg_c > k + 1, dmax, 0))
-                # covered: the rim of the light line left on each side of the darker one is not wider
-                # than the margin chosen (the spray blurs it away)
-                cover = dmax - 2 * p.halftone_cover_margin_mm - HALFTONE_COVER_TOL_MM
-                gone = ((seg_c > k) & (dark >= cover)).astype(np.uint8)
-                # the light line goes on under the ends of the darker one (the larger of the minimum
-                # opening and strip), whose corners and ends the material limits round off
-                # (halftone_clean): hidden there, it fills them (render checked identical)
-                r = max(p.min_opening_mm, p.min_strip_mm) * ppm + HALFTONE_MARGIN_PX
-                gone = cv2.erode(gone, disk(r)) > 0
-                if bridge_dist is not None and under_br:
-                    # kept open under the bridges of the darker lines (and a little past them)
-                    for j in range(k + 1, n + 1):
-                        gone &= bridge_dist(j) > bw / 2 + r / ppm
-                # the line as it would be cut without it (for the bridges of the darker lines)
-                full_w = np.minimum(np.where(cov >= 0, dmin + (dmax - dmin) * np.clip(cov, 0, 1), 0), 2 * room)
-                sd_all = np.where(full_w >= dmin, full_w / 2 - au, -np.inf)
-                if bridge_dist is not None:
-                    sd_all = np.minimum(sd_all, bridge_dist(k) - bw / 2)
-                line_all = sd_all * ppm + edge_dither >= 0
-                del sd_all
-                del full_w
-                cov = np.where(gone, -1.0, cov)
-                del dark, gone
-            if k == 1 and p.halftone_trim:
-                # only where the bare support is not light enough: no line below the threshold,
-                # the thinnest line at it
-                tau = p.halftone_trim_pct / 100.0
-                cov = np.where(seg_c == 1, np.where(t_c < tau, -1.0, (t_c - tau) / (1 - tau)), cov)
-            size = np.where(cov >= 0, dmin + (dmax - dmin) * np.clip(cov, 0, 1), 0)
-            size = np.minimum(size, 2 * room)           # tapers off before the flat part
-            sd = np.where(size >= dmin, size / 2 - au, -np.inf)
+            full, sd, sd_all = geom(k)
             if bridge_dist is not None:     # material across the line at each bridge
-                sd = np.minimum(sd, bridge_dist(k) - bw / 2)
+                bd = bridge_dist(k) - bw / 2
+                sd = np.minimum(sd, bd)
+                if sd_all is not None:
+                    sd_all = np.minimum(sd_all, bd)
+                del bd
+                bdc.pop(k, None)            # the lighter layers that need it are made
+            geo.pop(k, None)
+            if sd_all is not None:
+                line_all = sd_all * ppm + edge_dither >= 0
+            del sd_all
+            cov = room = None
         else:
+            full, room = flat_part(k)
             if no_overlap:                  # every other layer on the shifted grid
                 px, py, bay, au, av = grid(pitch / 2) if k % 2 == 0 else base
             sc, tc = seg[py, px], t[py, px]

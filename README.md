@@ -108,7 +108,7 @@ measured on the original photo. For a deeper preparation of the source image, se
   or **halftone**: each stencil renders the gradients of the image with round or square dots whose
   size follows the tones, like a printed photo, or with **continuous lines** whose width swells
   along them in the dark tones (the strips of material between them are held by their ends, or by
-  screen bridges cut across the lines at a chosen width and spacing). One stencil (the default) gives a classic one-colour halftone, from the
+  screen bridges cut across the lines at a chosen width, at a fixed interval leaving a chosen length of open line between two of them). One stencil (the default) gives a classic one-colour halftone, from the
   lightest to the darkest tone of the image. The dots stay within the material limits (smallest
   opening, strip between two dots), grow with the tones, or keep one size and get closer together
   (density), or both; they stretch into lines in the dark tones on request, and a slider sets the

@@ -1201,7 +1201,7 @@
           <div id="htBridgeBox">
             <div class="pair">
               <label class="row">Largeur (mm) <input type="number" id="halftone_bridge_w_mm" value="1.5" min="0.3" max="20" step="0.1"></label>
-              <label class="row">Espacement (mm) <input type="number" id="halftone_bridge_every_mm" value="40" min="3" max="1000" step="5"></label>
+              <label class="row">Ligne sans pont maxi (mm) <input type="number" id="halftone_bridge_max_mm" value="40" min="3" max="1000" step="5"></label>
             </div>
             <div class="check"><input type="checkbox" id="halftone_bridge_stagger" checked><label for="halftone_bridge_stagger">Décalés d'une ligne à l'autre</label></div>
             <div class="check" id="htUnderBrBox"><input type="checkbox" id="halftone_under_bridges"><label for="halftone_under_bridges">Ligne claire sous les ponts des lignes foncées</label></div>
@@ -1974,7 +1974,7 @@ const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_m
   "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg",
   "layer_colors", "layer_effects", "manual_bridges",
   "n_layers", "detail", "detail_mode", "smooth_passes", "smooth_strength", "simplify_mm", "detail_area_mm2", "hue_weight", "color_vividness", "flat_auto", "flat_tolerance", "flat_tolerances", "flat_exempt", "color_mode", "layering", "skip_support", "fill_gaps", "under_darker", "protect_lines",
-  "outline", "outline_target", "outline_exclusive", "outline_method", "outline_sensitivity", "outline_width_mm", "outline_min_length_mm", "outline_gap_every_mm", "outline_gap_mm", "outline_gap_jitter", "outline_subject", "outline_subject_mask", "outline_subject_pos", "outline_subject_width_mm", "outline_subject_min_length_mm", "outline_subject_weak", "outline_subject_de", "outline_subject_gap_every_mm", "outline_subject_gap_mm", "outline_subject_gap_jitter", "stencil_style", "halftone_shape", "halftone_pitch_mm", "halftone_angle", "halftone_dmin_mm", "halftone_gap_mm", "halftone_join", "halftone_hue_guard", "halftone_trim", "halftone_trim_pct", "halftone_bridges", "halftone_bridge_w_mm", "halftone_bridge_every_mm", "halftone_bridge_stagger", "halftone_flat_pct", "halftone_flat_under", "halftone_overlap", "halftone_mod", "halftone_cover_margin_mm", "halftone_under_bridges", "line_zones", "line_zones_color", "line_zones_width_mm", "line_zones_min_length_mm", "line_zones_gap_every_mm", "line_zones_gap_mm", "line_zones_gap_jitter", "line_zones_width_max_mm", "line_zones_min_de", "line_zones_min_area_mm2", "line_zones_smooth_mm", "line_zones_pos", "line_zones_mask", "line_zones_frame", "line_sil_color", "outline_auto_color", "outline_color", "outline_zones", "outline_ref", "outline_whole_lines", "outline_line_sens", "outline_close_lines", "outline_channel", "outline_follow_mm", "outline_clahe",
+  "outline", "outline_target", "outline_exclusive", "outline_method", "outline_sensitivity", "outline_width_mm", "outline_min_length_mm", "outline_gap_every_mm", "outline_gap_mm", "outline_gap_jitter", "outline_subject", "outline_subject_mask", "outline_subject_pos", "outline_subject_width_mm", "outline_subject_min_length_mm", "outline_subject_weak", "outline_subject_de", "outline_subject_gap_every_mm", "outline_subject_gap_mm", "outline_subject_gap_jitter", "stencil_style", "halftone_shape", "halftone_pitch_mm", "halftone_angle", "halftone_dmin_mm", "halftone_gap_mm", "halftone_join", "halftone_hue_guard", "halftone_trim", "halftone_trim_pct", "halftone_bridges", "halftone_bridge_w_mm", "halftone_bridge_max_mm", "halftone_bridge_stagger", "halftone_flat_pct", "halftone_flat_under", "halftone_overlap", "halftone_mod", "halftone_cover_margin_mm", "halftone_under_bridges", "line_zones", "line_zones_color", "line_zones_width_mm", "line_zones_min_length_mm", "line_zones_gap_every_mm", "line_zones_gap_mm", "line_zones_gap_jitter", "line_zones_width_max_mm", "line_zones_min_de", "line_zones_min_area_mm2", "line_zones_smooth_mm", "line_zones_pos", "line_zones_mask", "line_zones_frame", "line_sil_color", "outline_auto_color", "outline_color", "outline_zones", "outline_ref", "outline_whole_lines", "outline_line_sens", "outline_close_lines", "outline_channel", "outline_follow_mm", "outline_clahe",
   ...MAT_FIELDS, "merge_amount", "merge_channel_mm", "merge_channels", "merge_islands", "merge_line_islands",
   "tolerance_mm", "smooth_curves", "spray_mm", "px_per_mm", "px_per_mm_auto"];
 const REG_DEFAULT = { equerre: 10, croix: 8, rond: 5 };
@@ -3123,6 +3123,7 @@ function restoreSettings() {
   if (s.user_support && UP.support[s.user_support]) s.support_preset = "user:" + s.user_support;
   delete s.user_support;
   if ("line_zones" in s && !("line_zones_width_mm" in s)) migrateLineZones(s);
+  migrateBridgeMax(s);
   if ("outline_subject" in s && !("outline_subject_min_length_mm" in s)) migrateOwnSettings(s);
   setVals(migrateSens(s));
   if (!("machine" in s)) { machineFromWidth(); syncMat(); }
@@ -3387,8 +3388,8 @@ const TIPS = {
   halftone_overlap: "Plusieurs pochoirs, comment les points des couches se rencontrent. Se chevauchent : les points foncés sont posés au centre des gros points clairs (points à cœur foncé). Décalés : aucun point sur un autre, les couleurs côte à côte ; la grille d'une couche sur deux est décalée d'une demi-cellule, entre deux teintes les points clairs rétrécissent pendant que les foncés grossissent (points ronds seulement, un peu de support nu entre eux). Seul le plus foncé : même grille, un point clair qui toucherait un point ou un aplat plus foncé est retiré entièrement. Avec « Aplat sous les teintes plus foncées », les points se chevauchent toujours. Lignes : les lignes foncées se posent au centre des lignes claires les plus larges, ou (seule la plus foncée) la ligne claire s'arrête là où la foncée commence : chaque ligne change de couleur sur sa longueur. Se chevauchent, sans les parties recouvertes (lignes) : comme « se chevauchent », mais la ligne claire n'est pas découpée là où la ligne foncée est aussi large qu'elle (même rendu, moins de découpe, pochoir plus solide).",
   halftone_bridges: "Lignes : coupe chaque ligne à intervalle régulier par un pont de matière perpendiculaire, qui relie les bandes de matière entre les lignes : le pochoir tient sans dépendre des bouts des lignes. Avec plusieurs pochoirs, les ponts d'une couche sont décalés de ceux des autres (sous le pont d'une ligne foncée, la ligne claire reste ouverte).",
   halftone_bridge_w_mm: "Largeur des ponts de trame, le long de la ligne ; jamais moins que la bande mini du matériau.",
-  halftone_bridge_every_mm: "Distance entre deux ponts de trame le long d'une même ligne.",
-  halftone_bridge_stagger: "Décale les ponts d'une demi-distance d'une ligne à la suivante : ils ne s'alignent pas en barres à travers l'image.",
+  halftone_bridge_max_mm: "Longueur maximale d'un tronçon de ligne ouvert sans pont. Chaque tronçon réellement découpé (entre les bords de l'image, les aplats, les zones masquées ou les tons clairs où la ligne s'arrête) reçoit des ponts à intervalle fixe, avec exactement cette longueur de ligne ouverte entre deux ponts ; à chaque bout, il reste entre la moitié de cette longueur et cette longueur. Un tronçon plus court n'en reçoit aucun.",
+  halftone_bridge_stagger: "Décale les ponts d'une ligne à la suivante : ils ne s'alignent pas en barres à travers l'image.",
   halftone_trim: "Lignes : ne découpe une ligne que là où l'image est plus foncée que le seuil ; dans les zones plus claires, le support reste nu et la ligne s'arrête. Décochée : les lignes vont d'un bord à l'autre de l'image, fines dans les clairs. Les bandes de matière entre les lignes se rejoignent dans ces zones claires : le pochoir tient mieux.",
   halftone_trim_pct: "Part du chemin du ton le plus clair à la première peinture en dessous de laquelle aucune ligne n'est découpée. Plus haut : seules les zones assez foncées ont des lignes.",
   halftone_hue_guard: "Plusieurs pochoirs : la trame mélange deux teintes voisines en luminosité. Cochée, une zone n'est pas tramée avec une teinte de couleur trop différente (par exemple des points verts sur un dégradé saumon) : elle reste dans sa propre teinte. Les teintes peu colorées (gris, noir) se mélangent avec toutes.",
@@ -4747,6 +4748,8 @@ function applyProjectSettings(info) {
   if ("px_per_mm" in vals && !("px_per_mm_auto" in vals)) vals.px_per_mm_auto = false;
   // (nor the colouring book's own settings: it used those of the key details and of the silhouette)
   if ("line_zones" in vals && !("line_zones_width_mm" in vals)) migrateLineZones(vals);
+  // (nor the longest line without a screen bridge: it was a spacing of the bridges)
+  migrateBridgeMax(vals);
   // (nor the own settings of the silhouette and of the key details: they shared some)
   if ("outline_subject" in vals && !("outline_subject_min_length_mm" in vals)) migrateOwnSettings(vals);
   if (DEFAULTS) PARAMS.forEach(k => {
@@ -4763,6 +4766,14 @@ function applyProjectSettings(info) {
   $("outline_color").disabled = $("outline_auto_color").checked;
   showValues(); cutInfo(); regHint(); cropInfo(); syncWidth(); updateSummaries(); renderOutlineSwatches();
   return restoreProjectPalette(ui && ui.palette);
+}
+// Screen bridges saved with a spacing (halftone_bridge_every_mm, same branch): the open stretch
+// between two bridges becomes the longest line without a bridge (as Params.from_dict does).
+function migrateBridgeMax(v) {
+  if (!("halftone_bridge_every_mm" in v) || "halftone_bridge_max_mm" in v) return;
+  const w = isNaN(+v.halftone_bridge_w_mm) ? 1.5 : +v.halftone_bridge_w_mm;
+  if (!isNaN(+v.halftone_bridge_every_mm)) v.halftone_bridge_max_mm = Math.max(3, +v.halftone_bridge_every_mm - w);
+  delete v.halftone_bridge_every_mm;
 }
 // Project saved when the colouring book (line style) took its width and minimum length from the
 // key-detail zone shown, its interruptions from the silhouette and, by default, the colour of the
