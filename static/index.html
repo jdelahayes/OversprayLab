@@ -1197,15 +1197,6 @@
         <div id="htTrimBox">
           <div class="check"><input type="checkbox" id="halftone_trim"><label for="halftone_trim">Lignes seulement où elles sont nécessaires</label></div>
           <label class="row" id="htTrimRow">Seuil (%) <input type="number" id="halftone_trim_pct" value="15" min="1" max="90" step="5"></label>
-          <div class="check"><input type="checkbox" id="halftone_bridges"><label for="halftone_bridges">Ponts de trame (en travers des lignes)</label></div>
-          <div id="htBridgeBox">
-            <div class="pair">
-              <label class="row">Largeur (mm) <input type="number" id="halftone_bridge_w_mm" value="1.5" min="0.3" max="20" step="0.1"></label>
-              <label class="row">Ligne sans pont maxi (mm) <input type="number" id="halftone_bridge_max_mm" value="40" min="3" max="1000" step="5"></label>
-            </div>
-            <div class="check"><input type="checkbox" id="halftone_bridge_stagger" checked><label for="halftone_bridge_stagger">Décalés d'une ligne à l'autre</label></div>
-            <div class="check" id="htUnderBrBox"><input type="checkbox" id="halftone_under_bridges"><label for="halftone_under_bridges">Ligne claire sous les ponts des lignes foncées</label></div>
-          </div>
         </div>
         <div class="check" id="htHueBox"><input type="checkbox" id="halftone_hue_guard" checked><label for="halftone_hue_guard">Pas de trame d'une couleur éloignée de la zone</label></div>
         <p class="hint" id="htInfo"></p>
@@ -1681,6 +1672,18 @@
       <label class="row">2 ponts au-delà de (mm²) <input type="number" id="double_bridge_area_mm2" step="50" min="0" max="100000"></label>
       <label class="row">Espacement max entre appuis (mm) <input type="number" id="bridge_spacing_mm" step="5" min="0" max="2000" value="80"></label>
       <p class="hint">Ponts structurels : le long des bords de la matière mal tenue (grande pièce pendue à une bande étroite, îlot, bande fine), deux appuis ne sont jamais plus éloignés que cet espacement. 0 = désactivé.</p>
+    </div>
+    <!-- screen bridges: halftone style in lines only (htInfo) -->
+    <div class="ogroup" id="htBridgeGroup" hidden>
+      <div class="check"><input type="checkbox" id="halftone_bridges"><label for="halftone_bridges">Ponts de trame (en travers des lignes)</label></div>
+      <div id="htBridgeBox">
+        <div class="pair">
+          <label class="row">Largeur (mm) <input type="number" id="halftone_bridge_w_mm" value="1.5" min="0.3" max="20" step="0.1"></label>
+          <label class="row">Ligne sans pont maxi (mm) <input type="number" id="halftone_bridge_max_mm" value="40" min="3" max="1000" step="5"></label>
+        </div>
+        <div class="check"><input type="checkbox" id="halftone_bridge_stagger" checked><label for="halftone_bridge_stagger">Décalés d'une ligne à l'autre</label></div>
+        <div class="check" id="htUnderBrBox"><input type="checkbox" id="halftone_under_bridges"><label for="halftone_under_bridges">Ligne claire sous les ponts des lignes foncées</label></div>
+      </div>
     </div>
     <label class="subhead" for="sheet_mode">Feuille du pochoir</label>
     <div class="ogroup">
@@ -3386,7 +3389,7 @@ const TIPS = {
   halftone_under_bridges: "Lignes, « sans les parties recouvertes » : sous les ponts (de trame ou structurels) des lignes foncées, la ligne claire est gardée, pour qu'on y voie sa couleur plutôt que le support. Décochée : elle reste supprimée là où elle est recouverte, ponts compris (moins de petits morceaux à découper ; le pont laisse voir le support).",
   halftone_cover_margin_mm: "Lignes, « sans les parties recouvertes » : la ligne claire n'est pas découpée là où le liseré qu'elle laisserait dépasser de chaque côté de la ligne foncée est plus étroit que cette marge ; le flou de pulvérisation le recouvre. 0 = seulement là où la ligne foncée est au moins aussi large (rendu strictement identique).",
   halftone_overlap: "Plusieurs pochoirs, comment les points des couches se rencontrent. Se chevauchent : les points foncés sont posés au centre des gros points clairs (points à cœur foncé). Décalés : aucun point sur un autre, les couleurs côte à côte ; la grille d'une couche sur deux est décalée d'une demi-cellule, entre deux teintes les points clairs rétrécissent pendant que les foncés grossissent (points ronds seulement, un peu de support nu entre eux). Seul le plus foncé : même grille, un point clair qui toucherait un point ou un aplat plus foncé est retiré entièrement. Avec « Aplat sous les teintes plus foncées », les points se chevauchent toujours. Lignes : les lignes foncées se posent au centre des lignes claires les plus larges, ou (seule la plus foncée) la ligne claire s'arrête là où la foncée commence : chaque ligne change de couleur sur sa longueur. Se chevauchent, sans les parties recouvertes (lignes) : comme « se chevauchent », mais la ligne claire n'est pas découpée là où la ligne foncée est aussi large qu'elle (même rendu, moins de découpe, pochoir plus solide).",
-  halftone_bridges: "Lignes : coupe chaque ligne à intervalle régulier par un pont de matière perpendiculaire, qui relie les bandes de matière entre les lignes : le pochoir tient sans dépendre des bouts des lignes. Avec plusieurs pochoirs, les ponts d'une couche sont décalés de ceux des autres (sous le pont d'une ligne foncée, la ligne claire reste ouverte).",
+  halftone_bridges: "Trame en lignes : coupe chaque ligne à intervalle régulier par un pont de matière perpendiculaire, qui relie les bandes de matière entre les lignes : le pochoir tient sans dépendre des bouts des lignes. Avec plusieurs pochoirs, les ponts d'une couche sont décalés de ceux des autres (sous le pont d'une ligne foncée, la ligne claire reste ouverte). Comme les ponts automatiques, ils sont affichés avec les ponts sur les vues des couches, retirés de la prévisualisation « Sans les ponts » et suspendus par la pause des ponts ; ils ne dépendent pas de la case des ponts automatiques.",
   halftone_bridge_w_mm: "Largeur des ponts de trame, le long de la ligne ; jamais moins que la bande mini du matériau.",
   halftone_bridge_max_mm: "Longueur maximale d'un tronçon de ligne ouvert sans pont. Chaque tronçon réellement découpé (entre les bords de l'image, les aplats, les zones masquées ou les tons clairs où la ligne s'arrête) reçoit des ponts à intervalle fixe, avec exactement cette longueur de ligne ouverte entre deux ponts ; à chaque bout, il reste entre la moitié de cette longueur et cette longueur. Un tronçon plus court n'en reçoit aucun.",
   halftone_bridge_stagger: "Décale les ponts d'une ligne à la suivante : ils ne s'alignent pas en barres à travers l'image.",
@@ -5467,10 +5470,13 @@ let BR_PAUSE = prefs().bridges_paused === true, BR_FORCE = false;   // the pause
 const bridgesKeptBy = () => [BR_FORCE && "snapshot_or_export", !document.body.classList.contains("no-support") && "support_map",
                              bridgeTool() && "bridge_tool"].filter(Boolean);
 const bridgesWanted = () => bridgesKeptBy().length > 0;
-const bridgesPaused = () => BR_PAUSE && $("bridges").checked && !bridgesWanted();   // sent with a computation
+// automatic bridges on: the structural ones, or the screen bridges of the halftone lines (also paused)
+const autoBridgesOn = () => $("bridges").checked
+  || ($("stencil_style").value === "halftone" && $("halftone_shape").value === "lines" && $("halftone_bridges").checked);
+const bridgesPaused = () => BR_PAUSE && autoBridgesOn() && !bridgesWanted();   // sent with a computation
 const calcKey = () => snapKey() + (bridgesPaused() ? "|bridges paused" : "");
 function syncBridgePause() {
-  const b = $("brPause"), off = !$("bridges").checked, held = BR_PAUSE && !off && !!LAST && !LAST.bridges_paused;
+  const b = $("brPause"), off = !autoBridgesOn(), held = BR_PAUSE && !off && !!LAST && !LAST.bridges_paused;
   b.hidden = !SID;
   b.disabled = off;
   b.setAttribute("aria-pressed", String(BR_PAUSE && !off));
@@ -5527,7 +5533,7 @@ async function process() {
   try {
     const r = await fetch("/api/process", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: SID, run: CALC_RUN.id, params: params(), material: material(), ui: uiState(), pause_bridges: bridgesPaused(),
-        timings: prefs().log_timings === true, pause_asked: BR_PAUSE && $("bridges").checked,
+        timings: prefs().log_timings === true, pause_asked: BR_PAUSE && autoBridgesOn(),
         bridges_kept_by: BR_PAUSE ? bridgesKeptBy() : [] }) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || "Erreur");
@@ -5920,6 +5926,8 @@ function syncDetailMode() {
 const cumulOn = () => val("layering") === "cumulative" || val("stencil_style") === "halftone";
 // screen geometry allowed by the material (same computation as halftone_limits on the server)
 function htInfo() {
+  // screen bridges (section of the bridges): halftone in lines only
+  $("htBridgeGroup").hidden = val("stencil_style") !== "halftone" || val("halftone_shape") !== "lines";
   if (val("stencil_style") !== "halftone") return;
   // material between two dots or lines: the one chosen, never less than the material's (halftone_limits)
   const margin = 1.5 / val("px_per_mm"), strip = Math.max(val("halftone_gap_mm"), val("min_strip_mm")) + margin;

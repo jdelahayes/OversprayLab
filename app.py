@@ -615,7 +615,8 @@ def log_timings(sess, data, rec, out, overlap) -> None:
         "snapshot": sess.get("snap"),
         # asked for (the answer of a cancelled computation does not say)
         "bridges_paused": bool(j["bridges_paused"]) if "bridges_paused" in j
-        else bool(data.get("pause_bridges")) and params.get("bridges") is not False,
+        else bool(data.get("pause_bridges")) and (params.get("bridges") is not False
+                                                  or params.get("halftone_bridges") is True),
         "recolored": bool(j.get("recolored")),
         "rebridged": bool(j.get("rebridged")),
         # pause asked in the browser, and what made this computation keep the bridges anyway
@@ -672,9 +673,10 @@ def compute(sess, data):
     p = pl.Params.from_dict(data.get("params", {}))
     # "bridges paused" (header button, not a setting): no automatic bridges while composing, which
     # saves their computation; such a result is neither exported nor saved (bridges_paused)
-    paused = bool(data.get("pause_bridges")) and p.bridges
+    # (the screen bridges of the halftone lines too: automatic bridges with their own setting)
+    paused = bool(data.get("pause_bridges")) and (p.bridges or p.halftone_bridges)
     if paused:
-        p.bridges = False
+        p.bridges = p.halftone_bridges = False
     lay, warnings = pl.resolve_layout(p, sess["img"].shape)
     t0 = time.perf_counter()
     key = (tuple(getattr(p, k) for k in PREP_KEYS) + p.detail_settings()[:3]
@@ -791,7 +793,7 @@ def compute(sess, data):
             # parts held from one side only that got no bridge: (x, y, radius) in sheet mm, marked
             # on the support map
             "weak_points": [list(w) for w in getattr(L, "weak_points", ())],
-            "auto_bridges": [[round(v / p.px_per_mm, 2) for v in b]
+            "auto_bridges": [[round(v / p.px_per_mm, 2) for v in b[:4]]
                              for b in L.bridges[getattr(L, "manual_bridges", 0):]],
             # layer view without highlights + bridges and removed details as separate overlays
             # (shown / hidden in the browser)

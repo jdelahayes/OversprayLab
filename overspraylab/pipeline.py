@@ -2220,7 +2220,7 @@ def _ray_bridge(work, xs, ys, maxlen, land_ok, hidden, bw, away=None, n_ang=48, 
     if avoid is not None and avoid[0]:
         near = np.zeros(len(length), bool)
         mx, my = (ax + qx) / 2, (ay + qy) / 2
-        for (x1, y1, x2, y2) in avoid[0]:
+        for x1, y1, x2, y2, *_ in avoid[0]:
             near |= np.hypot(mx - (x1 + x2) / 2, my - (y1 + y2) / 2) < avoid[1]
         order = np.argsort(length + off + near * 1e6)[:40]
     best = []
@@ -2233,7 +2233,7 @@ def _ray_bridge(work, xs, ys, maxlen, land_ok, hidden, bw, away=None, n_ang=48, 
             ly = np.linspace(a[1], q[1], n).round().astype(int)
             vis = 1.0 - float(hidden[ly, lx].mean())
         crowd = 1e6 if avoid is not None and avoid[0] and min(
-            math.hypot((a[0] + q[0] - x1 - x2) / 2, (a[1] + q[1] - y1 - y2) / 2) for (x1, y1, x2, y2) in avoid[0]) < avoid[1] else 0
+            math.hypot((a[0] + q[0] - x1 - x2) / 2, (a[1] + q[1] - y1 - y2) / 2) for x1, y1, x2, y2, *_ in avoid[0]) < avoid[1] else 0
         best.append(((ln + 1) * (0.15 + 0.85 * vis) + float(off[k]) + crowd, a, q))
     best.sort()
     for _s, a, q in best:
@@ -2279,8 +2279,8 @@ def support_map(res: "Result", L: "Layer") -> np.ndarray | None:
     half = (p.bridge_spacing_mm if p.bridge_spacing_mm > 0 else SUPPORT_MAP_REF_MM) / 2 * ppm * s
     src = solid.astype(np.uint8)
     bwl = max(1, int(round(p.bridge_width_mm * ppm * s)))
-    for (x1, y1, x2, y2) in L.bridges:              # a bridge is a support (as in add_struct_bridges)
-        cv2.line(src, (int(x1 * s), int(y1 * s)), (int(x2 * s), int(y2 * s)), 1, thickness=bwl)
+    for b in L.bridges:                             # a bridge is a support (as in add_struct_bridges)
+        _draw_seg(src, b, 1, bwl, s)
     mat = mat | (src > 0)                           # a thin bridge may vanish from the reduced copy
     D = _geodesic(src > 0, mat, 1.5 * half)
     r = np.clip(np.where(np.isfinite(D), D / half, 1.5), 0, 1.5)
@@ -2333,8 +2333,8 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
     measured = edge & ~solid               # edges of the material not part of the solid sheet
     # bridges already cut: material (a thin bridge may vanish from the reduced copy) and supports
     sup = np.zeros((h, w), np.uint8)
-    for (x1, y1, x2, y2) in supports or ():
-        cv2.line(sup, (int(x1 * s), int(y1 * s)), (int(x2 * s), int(y2 * s)), 1, thickness=bwl)
+    for b in supports or ():
+        _draw_seg(sup, b, 1, bwl, s)
     sup = sup > 0
     mat |= sup
     measured &= ~sup
@@ -2499,6 +2499,38 @@ def _prune_struct(reach: list, base, mat0, measured, span: float, cap: float, le
 def _weak_mm(weak: list, p: Params) -> tuple:
     """Weak spots [(x, y, radius)] from pixels to sheet mm, rounded (for the interface)."""
     return tuple(tuple(round(v / p.px_per_mm, 2) for v in w) for w in weak)
+
+
+def _draw_seg(img: np.ndarray, b, value, bw: int, s: float = 1.0) -> None:
+    """Draws the bridge `b` on `img`, its coordinates scaled by `s`: (x1, y1, x2, y2) a line of
+    `bw` pixels; (x1, y1, x2, y2, width in pixels) a screen bridge, square ends (they stop at the
+    edges of their line)."""
+    if len(b) > 4:
+        x1, y1, x2, y2, w = (float(t) * s for t in b[:5])
+        L = math.hypot(x2 - x1, y2 - y1) or 1.0
+        nx, ny = -(y2 - y1) / L * w / 2, (x2 - x1) / L * w / 2
+        pts = np.array([[x1 + nx, y1 + ny], [x2 + nx, y2 + ny], [x2 - nx, y2 - ny], [x1 - nx, y1 - ny]])
+        cv2.fillConvexPoly(img, np.rint(pts * 16).astype(np.int32), value, cv2.LINE_8, 4)
+    else:
+        cv2.line(img, (int(b[0] * s), int(b[1] * s)), (int(b[2] * s), int(b[3] * s)), value, thickness=bw)
+
+
+def cut_screen_bridges(opening: np.ndarray, segs: list | None, p: Params,
+                       forbid: np.ndarray | None = None) -> list:
+    """Halftone lines: cuts the screen bridges `segs` (see halftone_masks) before the automatic
+    bridges (their own setting, `halftone_bridges`, on even without the automatic ones), except
+    those crossing an automatic bridge removed by hand (`forbid`). Modifies `opening` in place;
+    returns the bridges cut."""
+    if not segs:
+        return []
+    out = []
+    for b in segs:
+        if forbid is not None and _crosses(forbid, (int(round(b[0])), int(round(b[1]))),
+                                           (int(round(b[2])), int(round(b[3])))):
+            continue
+        _draw_seg(opening, b, 0, 1)
+        out.append(b)
+    return out
 
 
 def hold_material(opening: np.ndarray, p: Params, hidden: np.ndarray | None = None,
@@ -2724,19 +2756,18 @@ def late_manual(opening: np.ndarray, pre: np.ndarray | None, held: tuple, segs: 
                 d1 = max(math.hypot(a0 - x1, a1 - y1), math.hypot(b0 - x2, b1 - y2))
                 d2 = max(math.hypot(a0 - x2, a1 - y2), math.hypot(b0 - x1, b1 - y1))
                 return min(d1, d2) <= tol
-            hit = [k for k, br in enumerate(bridges) if same(*br)]
+            hit = [k for k, br in enumerate(bridges) if same(*br[:4])]
             gone.update(hit)
             states.append((bid, "ok" if hit else "useless", x1, y1, x2, y2))
         if gone:
             first_struct = len(bridges) - n_struct      # structural bridges come last
             m = np.zeros((Hs, Ws), np.uint8)
             for k in gone:
-                a0, a1, b0, b1 = bridges[k]
-                cv2.line(m, (int(a0), int(a1)), (int(b0), int(b1)), 1, thickness=bw)
+                _draw_seg(m, bridges[k], 1, bw)
             opening[(m > 0) & (pre > 0)] = 255
             kept = [br for k, br in enumerate(bridges) if k not in gone]
-            for a0, a1, b0, b1 in kept:               # bridges sharing pixels with a removed one
-                cv2.line(opening, (int(a0), int(a1)), (int(b0), int(b1)), 0, thickness=bw)
+            for br in kept:                           # bridges sharing pixels with a removed one
+                _draw_seg(opening, br, 0, bw)
             n_struct -= sum(1 for k in gone if k >= first_struct)
             bridges = kept
     drawn, st2, _ = apply_manual_bridges(opening, segs, p, late=True)
@@ -2755,8 +2786,8 @@ def _still_weak(opening: np.ndarray, bridges: list, weak: list, p: Params) -> li
         return weak
     src = solid.astype(np.uint8)
     bwl = max(1, int(round(p.bridge_width_mm * ppm * s)))
-    for (x1, y1, x2, y2) in bridges:
-        cv2.line(src, (int(x1 * s), int(y1 * s)), (int(x2 * s), int(y2 * s)), 1, thickness=bwl)
+    for b in bridges:
+        _draw_seg(src, b, 1, bwl, s)
     span = max(1.0, p.bridge_spacing_mm / 2 * ppm * s)
     D = _geodesic(src > 0, mat | (src > 0), 1.5 * span)
     h, w = D.shape
@@ -3012,15 +3043,21 @@ def job_params(p: Params) -> Params:
 def layer_job(job):
     """Manual bridges + merges + bridges + vectorisation of one layer (module-level function: can
     run in another process). `protect`: areas no merge may change (lines added to the layer);
-    `weight`: see merge_zones; `manual`: manual bridges of the layer (see apply_manual_bridges)."""
-    opening, hidden, p, weight, protect, manual, others = job
+    `weight`: see merge_zones; `manual`: manual bridges of the layer (see apply_manual_bridges);
+    an eighth item, the screen bridges of a halftone layer (see cut_screen_bridges), first of
+    its automatic bridges."""
+    opening, hidden, p, weight, protect, manual, others, *more = job
+    screen = more[0] if more else None
     s = opening.copy()
     m_drawn, m_states, forbid = apply_manual_bridges(opening, manual, p)
     cut = _cut_by(s, opening)
     merged, n_merged = merge_zones(opening, p, hidden, weight, protect, others)
     s = opening.copy()
     pre = s if needs_pre(manual) else None
-    held = hold_material(opening, p, hidden, forbid, m_drawn)
+    sc = cut_screen_bridges(opening, screen, p, forbid)
+    held = hold_material(opening, p, hidden, forbid, m_drawn + sc)
+    if sc:                                  # first of the automatic bridges (structural ones last)
+        held = (sc + held[0], *held[1:])
     held, l_drawn, l_states = late_manual(opening, pre, held, manual, p)   # automatic bridges kept
     cut = _bridge_cut(cut | _cut_by(s, opening), opening, merged)
     return (opening, held, vectorize(opening, p), merged, n_merged, (m_drawn + l_drawn, m_states + l_states),
@@ -3260,11 +3297,14 @@ def halftone_position(L: np.ndarray, k_of: np.ndarray, chain: np.ndarray,
 
 
 def halftone_masks(prep: Prepared, p: Params, color_ids: list, sup: int | None, support,
-                   extra_area_mm2: float = 0.0, covered: dict | None = None) -> list:
+                   extra_area_mm2: float = 0.0, covered: dict | None = None,
+                   bridges: dict | None = None) -> list:
     """Halftone style: the opening of each colour layer (image area, uint8 0/255), before the
     material cleaning of `effects.clean_after`. The screen is anchored to the support (the same grid
     for every layer). `covered`: filled with {layer position: line pixels left uncut because a
-    darker line covers them} (lines, "covered"; see halftone_under_bridges).
+    darker line covers them} (lines, "covered"; see halftone_under_bridges). `bridges`: filled
+    with {layer position: screen bridges [(x1, y1, x2, y2, width)] in image pixels}, cut by the
+    layer job with the automatic bridges (see cut_screen_bridges).
     The layers are nested (see `cumulative`): under everything darker than its
     tone, a layer keeps its widest lines or largest dots, the darker layers painting theirs in their
     middle, or is flat (dots, `halftone_flat_under`)."""
@@ -3450,16 +3490,18 @@ def halftone_masks(prep: Prepared, p: Params, color_ids: list, sup: int | None, 
             geo[k] = line_geom(k)
         return geo[k]
 
-    # lines: bridges across them (`halftone_bridges`). Each stretch of line actually cut (between
+    # lines: bridges across them (`halftone_bridges`), cut by the layer jobs with the automatic
+    # bridges (see cut_screen_bridges). Each stretch of line actually cut (between
     # the edges of the image, flat parts, masked zones, light tones where the line stops) gets as
     # many bridges as it needs for no stretch of open line to be longer than `halftone_bridge_max_mm`,
     # spread evenly along it; shifted by half a period from one line to the next
     # (`halftone_bridge_stagger`) and by a share of it from one layer to the next (under a bridge of
     # a darker line, the lighter one stays open)
     bridge_dist = None
+    screen_br = shape == "lines" and p.halftone_bridges
     # lines, "covered": the lighter line kept under the bridges of the darker ones (screen bridges on)
-    under_br = p.halftone_under_bridges and p.halftone_bridges
-    if shape == "lines" and p.halftone_bridges:
+    under_br = p.halftone_under_bridges and screen_br
+    if screen_br:
         bw = max(p.halftone_bridge_w_mm, p.min_strip_mm + HALFTONE_MARGIN_PX / ppm)
         lmax = max(p.halftone_bridge_max_mm, bw + dmin)
         band = np.floor(u / pitch)
@@ -3475,20 +3517,20 @@ def halftone_masks(prep: Prepared, p: Params, color_ids: list, sup: int | None, 
         # a gap of a pixel or two (dithered edges) does not part two stretches; any wider gap of
         # material is an end of line, which the bridges keep away from
         gk = 3
-        bdc = {}                            # layer -> distance to its bridges
+        bdc, bcc = {}, {}                   # layer -> distance to its bridges, their middles
+        limit_in = None if inside is None else np.where(inside, np.uint8(255), np.uint8(0))
 
-        def bridge_dist(k: int) -> np.ndarray:
-            """Distance (mm), along the line, to the middle of the nearest bridge of layer k (inf
-            where its band has none)."""
-            if k in bdc:
-                return bdc[k]
+        def bridge_centres(k: int) -> tuple:
+            """Middles of the bridges of layer k: (position along the line, mm; band index - b0)."""
+            if k in bcc:
+                return bcc[k]
             op = geom(k)[1] * ppm + edge_dither >= 0
             if inside is not None:
                 op &= inside
-            # only what is wide enough to be cut: a sliver of line left beside a masked zone or a
-            # flat part (narrower than the minimum opening) is rubbed off by the material cleaning
-            # and does not join two stretches
-            op = cv2.morphologyEx(op.astype(np.uint8), cv2.MORPH_OPEN, disk(p.min_opening_mm * ppm / 2)) > 0
+            # the line as it will be cut: cleaned like the layer (halftone_clean), which rubs off a
+            # sliver of line left beside a masked zone (no stretch across it) and keeps a narrow neck
+            # (one stretch on either side of it)
+            op = halftone_clean(np.where(op, np.uint8(255), np.uint8(0)), p, limit_in) > 0
             occ = np.zeros((nb, nbins), np.uint8)
             occ[ib[op], ia[op]] = 1
             del op
@@ -3520,8 +3562,15 @@ def halftone_masks(prep: Prepared, p: Params, color_ids: list, sup: int | None, 
             cnt = np.where(ell > lmax, m, 0).astype(np.int64)
             ri = np.repeat(np.arange(len(a)), cnt)
             j = np.arange(int(cnt.sum())) - np.repeat(np.cumsum(cnt) - cnt, cnt)
-            x = first[ri] + j * per
-            row = row[ri]
+            bcc[k] = (first[ri] + j * per, row[ri])
+            return bcc[k]
+
+        def bridge_dist(k: int) -> np.ndarray:
+            """Distance (mm), along the line, to the middle of the nearest bridge of layer k (inf
+            where its band has none)."""
+            if k in bdc:
+                return bdc[k]
+            x, row = bridge_centres(k)
             if not len(x):
                 bdc[k] = np.full((H, W), np.inf, np.float32)
                 return bdc[k]
@@ -3542,6 +3591,31 @@ def halftone_masks(prep: Prepared, p: Params, color_ids: list, sup: int | None, 
             dist = np.abs(along - near.reshape(nb, nbins)[ib, ia])
             bdc[k] = np.where(np.isnan(dist), np.float32(np.inf), dist).astype(np.float32)
             return bdc[k]
+
+        def bridge_segments(k: int, sd: np.ndarray) -> list:
+            """Screen bridges of layer k: [(x1, y1, x2, y2, width)] in image pixels, across the
+            line, as long as the widest part of the line under the bridge (+ a pixel each side):
+            they cut nothing else, a flat part beside the line keeps its edge."""
+            x, row = bridge_centres(k)
+            if not len(x):
+                return []
+            uc = (row + b0 + 0.5) * pitch
+            half = np.zeros(len(x))
+            for dv in (-bw / 2, 0.0, bw / 2):       # half width of the line (sd + au on its middle)
+                vx = x + dv
+                px_ = np.clip(np.rint((uc * c - vx * s) * ppm - prep.off_px[0] - 0.5), 0, W - 1).astype(np.int32)
+                py_ = np.clip(np.rint((uc * s + vx * c) * ppm - prep.off_px[1] - 0.5), 0, H - 1).astype(np.int32)
+                h_ = sd[py_, px_] + au[py_, px_]
+                half = np.maximum(half, np.where(np.isfinite(h_), h_, 0))
+            half = np.where(half > 0, half, dmax / 2) + 1.0 / ppm
+            segs = []
+            for xc, ucc, hw in zip(x, uc, half):
+                ends = []
+                for uu in (ucc - hw, ucc + hw):
+                    ends += [round((uu * c - xc * s) * ppm - prep.off_px[0] - 0.5, 2),
+                             round((uu * s + xc * c) * ppm - prep.off_px[1] - 0.5, 2)]
+                segs.append((*ends, round(bw * ppm, 2)))
+            return segs
     if not no_overlap:
         del u, v
     out = []
@@ -3550,12 +3624,9 @@ def halftone_masks(prep: Prepared, p: Params, color_ids: list, sup: int | None, 
         line_all = None
         if shape == "lines":
             full, sd, sd_all = geom(k)
-            if bridge_dist is not None:     # material across the line at each bridge
-                bd = bridge_dist(k) - bw / 2
-                sd = np.minimum(sd, bd)
-                if sd_all is not None:
-                    sd_all = np.minimum(sd_all, bd)
-                del bd
+            if bridge_dist is not None:     # bridges across the line: cut by the layer job
+                if bridges is not None:
+                    bridges[k - 1] = bridge_segments(k, sd)
                 bdc.pop(k, None)            # the lighter layers that need it are made
             geo.pop(k, None)
             if sd_all is not None:
@@ -3715,7 +3786,7 @@ _JOB_KEY_SKIP = {"layer_colors", "layer_effects", "spray_mm", "manual_bridges",
 
 def _job_key(job) -> bytes:
     import hashlib
-    opening, hidden, p, weight, protect, manual, others = job
+    opening, hidden, p, weight, protect, manual, others, *more = job
     h = hashlib.blake2b(digest_size=20)
     for a in (opening, hidden, protect, others):
         if a is None:
@@ -3723,7 +3794,7 @@ def _job_key(job) -> bytes:
         else:
             h.update(repr((a.shape, a.dtype.str)).encode())
             h.update(np.ascontiguousarray(a).tobytes())
-    h.update(repr((round(weight, 6), manual, [(f.name, getattr(p, f.name)) for f in fields(p)
+    h.update(repr((round(weight, 6), manual, more, [(f.name, getattr(p, f.name)) for f in fields(p)
                                       if f.name not in _JOB_KEY_SKIP])).encode())
     return h.digest()
 
@@ -3815,8 +3886,10 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
     if halftone:
         # the screen is made within the material limits: cleaned without dropping the small openings
         ht_covered = {}                    # lines "covered": light lines left uncut, for the bridges
+        ht_bridges = {}                    # lines: screen bridges of each layer (image pixels)
         targets = halftone_masks(prep, p, color_ids, sup, support, extra_area,
-                                 ht_covered if p.halftone_under_bridges and p.halftone_bridges else None)
+                                 ht_covered if p.halftone_under_bridges and p.halftone_bridges else None,
+                                 ht_bridges)
         limit = None if prep.fg is None else np.where(prep.fg, 255, 0).astype(np.uint8)
         cleaned_all = run_threads([(lambda t=t: halftone_clean(t, p, limit)) for t in targets])
     for li, ci in enumerate(color_ids if not halftone else []):
@@ -3953,8 +4026,10 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
             others = place(o) > 0 if o.any() else None
         if forbid_extra is not None:      # outline stencils excluded from the colour layers
             others = forbid_extra if others is None else (others | forbid_extra)
+        screen = [(x1 + X0, y1 + Y0, x2 + X0, y2 + Y0, w)
+                  for x1, y1, x2, y2, w in ht_bridges.get(li, [])] if halftone else []
         return (place(cleaned), hidden, pj, float(np.clip(de / 40.0, 0.15, 1.0)), protect,
-                manual.segments(by_layer.get(li + 1, [])), others)
+                manual.segments(by_layer.get(li + 1, [])), others, *([screen] if screen else []))
 
     def color_layer(li, ci, result, mb=manual):
         (opening, (bridges, n_isl, n_short, n_struct, n_weak), paths, merged, n_merged,
@@ -4253,10 +4328,10 @@ def rebridge(old: Result, p: Params, ctx: dict) -> tuple | None:
         segs = mb.segments(by_layer.get(li + 1, []))
         if segs != j[5]:
             changed.append(li)
-            jobs[li] = (j[0], j[1], pj, j[3], j[4], segs, j[6])
+            jobs[li] = (j[0], j[1], pj, j[3], j[4], segs, j[6], *j[7:])
             if li in first:
                 j1, paint = first[li]
-                first[li] = ((j1[0], j1[1], pj, j1[3], j1[4], segs, j1[6]), paint)
+                first[li] = ((j1[0], j1[1], pj, j1[3], j1[4], segs, j1[6], *j1[7:]), paint)
     outlines, redo_out = [], []
     for o in ctx["outlines"]:
         mine = mb.assign("outline", [(o["n_out"], o["g"])]).get(o["n_out"], [])
@@ -6051,8 +6126,8 @@ def _lost_mask(res: Result, L: Layer, edge: np.ndarray | None = None) -> np.ndar
 
 def _draw_bridges(img: np.ndarray, res: Result, L: Layer, color) -> None:
     bw = max(1, int(round(res.params.bridge_width_mm * res.params.px_per_mm)))
-    for (x1, y1, x2, y2) in L.bridges:
-        cv2.line(img, (x1, y1), (x2, y2), color, thickness=bw)
+    for b in L.bridges:
+        _draw_seg(img, b, color, bw)
 
 
 def opening_without_bridges(res: Result, L: Layer) -> np.ndarray:
