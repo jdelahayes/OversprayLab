@@ -1673,7 +1673,10 @@ timings.instrument(vars(pl), (
     "run_layer_jobs", "layer_job", "apply_manual_bridges", "merge_zones", "hold_material", "add_bridges",
     "add_struct_bridges", "late_manual", "vectorize", "image_sim", "simulate_sheet", "delta_e",
     "layer_view", "layer_overlays", "opening_without_bridges", "registration_shapes", "positioning"))
-timings.instrument(vars(splitmod), ("layer_split", "piece_cuts"))
+# stencil pieces: a layer's split (_make: seam search, lost material, crossings, holes), the crosses
+# of the pieces (all layers), the cut of the pieces (export)
+timings.instrument(vars(splitmod), ("layer_split", "_make", "_search", "_lost", "_crossings", "_holes",
+                                     "piece_crosses", "split_json", "piece_cuts"))
 timings.instrument(globals(), ("compute", "pre_view", "png_b64", "rgba_b64", "zone_regions", "subject_area"))
 
 
