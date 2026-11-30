@@ -585,12 +585,14 @@ def piece_crosses(res, plan=None) -> dict:
     ys = np.arange(g / 2, H, g)
     ppm = p.px_per_mm
     f = max(1, int(round(ppm * g)))
-    # what may hold a cross: on the support (pencilled there), away from the marks of the sheet
+    # what may hold a cross: on the support (pencilled there) and on the stencil sheet (cut in the
+    # piece; the sheet may be smaller than the support), away from the marks of the sheet
     ox, oy = res.sup_off_mm
     sw, sh = res.support_mm
     room = a / 2 + 2.0
-    ok = (((xs[None, :] >= ox + room) & (xs[None, :] <= ox + sw - room))
-          & ((ys[:, None] >= oy + room) & (ys[:, None] <= oy + sh - room)))
+    x0, x1 = max(ox, 0.0) + room, min(ox + sw, W) - room
+    y0, y1 = max(oy, 0.0) + room, min(oy + sh, H) - room
+    ok = ((xs[None, :] >= x0) & (xs[None, :] <= x1)) & ((ys[:, None] >= y0) & (ys[:, None] <= y1))
     marks = np.zeros(ok.shape, bool)
     for L in res.layers:
         marks |= _marks_grid(_shapes(res, L), ok.shape, g, a / 2 + 3.0)
