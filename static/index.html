@@ -679,7 +679,9 @@
      names of the pieces (A1, B1…) */
   body.no-stock .piece, body.no-stock .stockpiece, body.no-stock .seamov polyline.sheet, body.no-stock .seamov text { display: none; }
   /* "Seams" button: the seams and the edges along them (not while moving them) */
-  body.no-seams .lv:not(.seamdraw) .seamov polyline:not(.sheet), body.no-seams .pseams { display: none; }
+  body.no-seams .lv:not(.seamdraw) .seamov polyline:not(.sheet), body.no-seams .lv:not(.seamdraw) .sgov,
+  body.no-seams .lv:not(.seamdraw) .seamov .hole,
+  body.no-seams .pseams { display: none; }
   /* seams of every layer on the preview (no layer selected), in the colour of each layer */
   .pseams { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 5; }
   .pseams polyline { fill: none; stroke-width: 2px; vector-effect: non-scaling-stroke; }
