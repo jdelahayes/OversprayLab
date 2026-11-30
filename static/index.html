@@ -675,7 +675,8 @@
   .stockpiece { position: absolute; outline: 1.5px dashed var(--pc); border-radius: 2px; pointer-events: none; z-index: 5; }
   .stockpiece span { position: absolute; right: 3px; bottom: 2px; font-size: 9px; color: var(--pc); opacity: .9; }
   .stockpiece.over { outline: 2px dashed #e0703a; }
-  body.no-stock .piece, body.no-stock .stockpiece { display: none; }
+  /* "Sheet" button: also the whole material sheets of the pieces drawn on the layer views */
+  body.no-stock .piece, body.no-stock .stockpiece, body.no-stock .seamov polyline.sheet { display: none; }
   /* stencil cut into pieces, on the layer views: edges, names, registration holes, material that falls */
   .seamov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 5; }
   .seamov polyline { fill: none; stroke: #a21caf; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
