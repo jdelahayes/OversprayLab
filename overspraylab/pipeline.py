@@ -533,6 +533,12 @@ CUT_KEYS = ("machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat
 PIECE_MIN_MM = 20.0   # a piece must exceed the overlap by this much (else: no plan)
 FIT_TOL_MM = 0.05     # rounding of the scale (0.01 %) and of the crop, nothing physical
 
+# Settings that leave the stencils as they are: drawn on the views or written into the exports from
+# the result (cut sheet outline, Bezier curves, registration marks and their ruler dimensions). A
+# change of these alone keeps the previous result (app.compute) instead of building it again.
+OUTPUT_KEYS = ("sheet_outline", "smooth_curves", "reg_dims", "reg_corners", "reg_shape", "reg_size_mm",
+               "layer_notches")
+
 
 def split_overlap(p: Params) -> float:
     """Width of the strip two neighbouring pieces share (mm): the overlap of the assembled pieces, or
