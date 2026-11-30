@@ -821,9 +821,10 @@ class PieceCut:
 def stock_place(p, size: tuple, r: int, c: int, rows: int, cols: int, keep: bool = False) -> tuple | None:
     """Material sheet a piece of `size` (w, h mm) at row r / column c is cut from: turned so that the
     piece fits (long side along the long side when it fits both ways, as laid when `keep`), the piece
-    against the corner of the sheet on the outside of the stencil (what is left is one L-shaped
-    offcut). (sheet width, height, x, y of the piece in the sheet) or None (no sheet format, or the
-    piece fits neither way). Same rule as stockPlace in static/index.html."""
+    placed in it as Params.split_align_x / _y say: by default against the corner of the sheet on the
+    outside of the stencil (what is left is one L-shaped offcut). (sheet width, height, x, y of the
+    piece in the sheet) or None (no sheet format, or the piece fits neither way). Same rule as
+    stockPlace in static/index.html."""
     if not (p.stock_w_mm > 0 and p.stock_h_mm > 0):
         return None
     w, h = size
@@ -832,8 +833,20 @@ def stock_place(p, size: tuple, r: int, c: int, rows: int, cols: int, keep: bool
     if not ok:
         return None
     sw, sh = (laid if keep or (w >= h) == (laid[0] >= laid[1]) else turned) if len(ok) == 2 else ok[0]
-    return (sw, sh, max(0.0, sw - w) if cols > 1 and c == cols - 1 else 0.0,
-            max(0.0, sh - h) if rows > 1 and r == rows - 1 else 0.0)
+    return (sw, sh, _align(getattr(p, "split_align_x", "outer"), max(0.0, sw - w), cols > 1 and c == cols - 1),
+            _align(getattr(p, "split_align_y", "outer"), max(0.0, sh - h), rows > 1 and r == rows - 1))
+
+
+def _align(mode: str, room: float, far: bool) -> float:
+    """Offset of a piece in its sheet along one axis, `room` mm left over: "outer" puts the piece
+    against the far edge for the last row / column (`far`), else against the near one."""
+    if mode == "center":
+        return room / 2
+    if mode in ("right", "bottom"):
+        return room
+    if mode in ("left", "top"):
+        return 0.0
+    return room if far else 0.0
 
 
 def _inside(m: np.ndarray, box: tuple, ppm: float, pts) -> bool:

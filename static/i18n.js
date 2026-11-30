@@ -753,6 +753,12 @@ try {
     "Morceau par morceau": "Piece by piece",
     "Marge pleine au-delà des jointures (mm)": "Solid margin past the seams (mm)",
     "Feuille entière sous les jointures": "Whole sheet under the seams",
+    "Alignement horizontal": "Horizontal alignment", "Alignement vertical": "Vertical alignment",
+    "Extérieur": "Outer", "Centre": "Centre", "Haut": "Top", "Bas": "Bottom",
+    "Où chaque morceau est placé dans sa feuille de matière, en largeur. Extérieur : contre le bord de la feuille tourné vers l'extérieur du pochoir, ce qui laisse une seule chute en L (à gauche quand il n'y a qu'une colonne de morceaux). En feuille entière, c'est aussi de quel côté la feuille dépasse.":
+      "Where each piece goes in its material sheet, across its width. Outer: against the edge of the sheet facing the outside of the stencil, which leaves a single L-shaped offcut (on the left when there is only one column of pieces). With whole sheets, it is also the side the sheet overhangs.",
+    "Où chaque morceau est placé dans sa feuille de matière, en hauteur. Extérieur : contre le bord de la feuille tourné vers l'extérieur du pochoir, ce qui laisse une seule chute en L (en haut quand il n'y a qu'une rangée de morceaux). En feuille entière, c'est aussi de quel côté la feuille dépasse.":
+      "Where each piece goes in its material sheet, across its height. Outer: against the edge of the sheet facing the outside of the stencil, which leaves a single L-shaped offcut (at the top when there is only one row of pieces). With whole sheets, it is also the side the sheet overhangs.",
     "Morceau par morceau : la marge pleine n'est pas découpée, chaque morceau reste une feuille de matière entière où seules ses ouvertures et ses croix sont découpées. Il masque davantage les voisins et il n'y a rien à découper autour. Demande un format de feuille de matière.":
       "Piece by piece: the solid margin is not cut, each piece stays a whole material sheet in which only its openings and its crosses are cut. It masks the neighbours more and there is nothing to cut around it. Needs a material sheet format.",
     "Morceau par morceau : largeur de matière pleine que chaque morceau garde au-delà de ses jointures, en mm. Elle masque la partie voisine pendant qu'on pulvérise ; plus large = moins de risque de brouillard sur le voisin, mais des morceaux plus nombreux.":

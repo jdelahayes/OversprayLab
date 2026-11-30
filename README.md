@@ -111,6 +111,8 @@ registration on the support does not change.
   number). With the **Sheet** button, each piece shows the material sheet it is cut from, in its
   colour (piece solid, sheet dashed): turned so that the piece fits, laid against the corner of the
   piece on the outside of the stencil, so that what is left of the sheet is one L-shaped offcut.
+  **Horizontal alignment** and **Vertical alignment** move the piece in its sheet instead: left, centre or right,
+  top, centre or bottom (with whole sheets, it also sets the side the sheet overhangs).
   Since each piece is turned as it fits, the orientation of the mat and of the material sheet is not
   offered while the stencil is in pieces, and the mat is not drawn under the stencil sheet.
   The export holds one SVG per piece, as large as that material sheet with the piece in the same

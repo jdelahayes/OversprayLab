@@ -313,6 +313,10 @@ class Params:
     # "pieces" with a material sheet format: each piece is its whole material sheet, not cut along
     # its solid margin (which is then the least solid material past its seams)
     split_whole_sheet: bool = False
+    # place of each piece in its material sheet: "outer" = against the edge of the sheet on the
+    # outside of the stencil (one L-shaped offcut), or left / center / right, top / center / bottom
+    split_align_x: str = "outer"
+    split_align_y: str = "outer"
     # points the seams of a layer must go through, moved by hand (JSON list, see split.parse_guides)
     split_guides: str = ""
     # Registration
@@ -463,6 +467,8 @@ class Params:
         p.sheet_mode = p.sheet_mode if p.sheet_mode in ("around", "fit") else "fit"
         p.mat_orient = p.mat_orient if p.mat_orient in ("portrait", "landscape") else "portrait"
         p.split_mode = p.split_mode if p.split_mode in ("assembled", "pieces", "none") else "assembled"
+        p.split_align_x = p.split_align_x if p.split_align_x in ("outer", "left", "center", "right") else "outer"
+        p.split_align_y = p.split_align_y if p.split_align_y in ("outer", "top", "center", "bottom") else "outer"
         p.split_overlap_mm = float(np.clip(p.split_overlap_mm, 0, 50))
         p.split_margin_mm = float(np.clip(p.split_margin_mm, 5, 100))
         p.machine_max_len_mm = max(0.0, p.machine_max_len_mm)
@@ -523,7 +529,7 @@ def sheet_rect(p: Params, vis_mm: tuple) -> tuple[float, float, float, float]:
 # them reuses the computed geometry (app.compute)
 CUT_KEYS = ("machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
             "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_guides",
-            "split_whole_sheet")
+            "split_whole_sheet", "split_align_x", "split_align_y")
 PIECE_MIN_MM = 20.0   # a piece must exceed the overlap by this much (else: no plan)
 FIT_TOL_MM = 0.05     # rounding of the scale (0.01 %) and of the crop, nothing physical
 

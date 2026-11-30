@@ -1709,6 +1709,22 @@
       <label class="row" id="rowSplitMargin">Marge pleine au-delà des jointures (mm) <input type="number" id="split_margin_mm" value="25" min="5" max="100" step="1"></label>
       <div class="check" id="rowSplitWhole"><input type="checkbox" id="split_whole_sheet"><label for="split_whole_sheet">Feuille entière sous les jointures</label></div>
       <div class="check" id="rowSplitMore"><input type="checkbox" id="split_more"><label for="split_more">Un morceau de plus</label></div>
+      <label class="row sel" id="rowSplitAlignX">Alignement horizontal
+        <select id="split_align_x">
+          <option value="outer">Extérieur</option>
+          <option value="left">Gauche</option>
+          <option value="center">Centre</option>
+          <option value="right">Droite</option>
+        </select>
+      </label>
+      <label class="row sel" id="rowSplitAlignY">Alignement vertical
+        <select id="split_align_y">
+          <option value="outer">Extérieur</option>
+          <option value="top">Haut</option>
+          <option value="center">Centre</option>
+          <option value="bottom">Bas</option>
+        </select>
+      </label>
       <p class="hint keep" id="splitHint"></p>
     </div>
     <div class="subhead">Ponts</div>
@@ -2031,7 +2047,7 @@ let SID = null, MATS = {}, LAST = null, VIEW = "preview", SEL = null, timer = nu
 const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "bridge_spacing_mm", "sheet_color"];
 const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_mm", "primer", "primer_color", "primer_inset_mm", "primer_lines",
   "image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "margin_mm", "sheet_mode", "sheet_border_mm", "reg_dims", "machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
-  "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_whole_sheet", "split_guides", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
+  "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_whole_sheet", "split_align_x", "split_align_y", "split_guides", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
   "pre_invert", "pre_auto_levels", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_curve",
   "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg",
   "layer_colors", "layer_effects", "manual_bridges",
@@ -2298,11 +2314,16 @@ const piecesAlone = () => $("split_mode").value === "pieces" && inPieces(sheetPl
 // turned so that the piece fits (long side along the long side when it fits both ways, the sheet
 // as laid when `keep`), laid against the corner of the piece on the outside of the stencil, so that
 // what is left of the sheet is one L-shaped offcut. Same rule as split.stock_place.
-function stockPlace(st, x0, y0, x1, y1, r = 0, c = 0, rows = 1, cols = 1, keep = false) {
+// `align`: [x, y] place of the piece in the sheet (split_align_x / _y), "outer" by default.
+function stockPlace(st, x0, y0, x1, y1, r = 0, c = 0, rows = 1, cols = 1, keep = false, align = ["outer", "outer"]) {
   const w = x1 - x0, h = y1 - y0, fits = ([a, b]) => w <= a + FIT_TOL && h <= b + FIT_TOL;
   const laid = [st.w, st.h], turned = [st.h, st.w], ok = [laid, turned].filter(fits);
   const [sw, sh] = ok.length === 2 ? (keep || (w >= h) === (st.w >= st.h) ? laid : turned) : ok[0] || laid;
-  return { x: cols > 1 && c === cols - 1 ? x1 - sw : x0, y: rows > 1 && r === rows - 1 ? y1 - sh : y0, w: sw, h: sh, fits: ok.length > 0 };
+  // offset of the piece in the sheet along one axis (as split._align)
+  const off = (mode, room, far) => mode === "center" ? room / 2 : mode === "right" || mode === "bottom" ? room
+    : mode === "left" || mode === "top" ? 0 : far ? room : 0;
+  return { x: x0 - off(align[0], Math.max(0, sw - w), cols > 1 && c === cols - 1),
+           y: y0 - off(align[1], Math.max(0, sh - h), rows > 1 && r === rows - 1), w: sw, h: sh, fits: ok.length > 0 };
 }
 // Colour of a piece and of its material sheet: distinct from one piece to the next (neighbours in a
 // row or a column never share one), readable on a light or a dark support
@@ -2337,7 +2358,8 @@ function pieceSheets(sr, st, boxes = null) {
       const lab = String.fromCharCode(65 + r) + (c + 1), b = boxes && boxes.find(p => p[0] === lab);
       const x0 = b ? sr.x0 + b[1] : sr.x0 + c * (plan.pw - plan.ov), y0 = b ? sr.y0 + b[2] : sr.y0 + r * (plan.ph - plan.ov);
       const x1 = b ? sr.x0 + b[3] : x0 + plan.pw, y1 = b ? sr.y0 + b[4] : y0 + plan.ph;
-      out.push({ lab, r, c, cols: plan.cols, x0, y0, x1, y1, s: st ? stockPlace(st, x0, y0, x1, y1, r, c, plan.rows, plan.cols) : null });
+      out.push({ lab, r, c, cols: plan.cols, x0, y0, x1, y1,
+                 s: st ? stockPlace(st, x0, y0, x1, y1, r, c, plan.rows, plan.cols, false, [val("split_align_x"), val("split_align_y")]) : null });
     }
   return out;
 }
@@ -2348,6 +2370,8 @@ function syncSplit() {
   $("rowSplitMargin").hidden = $("rowSplitWhole").hidden = mode !== "pieces";
   $("rowSplitMore").hidden = mode === "none";
   const lim = pieceLimits(), plan = piecePlan(sw, sh), dims = `Pochoir ${Math.round(sw)} × ${Math.round(sh)} mm`;
+  // where each piece goes in its material sheet: only with a sheet format, the stencil in pieces
+  $("rowSplitAlignX").hidden = $("rowSplitAlignY").hidden = mode === "none" || !stockSheet() || !inPieces(plan);
   let t;
   if (!lim) t = "Découpe manuelle sans format de feuille : pas de limite de taille.";
   else if (!plan) {
@@ -3551,6 +3575,8 @@ const TIPS = {
   split_mode: "Pochoir plus grand que ce qui se découpe d'un coup (feuille de matière, tapis, largeur ou longueur de coupe). Morceaux assemblés : chaque couche est découpée en morceaux qui se recouvrent, à scotcher ensemble avant de peindre (le calage sur le support ne change pas). Morceau par morceau : chaque couche est peinte en plusieurs fois, un morceau après l'autre, chacun calé par ses propres croix (très grands formats, matière rigide) ; un morceau qui ne peint rien n'est pas découpé. Un seul morceau : un avertissement seulement.",
   split_margin_mm: "Morceau par morceau : largeur de matière pleine que chaque morceau garde au-delà de ses jointures, en mm. Elle masque la partie voisine pendant qu'on pulvérise ; plus large = moins de risque de brouillard sur le voisin, mais des morceaux plus nombreux.",
   split_overlap_mm: "Largeur de la bande commune à deux morceaux voisins, en mm : elle porte les mêmes ouvertures dans les deux, qu'on superpose pour les aligner. 0 = morceaux bord à bord.",
+  split_align_x: "Où chaque morceau est placé dans sa feuille de matière, en largeur. Extérieur : contre le bord de la feuille tourné vers l'extérieur du pochoir, ce qui laisse une seule chute en L (à gauche quand il n'y a qu'une colonne de morceaux). En feuille entière, c'est aussi de quel côté la feuille dépasse.",
+  split_align_y: "Où chaque morceau est placé dans sa feuille de matière, en hauteur. Extérieur : contre le bord de la feuille tourné vers l'extérieur du pochoir, ce qui laisse une seule chute en L (en haut quand il n'y a qu'une rangée de morceaux). En feuille entière, c'est aussi de quel côté la feuille dépasse.",
   split_whole_sheet: "Morceau par morceau : la marge pleine n'est pas découpée, chaque morceau reste une feuille de matière entière où seules ses ouvertures et ses croix sont découpées. Il masque davantage les voisins et il n'y a rien à découper autour. Demande un format de feuille de matière.",
   split_more: "Une rangée ou une colonne de morceaux de plus (là où les morceaux sont le plus à l'étroit) : les jointures ont plus de place pour contourner les ouvertures, et moins de matière risque de tomber.",
   mat_preset: "Tapis de découpe utilisé : vérifie que la feuille tient dessus et l'affiche dans la mise en page.",
@@ -4465,6 +4491,8 @@ async function init() {
   $("split_overlap_mm").addEventListener("input", cutChanged);
   $("split_more").addEventListener("change", cutChanged);
   $("split_whole_sheet").addEventListener("change", cutChanged);
+  $("split_align_x").addEventListener("change", cutChanged);
+  $("split_align_y").addEventListener("change", cutChanged);
   $("split_margin_mm").addEventListener("input", cutChanged);
   ["mat_w_mm", "mat_h_mm"].forEach(k => $(k).addEventListener("input", () => {
     const s = matSize($("mat_preset").value);
