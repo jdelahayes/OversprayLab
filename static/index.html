@@ -2548,7 +2548,17 @@ function regShapes({ shape, pts, a, t }) {
 // Marks of the current layout in a support frame (px = mm -> px of the frame)
 function frameRegSVG(px, py, k, W, H) {
   if (!IMG) return "";
-  return regSVG(regShapes(regLayout()), [-px(0) / k, -py(0) / k, W / k, H / k], 0, 0, `width:${W}px;height:${H}px`);
+  return regSVG(regShapes(regLayout()).concat(pieceCrossShapes()), [-px(0) / k, -py(0) / k, W / k, H / k], 0, 0, `width:${W}px;height:${H}px`);
+}
+// Piece by piece: the registration crosses of the pieces of the last computation (the same for every
+// layer), in support coordinates (mm), as shapes for regSVG; [] otherwise
+function pieceCrossShapes() {
+  if (!piecesAlone() || !LAST || !LAST.sheet_rect_mm) return [];
+  const sp = (LAST.layers.find(l => l.split && l.split.crosses && Object.keys(l.split.crosses).length) || {}).split;
+  if (!sp) return [];
+  const [ox, oy] = LAST.sheet_rect_mm, a = val("reg_size_mm") / 2, t = Math.max(1, Math.min(a * 2 / 5, 2.5)) / 2;
+  const c = [[-t, -a], [t, -a], [t, -t], [a, -t], [a, t], [t, t], [t, a], [-t, a], [-t, t], [-a, t], [-a, -t], [-t, -t]];
+  return Object.values(sp.crosses).flat().map(([x, y]) => ({ type: "poly", pts: c.map(([u, v]) => [ox + x + u, oy + y + v]) }));
 }
 // the mat is drawn under the stencil sheet only when it is cut in one piece
 function showMatAll() { return $("show_mat").checked && !!cutMat() && !inPieces(sheetPlan()); }
