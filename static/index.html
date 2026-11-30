@@ -1866,6 +1866,7 @@
       <label for="auto_calc" class="togbtn" title="Calcul auto. Activé : chaque modification relance le calcul. Désactivé : le calcul ne se fait qu'à la demande (bouton « Recalculer », ou Ctrl + Entrée)."><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></label>
       <button type="button" id="calcBtn" class="calcbtn" hidden>À jour ✓</button>
       <button type="button" id="brPause" class="brpause" aria-pressed="false" hidden aria-label="Ponts en pause"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8h20"/><path d="M5 8v11"/><path d="M19 8v11"/><path d="M5 19c0-4.5 3-7 7-7s7 2.5 7 7"/></svg></button>
+      <button type="button" id="spPause" class="brpause" aria-pressed="false" hidden aria-label="Morceaux en pause"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M12 4v16" stroke-dasharray="2.5 2.5"/></svg></button>
     </span>
   </div>
   <div class="viewtools" id="viewtools" hidden>
@@ -4383,6 +4384,13 @@ async function init() {
     if (!BR_PAUSE && LAST && LAST.bridges_paused) schedule();
   };
   $("bridges").addEventListener("change", syncBridgePause);
+  $("spPause").onclick = () => {
+    SP_PAUSE = !SP_PAUSE; savePref("split_paused", SP_PAUSE);
+    if (SP_PAUSE && SG.on) setSeamTool(false);      // what keeps the seams computed is closed
+    syncSplitPause();
+    // pausing keeps the result shown (it has its seams): the next change computes without them
+    if (!SP_PAUSE && LAST && LAST.split_paused) schedule();
+  };
   $("auto_calc").addEventListener("change", () => {
     if (autoCalc() && DIRTY) process();            // back to auto mode: catch up with the changes
     updateCalcBtn(); rememberSettings();
@@ -4788,7 +4796,7 @@ async function init() {
   $("tabs").querySelectorAll("button[data-v]").forEach(b => b.onclick = () => { VIEW = b.dataset.v; SEL = null; render(); });
   $("export").onclick = async () => {
     if (!SID) return;
-    if ((bridgesPaused() || (LAST && LAST.bridges_paused)) && !(await settle()))
+    if ((bridgesPaused() || splitPaused() || (LAST && (LAST.bridges_paused || LAST.split_paused))) && !(await settle()))
       return status("Export impossible : le calcul n'a pas abouti", true);
     // a current version not saved yet becomes a snapshot first (the first export of a project
     // creates its folder and its snapshot v0)
@@ -5420,15 +5428,15 @@ async function settle() {
   const sid = SID, wait = async () => { while (busy) await new Promise(ok => setTimeout(ok, 100)); };
   await wait();
   if (SID !== sid) return false;
-  BR_FORCE = true;          // a snapshot or an export needs the bridges: computed, the pause stays
+  BR_FORCE = SP_FORCE = true;   // a snapshot or an export needs the bridges and the pieces: computed, the pauses stay
   try {
-    if (DIRTY || !LAST || LAST.sid !== SID || CALC_KEY !== calcKey() || LAST.bridges_paused) {
+    if (DIRTY || !LAST || LAST.sid !== SID || CALC_KEY !== calcKey() || LAST.bridges_paused || LAST.split_paused) {
       clearTimeout(timer);
       await process();
       await wait();
     }
-  } finally { BR_FORCE = false; }
-  return SID === sid && !!LAST && LAST.sid === SID && !DIRTY && !LAST.bridges_paused;
+  } finally { BR_FORCE = SP_FORCE = false; }
+  return SID === sid && !!LAST && LAST.sid === SID && !DIRTY && !LAST.bridges_paused && !LAST.split_paused;
 }
 async function createSnapshot() {
   if (!SID || SNAP_BUSY) return false;
@@ -5778,7 +5786,7 @@ const bridgesWanted = () => bridgesKeptBy().length > 0;
 const autoBridgesOn = () => $("bridges").checked
   || ($("stencil_style").value === "halftone" && $("halftone_shape").value === "lines" && $("halftone_bridges").checked);
 const bridgesPaused = () => BR_PAUSE && autoBridgesOn() && !bridgesWanted();   // sent with a computation
-const calcKey = () => snapKey() + (bridgesPaused() ? "|bridges paused" : "");
+const calcKey = () => snapKey() + (bridgesPaused() ? "|bridges paused" : "") + (splitPaused() ? "|pieces paused" : "");
 function syncBridgePause() {
   const b = $("brPause"), off = !autoBridgesOn(), held = BR_PAUSE && !off && !!LAST && !LAST.bridges_paused;
   b.hidden = !SID;
@@ -5790,12 +5798,35 @@ function syncBridgePause() {
     : BR_PAUSE ? "Ponts en pause : le calcul se fait sans les ponts automatiques. Cliquer pour les recalculer"
     : "Mettre les ponts en pause pendant la composition : le calcul se fait sans les ponts automatiques (plus rapide) ; la carte des appuis et l'outil Ponts manuels sont fermés. Une snapshot, un export, la carte des appuis ou l'outil Ponts manuels rouverts les calculent quand même, sans quitter la pause";
 }
+// ---------------- Pieces paused ----------------
+// Header button, as the bridges pause: while composing, the computations do not cut the stencil
+// into pieces (no seam search, no crosses). A snapshot or an export (SP_FORCE, one computation) and
+// the seam tool (every computation while it is on) get them without leaving the pause; the server
+// refuses to export or save a paused result. Orange = paused, result without seams; green = paused,
+// but the result shown has its seams. Shown only when the stencil is cut into pieces.
+let SP_PAUSE = prefs().split_paused === true, SP_FORCE = false;   // remembered by the browser
+const splitKeptBy = () => [SP_FORCE && "snapshot_or_export", SG.on && "seam_tool"].filter(Boolean);
+const splitOn = () => $("split_mode").value !== "none" && inPieces(sheetPlan());
+const splitPaused = () => SP_PAUSE && splitOn() && splitKeptBy().length === 0;   // sent with a computation
+function syncSplitPause() {
+  const b = $("spPause"), on = !!SID && splitOn(), held = SP_PAUSE && on && !!LAST && !LAST.split_paused;
+  b.hidden = !on;
+  b.setAttribute("aria-pressed", String(SP_PAUSE && on));
+  b.classList.toggle("held", held);
+  b.title = held ? "Morceaux en pause, mais le résultat affiché a ses jointures : le dernier calcul les a faites pour une snapshot, un export ou l'outil Jointures. Les calculs suivants se font sans elles, sauf tant que l'outil Jointures est actif. Cliquer pour quitter la pause"
+    : SP_PAUSE ? "Morceaux en pause : le calcul se fait sans découper le pochoir en morceaux (ni jointures, ni croix). Cliquer pour les recalculer"
+    : "Mettre les morceaux en pause pendant la composition : le calcul se fait sans chercher les jointures (plus rapide). Une snapshot, un export ou l'outil Jointures les calculent quand même, sans quitter la pause";
+}
+// the seam tool was just turned on: a result without seams is recomputed
+function needSplit() {
+  if (LAST && LAST.split_paused) process();
+}
 // the support map or the manual bridge tool was just shown: a result without bridges is recomputed
 function needBridges() {
   if (LAST && LAST.bridges_paused) process();
 }
 function updateCalcBtn() {
-  syncBridgePause();
+  syncBridgePause(); syncSplitPause();
   const b = $("calcBtn");
   b.hidden = !SID;
   const running = busy && GEN === CALC_GEN;   // settings changed since it started: it can be replaced
@@ -5838,7 +5869,8 @@ async function process() {
     const r = await fetch("/api/process", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: SID, run: CALC_RUN.id, params: params(), material: material(), ui: uiState(), pause_bridges: bridgesPaused(),
         timings: prefs().log_timings === true, pause_asked: BR_PAUSE && autoBridgesOn(),
-        bridges_kept_by: BR_PAUSE ? bridgesKeptBy() : [] }) });
+        bridges_kept_by: BR_PAUSE ? bridgesKeptBy() : [],
+        pause_split: splitPaused(), split_pause_asked: SP_PAUSE && splitOn(), split_kept_by: SP_PAUSE ? splitKeptBy() : [] }) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || "Erreur");
     if (!j.cancelled) {
@@ -7379,6 +7411,7 @@ function render() {
             Coupe : ${L.cut_length_m} m · détails supprimés : ${L.lost_pct} %</span></button>
           <button type="button" class="eye" aria-pressed="${!HIDDEN.has(L.index)}" title="Afficher / masquer dans la prévisualisation" aria-label="Afficher / masquer dans la prévisualisation">${eyeIcon(!HIDDEN.has(L.index))}</button></div>
         ${LAST.bridges_paused ? `<span style="color:#d97706">Ponts automatiques en pause</span><br>` : ""}
+        ${LAST.split_paused ? `<span style="color:#d97706">Morceaux en pause (jointures non calculées)</span><br>` : ""}
         ${L.short_islands ? `<span style="color:#d97706">⚠ ${L.short_islands} îlot(s) sans place pour ${val("min_bridges")} ponts</span><br>` : ""}
         ${L.split && L.split.lost.length ? `<span style="color:#d97706">⚠ ${L.split.lost.length} partie(s) de matière tombent une fois découpée(s) en morceaux</span><br>` : ""}
         ${L.split && L.split.empty && L.split.empty.length ? `<span>Morceaux non découpés (ne peignent rien) : ${L.split.empty.join(", ")}</span><br>` : ""}
@@ -7814,7 +7847,7 @@ const SG_STATE = {
   seam: "ignoré : cette jointure n'existe plus",
 };
 function renderSeamTools() {
-  const L = SEL !== null && LAST && LAST.layers[SEL], show = !!(L && L.split && bridgeMap());
+  const L = SEL !== null && LAST && LAST.layers[SEL], show = !!(L && (L.split || LAST.split_paused) && bridgeMap());
   $("sgTool").hidden = !show;
   if (!show) { $("sgDelete").hidden = $("sgClear").hidden = true; $("sgHint").textContent = ""; return; }
   const mine = viewGuides(L);
@@ -7832,6 +7865,7 @@ function setSeamTool(on) {
   if (!on) SG.sel = null;
   if (on && BR.on) setBridgeTool(false);
   renderManualBridges(); renderSeamGuides(); renderSeamTools();
+  if (on) needSplit();      // pieces paused: the seams are computed while the tool is on
 }
 const nextGuideId = list => "g" + (list.reduce((a, g) => Math.max(a, parseInt(String(g.id).slice(1)) || 0), 0) + 1);
 function deleteSelectedGuide() {

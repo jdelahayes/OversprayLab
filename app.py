@@ -624,6 +624,11 @@ def log_timings(sess, data, rec, out, overlap) -> None:
         "pause_asked": data.get("pause_asked") is True,
         "bridges_kept_by": [str(v)[:40] for v in (data.get("bridges_kept_by") or [])][:5]
         if isinstance(data.get("bridges_kept_by"), list) else [],
+        # the same for the pieces (seams not searched while paused)
+        "split_paused": bool(j.get("split_paused")),
+        "split_pause_asked": data.get("split_pause_asked") is True,
+        "split_kept_by": [str(v)[:40] for v in (data.get("split_kept_by") or [])][:5]
+        if isinstance(data.get("split_kept_by"), list) else [],
         "changed": changed[:40],
         "overlapping_computations": overlap[0],
         "functions": rec.result(),
@@ -748,6 +753,11 @@ def compute(sess, data):
     res.src_map = src_map        # where the seam guides (drawn on the source) go on the sheet
     plan = splitmod.plan_of(res)
     crosses = {}
+    # "pieces paused" (header button, not a setting): the seams are not searched while composing;
+    # such a result is neither exported nor saved (split_paused)
+    split_paused = plan is not None and bool(data.get("pause_split"))
+    if split_paused:
+        plan = None
     if plan is not None:
         pl.run_threads([(lambda L=L: splitmod.layer_split(res, L, plan)) for L in res.layers])
         # piece by piece: the registration crosses of each piece, the same for every layer
@@ -925,6 +935,7 @@ def compute(sess, data):
         recolored=recolored,     # colours only: the cut of the previous computation was kept
         rebridged=rebridged is not None,   # manual bridges only: the other layers were kept
         bridges_paused=paused,   # computed without the automatic bridges (see compute)
+        split_paused=split_paused,   # computed without cutting the stencil into pieces (see compute)
         seconds=round(time.perf_counter() - t0, 2),
     )
     pl.check_cancel()
@@ -933,6 +944,7 @@ def compute(sess, data):
     sess["result"] = res
     sess["rebridge"] = (res, keep) if keep else None   # not saved in the snapshots (closures)
     sess["paused_result"] = res if paused else None
+    sess["split_paused_result"] = res if split_paused else None
     sess["png_cache"] = cache
     sess["material"] = data.get("material")
     sess["ui"] = data.get("ui")  # full interface state, for the project file
@@ -1071,6 +1083,8 @@ def api_export(sid):
         return jsonify(error="Rien à exporter"), 404
     if bridges_paused(sess):
         return jsonify(error="Ponts en pause : recalculez avec les ponts avant d'exporter"), 409
+    if split_paused(sess):
+        return jsonify(error="Morceaux en pause : recalculez avec les morceaux avant d'exporter"), 409
     name = project_name(request.args.get("name"), sess["name"])
     d = sess.get("proj_dir")
     folder = projects.folder_files(d) if d and d.is_dir() else None
@@ -1541,6 +1555,12 @@ def bridges_paused(sess) -> bool:
     return sess.get("result") is not None and sess.get("paused_result") is sess["result"]
 
 
+def split_paused(sess) -> bool:
+    """The session's result was computed with the pieces paused (no seams): not a stencil to
+    export or save either."""
+    return sess.get("result") is not None and sess.get("split_paused_result") is sess["result"]
+
+
 def snapshot_session(data):
     """(session, error answer) of a snapshot request: the session must hold a computation."""
     sess = SESSIONS.get(data.get("id", ""))
@@ -1550,6 +1570,8 @@ def snapshot_session(data):
         return None, (jsonify(error="Snapshot : lancez d'abord un calcul"), 409)
     if bridges_paused(sess):
         return None, (jsonify(error="Ponts en pause : recalculez avec les ponts avant d'enregistrer"), 409)
+    if split_paused(sess):
+        return None, (jsonify(error="Morceaux en pause : recalculez avec les morceaux avant d'enregistrer"), 409)
     if isinstance(data.get("ui"), dict):
         sess["ui"] = data["ui"]          # view options and palette may have changed since the computation
     return sess, None

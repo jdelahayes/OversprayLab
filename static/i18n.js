@@ -55,6 +55,15 @@ try {
     "Ponts en pause, mais le résultat affiché a ses ponts : le dernier calcul les a faits pour une snapshot, un export, la carte des appuis ou l'outil Ponts manuels. Les calculs suivants se font sans eux, sauf tant que la carte des appuis ou l'outil Ponts manuels est affiché. Cliquer pour quitter la pause":
       "Bridges paused, but the result shown has its bridges: the last computation made them for a snapshot, an export, the support map or the Manual bridges tool. The next computations skip them, except while the support map or the Manual bridges tool is shown. Click to leave the pause",
     "Ponts automatiques en pause": "Automatic bridges paused",
+    "Morceaux en pause (jointures non calculées)": "Pieces paused (seams not computed)", "Morceaux en pause": "Pieces paused",
+    "Morceaux en pause : recalculez avec les morceaux avant d'enregistrer": "Pieces paused: compute again with the pieces before saving",
+    "Morceaux en pause : recalculez avec les morceaux avant d'exporter": "Pieces paused: compute again with the pieces before exporting",
+    "Morceaux en pause, mais le résultat affiché a ses jointures : le dernier calcul les a faites pour une snapshot, un export ou l'outil Jointures. Les calculs suivants se font sans elles, sauf tant que l'outil Jointures est actif. Cliquer pour quitter la pause":
+      "Pieces paused, but the result shown has its seams: the last computation made them for a snapshot, an export or the Seams tool. The next computations are made without them, except while the Seams tool is on. Click to leave the pause",
+    "Morceaux en pause : le calcul se fait sans découper le pochoir en morceaux (ni jointures, ni croix). Cliquer pour les recalculer":
+      "Pieces paused: the computation does not cut the stencil into pieces (no seams, no crosses). Click to compute them again",
+    "Mettre les morceaux en pause pendant la composition : le calcul se fait sans chercher les jointures (plus rapide). Une snapshot, un export ou l'outil Jointures les calculent quand même, sans quitter la pause":
+      "Pause the pieces while composing: the computation does not search the seams (faster). A snapshot, an export or the Seams tool compute them anyway, without leaving the pause",
     "(automatiques en pause)": "(automatic ones paused)",
     "Export impossible : le calcul n'a pas abouti": "Export impossible: the computation did not complete",
     "Ponts en pause : recalculez avec les ponts avant d'enregistrer": "Bridges paused: compute again with the bridges before saving",

@@ -139,6 +139,11 @@ no piece gets too large; a point beyond is moved to the edge of that room). The 
 crop and the layout, like the manual bridges; Delete removes the selected one, **Automatic seams**
 those of the layer.
 
+While composing, the **pieces pause** (header button, next to the bridges pause) skips the cut into
+pieces (no seam search, no crosses), which saves its time on every computation. A snapshot, an
+export or the Seams tool compute the pieces anyway, without leaving the pause; a result computed
+during the pause is never exported or saved.
+
 ![Layout view with the cutting mat](docs/screenshots/layout.jpg)
 
 ### Preprocessing
