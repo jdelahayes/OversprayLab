@@ -713,6 +713,19 @@ def _piece_bgr(label: str, cols: int) -> tuple:
     return (b, g, r)
 
 
+def _dashed(img: np.ndarray, pts: np.ndarray, color: tuple, th: int, dash: float = 9.0, gap: float = 6.0):
+    """Dashed polyline (pixels): dashes of `dash` px every `dash + gap` px along the line."""
+    p = np.asarray(pts, np.float64)
+    if len(p) < 2:
+        return
+    seg = np.hypot(*np.diff(p, axis=0).T)
+    at = np.concatenate([[0.0], np.cumsum(seg)])
+    for s0 in np.arange(0.0, at[-1], dash + gap):
+        s = np.linspace(s0, min(s0 + dash, at[-1]), 6)
+        q = np.stack([np.interp(s, at, p[:, 0]), np.interp(s, at, p[:, 1])], 1)
+        cv2.polylines(img, [np.round(q).astype(np.int32)], False, color, th, cv2.LINE_AA)
+
+
 def _assembly_view(res: Result, L, sp, max_px: int = 900, crosses: dict | None = None) -> tuple[bytes, int, int]:
     """JPEG of a stencil with the edges of its pieces, their names (grey: not cut), the
     registration holes or crosses and the material that falls."""
@@ -736,7 +749,10 @@ def _assembly_view(res: Result, L, sp, max_px: int = 900, crosses: dict | None =
         q = np.round(pts * s).astype(np.int32)
         if lab in sheets:           # inside the image: an edge on (or past) the edge of the sheet stays visible
             q = np.clip(q, 1, (img.shape[1] - 2, img.shape[0] - 2))
-        cv2.polylines(img, [q], False, _piece_bgr(lab, sp.cols), 1 if alone and lab not in sheets else 2, cv2.LINE_AA)
+        if alone:                   # piece by piece: the seams solid, the edges of the pieces / sheets dashed
+            _dashed(img, q, _piece_bgr(lab, sp.cols), 2 if lab in sheets else 1)
+        else:
+            cv2.polylines(img, [q], False, _piece_bgr(lab, sp.cols), 2, cv2.LINE_AA)
     for x, y, r in sp.holes:
         cv2.circle(img, (round(x * s), round(y * s)), max(2, round(r * s)), (40, 140, 30), 2, cv2.LINE_AA)
     for lab, pts in (crosses or {}).items():

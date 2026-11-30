@@ -692,6 +692,7 @@
   .sgov .sg-pending, .sgov .sg-draft { opacity: .6; }
   .seamov polyline.edge { stroke-width: 2px; }
   .seamov polyline.margin { stroke-width: 1.5px; stroke-dasharray: 4 3; opacity: .9; }
+  .seamov polyline.sheet { stroke-width: 2px; stroke-dasharray: 7 4; }
   .seamov .cross { fill: rgba(255,255,255,.85); stroke: #15803d; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
   .seamov .cross.painted { stroke-dasharray: 3 2; }
   .seamov text.empty { fill: #9ca3af; }
@@ -7855,7 +7856,8 @@ function seamSVG(sp) {
   return `<svg class="seamov" viewBox="0 0 ${f(w)} ${f(h)}" preserveAspectRatio="none" aria-hidden="true">` +
     sp.lost.map(a => `<polygon class="lost" points="${pts(a)}"/>`).join("") +
     // edges of the pieces, each in the colour of its piece and of its material sheet
-    sp.edges.map(e => `<polyline class="edge${sp.mode === "pieces" && !(sp.whole || []).includes(e.piece) ? " margin" : ""}" style="stroke:${pieceCol(e.piece.charCodeAt(0) - 65, +e.piece.slice(1) - 1, sp.cols)}" points="${pts((sp.whole || []).includes(e.piece) ? inside(e.pts) : e.pts)}"/>`).join("") +
+    // piece by piece the seams are solid, the edges of the pieces (margins) and their whole sheets dashed
+    sp.edges.map(e => `<polyline class="edge${sp.mode !== "pieces" ? "" : (sp.whole || []).includes(e.piece) ? " sheet" : " margin"}" style="stroke:${pieceCol(e.piece.charCodeAt(0) - 65, +e.piece.slice(1) - 1, sp.cols)}" points="${pts((sp.whole || []).includes(e.piece) ? inside(e.pts) : e.pts)}"/>`).join("") +
     // middle lines: the seams themselves piece by piece; assembled, shown while moving them
     (sp.seams || []).map(s => `<polyline class="${sp.mode === "pieces" ? "seam" : "centre"}" points="${pts(s.pts)}"/>`).join("") +
     sp.holes.map(([x, y, r]) => `<circle class="hole" cx="${x}" cy="${y}" r="${r}"/>`).join("") +
