@@ -306,6 +306,7 @@ class Params:
     #   none      = one piece, warning only
     split_mode: str = "assembled"
     split_overlap_mm: float = 12.0
+    split_more: bool = False       # one more row or column of pieces: more room to move the seams
     # Registration
     reg_corners: int = 4           # 0, 3 (keyed) or 4
     reg_shape: str = "croix"       # equerre | croix | rond
@@ -512,7 +513,7 @@ def sheet_rect(p: Params, vis_mm: tuple) -> tuple[float, float, float, float]:
 # Settings used only to check / plan the cut (resolve_layout): never by `build`, so that changing
 # them reuses the computed geometry (app.compute)
 CUT_KEYS = ("machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
-            "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm")
+            "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_more")
 PIECE_MIN_MM = 20.0   # a piece must exceed the overlap by this much (else: no plan)
 FIT_TOL_MM = 0.05     # rounding of the scale (0.01 %) and of the crop, nothing physical
 
@@ -548,6 +549,7 @@ class PiecePlan:
     overlap: float
     limit: tuple          # (short side, long side) of the largest piece
     by: list              # what makes the cut necessary (see piece_limits)
+    max_mm: tuple = (math.inf, math.inf)   # largest piece (width, height), in the orientation of the pieces
 
     @property
     def count(self) -> int:
@@ -586,14 +588,21 @@ def piece_plan(p: Params, sheet_w: float, sheet_h: float) -> PiecePlan | None:
         cols, rows = n(sheet_w, pw), n(sheet_h, ph)
         if not cols or not rows:
             continue
+        if p.split_more:
+            # one more row or column, where the pieces leave the least room to move the seams
+            room = lambda length, k, u: u - (length + (k - 1) * ov) / k if k > 1 else math.inf
+            if cols > 1 and room(sheet_w, cols, pw) <= room(sheet_h, rows, ph):
+                cols += 1
+            elif rows > 1:
+                rows += 1
         key = (cols * rows, (cols - 1) * sheet_h + (rows - 1) * sheet_w)
         if best is None or key < best[0]:
-            best = (key, rows, cols, [k for k, m in ((kw, cols), (kh, rows)) if m > 1])
+            best = (key, rows, cols, [k for k, m in ((kw, cols), (kh, rows)) if m > 1], (pw, ph))
     if best is None:
         return PiecePlan(0, 0, (0.0, 0.0), ov, (a, b), list(dict.fromkeys((ka, kb))))
-    _, rows, cols, by = best
+    _, rows, cols, by, mx = best
     return PiecePlan(rows, cols, ((sheet_w + (cols - 1) * ov) / cols, (sheet_h + (rows - 1) * ov) / rows),
-                     ov, (a, b), list(dict.fromkeys(by)))
+                     ov, (a, b), list(dict.fromkeys(by)), mx)
 
 
 def _limit_text(p: Params, by: list) -> str:
@@ -3096,6 +3105,9 @@ class Layer:
     # opening pixels the bridges (manual and automatic) cut (whole sheet, bool), so that
     # opening_without_bridges puts back exactly those; None in results saved before it existed
     bridge_cut: np.ndarray | None = None
+    # stencil cut into pieces (split.LayerSplit): seams of this layer, made for one plan and one
+    # opening (kept while both stay the same); None = not computed
+    split: object = None
 
 
 @dataclass

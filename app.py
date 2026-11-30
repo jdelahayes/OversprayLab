@@ -22,6 +22,7 @@ from overspraylab import semantic
 from overspraylab import teed
 from overspraylab import projects
 from overspraylab import timings
+from overspraylab import split as splitmod
 from overspraylab.svg_export import _LANG, export_zip, project_files
 
 ROOT = Path(__file__).parent
@@ -738,6 +739,18 @@ def compute(sess, data):
             res = pl.build(sess["prep"], p, zone_regions=regions, src_map=src_map, keep=keep)
     except teed.TeedError as e:          # learned edges: model missing or unreadable
         return jsonify(error=str(e)), 503
+    # stencil cut into pieces: the seams of each layer (kept on the layer while its opening and the
+    # plan stay the same), and the material that would fall once cut
+    plan = splitmod.plan_of(res)
+    if plan is not None:
+        pl.run_threads([(lambda L=L: splitmod.layer_split(res, L, plan)) for L in res.layers])
+        for L in res.layers:
+            if L.split.lost:
+                name = ("Sous-couche" if L.kind == "primer"
+                        else f"Couche {L.index}" + (" (contours)" if L.kind == "outline" else ""))
+                warnings.append(f"{name} : {len(L.split.lost)} partie(s) de matière ne tiennent plus une fois le "
+                                f"pochoir découpé en morceaux (contour rouge sur la couche) : ajoutez un pont manuel "
+                                f"ou cochez « Un morceau de plus ».")
     if p.stencil_style == "halftone":
         lim = pl.halftone_limits(p)
         if lim["narrow"]:
@@ -804,6 +817,9 @@ def compute(sess, data):
             # parts held from one side only that got no bridge: (x, y, radius) in sheet mm, marked
             # on the support map
             "weak_points": [list(w) for w in getattr(L, "weak_points", ())],
+            # stencil cut into pieces: edges of the pieces, their names, registration holes and the
+            # material that falls (sheet mm), drawn by the browser
+            "split": splitmod.split_json(L.split) if plan is not None else None,
             "auto_bridges": [[round(v / p.px_per_mm, 2) for v in b[:4]]
                              for b in L.bridges[getattr(L, "manual_bridges", 0):]],
             # layer view without highlights + bridges and removed details as separate overlays
@@ -1645,6 +1661,7 @@ timings.instrument(vars(pl), (
     "run_layer_jobs", "layer_job", "apply_manual_bridges", "merge_zones", "hold_material", "add_bridges",
     "add_struct_bridges", "late_manual", "vectorize", "image_sim", "simulate_sheet", "delta_e",
     "layer_view", "layer_overlays", "opening_without_bridges", "registration_shapes", "positioning"))
+timings.instrument(vars(splitmod), ("layer_split", "piece_cuts"))
 timings.instrument(globals(), ("compute", "pre_view", "png_b64", "rgba_b64", "zone_regions", "subject_area"))
 
 

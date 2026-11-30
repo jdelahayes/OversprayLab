@@ -90,6 +90,28 @@ white, under everything the layers paint so that the colours stay bright. It is 
 edge of the colours (0.5 mm by default) so that no rim of primer shows past them, leaves the bare
 support alone, has its own bridges, and is exported as layer 0.
 
+### Stencils larger than the machine or the material
+
+A stencil larger than what can be cut in one go (the **material sheet** you cut from – A4, 12 × 12″,
+12 × 24″… –, the mat, or without a mat the cutting width and the longest cut on a roll, 16 ft on
+the Cameo) is cut into **assembled pieces** (*Material & cutting* section): each layer is cut into
+pieces that overlap by 12 mm (0 = edge to edge), to tape together before spraying; the
+registration on the support does not change.
+
+- The grid of pieces is the same for every layer (fewest pieces, the material sheet and the mat
+  may be turned), but each layer has its own **seams**: they run through the material, away from
+  the openings and the registration marks, cross an opening where it is narrowest, and the seams
+  of two rows do not meet at the same point.
+- **Registration holes** (2 or 3 per seam) are cut in both pieces where they overlap: lay one over
+  the other, then tape the seam (the tape also covers the holes).
+- Material that no piece holds any more once cut (held only across a seam) is outlined in red on
+  the layer, with a warning: hold it with a manual bridge, or tick **One more piece** (one more row
+  or column where the pieces are most cramped, which gives the seams more room).
+- The layer views show the edges of the pieces and their names (A1, A2…: row letter, column
+  number). The export holds one SVG (and PDF) per piece, placed at the origin, and `silhouette.svg`
+  one layer per piece; the spraying sheet adds an assembly page with the pieces of each layer and
+  the number of material sheets needed.
+
 ![Layout view with the cutting mat](docs/screenshots/layout.jpg)
 
 ### Preprocessing
@@ -188,7 +210,8 @@ difference (ΔE).
 **Export the project** produces a zip with:
 
 - one **SVG cutting file per layer** (mm, registration marks, number notches), plus the outline stencil;
-- `silhouette.svg` for Silhouette Studio (one compound path per layer) and an `inkscape.svg` document;
+  for a stencil cut into pieces, one file per piece instead (`layer01_of04_…_A1.svg`), at the origin;
+- `silhouette.svg` for Silhouette Studio (one compound path per layer, or per piece) and an `inkscape.svg` document;
 - an overview SVG, the simulated render (PNG) and the **spraying sheet** (PDF): colours in spraying
   order, ruler measurements for the registration crosses;
 - the original image, the masks and `infos.json` with every setting, so the project can be reopened;
@@ -220,6 +243,8 @@ difference (ΔE).
    layer file. Sizes are in mm: do not rescale. Do a test cut, then cut each layer.
    By hand: print the layer PDFs at 100 %, check the 50 mm bar, assemble the A4 pages, fix the print
    on the material and cut out the grey areas with a craft knife.
+   A stencil in pieces: cut each piece, then tape them together following the assembly page of the
+   spraying sheet (registration holes one over the other).
 2. Fix the support; for stencils inside the support, pencil the registration crosses using the ruler
    measurements of the spraying sheet.
 3. Spray layer 1 (lightest), then 2, 3… aligning the marks each time; finish with the outline
@@ -247,6 +272,7 @@ layer effects, then held by merges and bridges before being vectorised into Béz
 ```
 overspraylab/
 ├── pipeline.py      image → layers → bridges → paths
+├── split.py         stencils cut into assembled pieces (seams, registration holes)
 ├── effects.py       layer effects
 ├── svg_export.py    SVG / Inkscape / zip export
 ├── pdf_sheet.py     spraying sheet (minimal PDF writer)

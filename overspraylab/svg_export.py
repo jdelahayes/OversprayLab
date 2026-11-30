@@ -14,9 +14,10 @@ import zipfile
 import cv2
 import numpy as np
 
+from . import split as splitmod
 from .pdf_sheet import Pdf, text_width, wrap
-from .pipeline import (Result, bgr_hex, layer_stats, positioning, registration_shapes, simulate, simulate_sheet,
-                       support_overlap)
+from .pipeline import (Result, bgr_hex, layer_stats, layer_view, positioning, registration_shapes, simulate,
+                       simulate_sheet, support_overlap)
 
 CUT = 'fill="none" stroke="#ff0000" stroke-width="0.1"'
 
@@ -71,6 +72,30 @@ _FR = {
         "Imprimez à 100 % (taille réelle) et vérifiez la barre de 50 mm à la règle.",
     "Grey: cut out. Dotted line: sheet edge (not cut).": "Gris : à évider. Pointillé : bord de la feuille (non découpé).",
     "Grey: cut out.": "Gris : à évider.",
+    # stencil cut into pieces
+    "piece": "morceau", "Piece": "Morceau", "pieces": "morceaux",
+    "OversprayLab - one piece of a stencil, placed at the origin: one compound path (edge, openings, registration holes and marks)":
+        "OversprayLab - un morceau de pochoir, placé à l'origine : un tracé composé (bord, ouvertures, trous de calage et repères)",
+    "OversprayLab - Silhouette Studio file: one compound path per piece of stencil (edge, openings, registration holes and marks), each piece at the origin":
+        "OversprayLab - fichier Silhouette Studio : un tracé composé par morceau de pochoir (bord, ouvertures, trous de calage et repères), chaque morceau à l'origine",
+    "Assembly of the pieces": "Assemblage des morceaux",
+    "Each stencil is cut into {n} pieces ({rows} x {cols}) that overlap by {ov} mm.":
+        "Chaque pochoir est découpé en {n} morceaux ({rows} x {cols}) qui se recouvrent de {ov} mm.",
+    "Each stencil is cut into {n} pieces ({rows} x {cols}), laid edge to edge.":
+        "Chaque pochoir est découpé en {n} morceaux ({rows} x {cols}), posés bord à bord.",
+    "Lay each piece over its neighbour so that the shared strips match (same openings) and the registration holes are one over the other, then tape the seams on both sides: the tape also covers the holes.":
+        "Posez chaque morceau sur son voisin de façon que les bandes communes coïncident (mêmes ouvertures) et que les trous de calage soient l'un sur l'autre, puis scotchez les jointures des deux côtés : le scotch bouche aussi les trous.",
+    "Butt the pieces edge to edge and tape the seams on the back.":
+        "Posez les morceaux bord à bord et scotchez les jointures au dos.",
+    "Piece names: row letter (A at the top), then column number (1 on the left). Each stencil has its own seams.":
+        "Nom des morceaux : lettre de la rangée (A en haut), puis numéro de la colonne (1 à gauche). Chaque pochoir a ses propres jointures.",
+    "Material sheets needed: {n} of {w} x {h} mm ({k} pieces per sheet).":
+        "Feuilles de matière nécessaires : {n} de {w} x {h} mm ({k} morceaux par feuille).",
+    "Material sheets needed: {n} of {w} x {h} mm (one piece per sheet).":
+        "Feuilles de matière nécessaires : {n} de {w} x {h} mm (un morceau par feuille).",
+    "Pieces to cut: {n}.": "Morceaux à découper : {n}.",
+    "material that falls: add a manual bridge": "de la matière tombe : ajoutez un pont manuel",
+    "Grey: cut out. Dotted line: box of the piece (not cut).": "Gris : à évider. Pointillé : cadre du morceau (non découpé).",
 }
 _CORNERS_EN = {"haut-gauche": "top-left", "haut-droite": "top-right", "bas-gauche": "bottom-left", "bas-droite": "bottom-right"}
 
@@ -390,7 +415,51 @@ def _marks_d(res: Result, layer_index: int) -> list[str]:
     return out
 
 
-def silhouette_svg(res: Result, material: dict | None = None) -> str:
+def _circle_d(cx: float, cy: float, r: float) -> str:
+    """Circle as a closed subpath of 4 cubic Béziers."""
+    c = 0.5522847498 * r
+    return (f"M{_f(cx + r)},{_f(cy)} "
+            f"C{_f(cx + r)},{_f(cy + c)} {_f(cx + c)},{_f(cy + r)} {_f(cx)},{_f(cy + r)} "
+            f"C{_f(cx - c)},{_f(cy + r)} {_f(cx - r)},{_f(cy + c)} {_f(cx - r)},{_f(cy)} "
+            f"C{_f(cx - r)},{_f(cy - c)} {_f(cx - c)},{_f(cy - r)} {_f(cx)},{_f(cy - r)} "
+            f"C{_f(cx + c)},{_f(cy - r)} {_f(cx + r)},{_f(cy - c)} {_f(cx + r)},{_f(cy)} Z")
+
+
+def _piece_d(res: Result, cut) -> str:
+    """Everything cut in one piece of a stencil (piece mm) as the data of one compound path: its
+    edge with the openings, registration holes, registration marks."""
+    p = res.params
+    parts = [path_d(pts, p.smooth_curves, p.tolerance_mm) for pts in cut.paths]
+    parts += [_circle_d(x, y, r) for x, y, r in cut.holes]
+    for sh in cut.shapes:
+        parts.append("M" + " L".join(f"{_f(x)},{_f(y)}" for x, y in sh["pts"]) + " Z" if sh["type"] == "poly"
+                     else _circle_d(sh["cx"], sh["cy"], sh["r"]))
+    return " ".join(parts)
+
+
+def piece_cuts(res: Result) -> dict:
+    """{layer index: its pieces (split.PieceCut), empty when the stencil is cut in one piece}."""
+    return {L.index: splitmod.piece_cuts(res, L) for L in res.layers}
+
+
+def _piece_name(res: Result, L, cut) -> str:
+    """Layer label of a piece: "Layer 02/04 - A1 (#hex)"."""
+    return f"{T('Layer')} {L.index:02d}/{_count(res):02d}{_kind(L)} - {cut.label} ({bgr_hex(L.color)})"
+
+
+def piece_svg(res: Result, L, cut, material: dict | None = None) -> str:
+    """Cut file of one piece of a stencil, placed at the origin (top-left corner of its box): a
+    single compound path (Silhouette Studio cuts all of it)."""
+    W, H = cut.size
+    comment = (f"{T('OversprayLab - one piece of a stencil, placed at the origin: one compound path (edge, openings, registration holes and marks)')}"
+               f" - {T('layer')} {L.index}/{_count(res)}{_kind(L)} - {T('piece')} {cut.label} - {T('colour')} {bgr_hex(L.color)}"
+               f" - {T('material')}: {(material or {}).get('label', T('custom'))}")
+    title = f"{T('Stencil layer')} {L.index}{_kind(L)} - {T('Piece')} {cut.label} ({bgr_hex(L.color)})"
+    return "\n".join([_header(W, H, title, comment), '<g id="cut">',
+                      f'<path fill-rule="evenodd" {CUT} d="{_piece_d(res, cut)}"/>', "</g>\n</svg>\n"])
+
+
+def silhouette_svg(res: Result, material: dict | None = None, cuts: dict | None = None) -> str:
     """Cut file for Silhouette Studio: only the stencils, one layer each, and in each layer a
     SINGLE path holding all its cut lines (openings + sheet outline + registration marks).
 
@@ -400,9 +469,16 @@ def silhouette_svg(res: Result, material: dict | None = None) -> str:
     """
     p = res.params
     W, H = res.sheet_mm
+    cuts = cuts if cuts is not None else piece_cuts(res)
+    if any(cuts.values()):          # stencil cut into pieces: one layer per piece, at the origin
+        W = max(c.size[0] for cs in cuts.values() for c in cs)
+        H = max(c.size[1] for cs in cuts.values() for c in cs)
+    head = ("OversprayLab - Silhouette Studio file: one compound path per piece of stencil (edge, openings, "
+            "registration holes and marks), each piece at the origin" if any(cuts.values()) else
+            "OversprayLab - Silhouette Studio file: one compound path per stencil (openings, sheet outline and marks)")
     out = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        f"<!-- {T('OversprayLab - Silhouette Studio file: one compound path per stencil (openings, sheet outline and marks)')} -->",
+        f"<!-- {T(head)} -->",
         f'<svg xmlns="http://www.w3.org/2000/svg" '
         f'xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" '
         f'width="{_f(W)}mm" height="{_f(H)}mm" viewBox="0 0 {_f(W)} {_f(H)}">',
@@ -410,6 +486,12 @@ def silhouette_svg(res: Result, material: dict | None = None) -> str:
     ]
     n = _count(res)
     for L in res.layers:
+        if cuts[L.index]:
+            for c in cuts[L.index]:
+                out.append(_layer(_piece_name(res, L, c),
+                                  [f'<path id="cut{L.index:02d}{c.label}" {CUT} d="{_piece_d(res, c)}"/>'],
+                                  f"layer{L.index:02d}{c.label}"))
+            continue
         kind = _kind(L)
         parts = [path_d(pts, p.smooth_curves, p.tolerance_mm) for pts in L.paths]
         parts += _marks_d(res, L.index)
@@ -456,7 +538,7 @@ def _mm(v: float) -> str:
     return f"{_num(v)} mm"
 
 
-def sheet_pdf(res: Result, name: str) -> bytes:
+def sheet_pdf(res: Result, name: str, cuts: dict | None = None) -> bytes:
     """Spraying sheet (A4 PDF): formats, layer colours in spraying order, ruler registration
     dimensions and the simulated render."""
     pdf = Pdf()
@@ -553,6 +635,7 @@ def sheet_pdf(res: Result, name: str) -> bytes:
                            "its registration marks."), R0 - L0, 9):
             y += 5
             pdf.text(L0, y, line, 9)
+        _assembly_pages(pdf, res, cuts)
         return pdf.output()
     for line in wrap(T("Pencil a cross at each dimension, then lay each layer with its cross windows on "
                        "the marks."), R0 - L0, 9):
@@ -583,7 +666,96 @@ def sheet_pdf(res: Result, name: str) -> bytes:
     for line in wrap(txt, R0 - L0, 9):
         y += 5.5
         pdf.text(L0, y, line, 9)
+    _assembly_pages(pdf, res, cuts)
     return pdf.output()
+
+
+def _assembly_view(res: Result, L, sp, max_px: int = 900) -> tuple[bytes, int, int]:
+    """JPEG of a stencil with the edges of its pieces, their names, the registration holes and
+    the material that falls."""
+    ppm = res.params.px_per_mm
+    img = layer_view(res, L, sheet_bgr=(236, 236, 236), bridges=False, lost=False, marks=True)
+    k = min(1.0, max_px / max(img.shape[:2]))
+    if k < 1:
+        img = cv2.resize(img, (max(1, round(img.shape[1] * k)), max(1, round(img.shape[0] * k))),
+                         interpolation=cv2.INTER_AREA)
+    s = ppm * k
+    for a in (sp.lost_shapes or []):
+        cv2.fillPoly(img, [np.round(a * s).astype(np.int32)], (60, 60, 225))
+    for seam in sp.seams:
+        for off in ((-sp.half, sp.half) if sp.half > 0 else (0.0,)):
+            cv2.polylines(img, [np.round(seam.points(off) * s).astype(np.int32)], False, (160, 30, 150), 2, cv2.LINE_AA)
+    for x, y, r in sp.holes:
+        cv2.circle(img, (round(x * s), round(y * s)), max(2, round(r * s)), (40, 140, 30), 2, cv2.LINE_AA)
+    for lab, x0, y0, x1, y1 in sp.pieces:
+        cx, cy = (x0 + x1) / 2 * s, (y0 + y1) / 2 * s
+        (tw, th), _ = cv2.getTextSize(lab, cv2.FONT_HERSHEY_SIMPLEX, 1.0, 2)
+        org = (round(cx - tw / 2), round(cy + th / 2))
+        cv2.putText(img, lab, org, cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 6, cv2.LINE_AA)
+        cv2.putText(img, lab, org, cv2.FONT_HERSHEY_SIMPLEX, 1.0, (160, 30, 150), 2, cv2.LINE_AA)
+    ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return jpg.tobytes(), img.shape[1], img.shape[0]
+
+
+def _assembly_pages(pdf: Pdf, res: Result, cuts: dict | None = None) -> None:
+    """Stencil cut into pieces: how to assemble them, material sheets needed, and the pieces of
+    each stencil (its seams are its own)."""
+    plan = splitmod.plan_of(res)
+    if plan is None:
+        return
+    splits = [(L, splitmod.layer_split(res, L, plan)) for L in res.layers]
+    cuts = cuts if cuts is not None else piece_cuts(res)
+    cuts = [cuts[L.index] for L, _ in splits]
+    L0, R0 = 15.0, 195.0
+    pdf.add_page()
+    y = 20.0
+    pdf.text(L0, y, T("Assembly of the pieces"), 14, bold=True)
+    ov = _num(plan.overlap)
+    lines = [T("Each stencil is cut into {n} pieces ({rows} x {cols}) that overlap by {ov} mm.") if plan.overlap > 0
+             else T("Each stencil is cut into {n} pieces ({rows} x {cols}), laid edge to edge."),
+             T("Lay each piece over its neighbour so that the shared strips match (same openings) and the "
+               "registration holes are one over the other, then tape the seams on both sides: the tape also "
+               "covers the holes.") if plan.overlap > 0 else T("Butt the pieces edge to edge and tape the seams on the back."),
+             T("Piece names: row letter (A at the top), then column number (1 on the left). Each stencil has its own seams.")]
+    need = splitmod.sheets_needed(res, cuts)
+    p = res.params
+    if need:
+        n, k = need
+        lines.append((T("Material sheets needed: {n} of {w} x {h} mm (one piece per sheet).") if k == 1 else
+                      T("Material sheets needed: {n} of {w} x {h} mm ({k} pieces per sheet).")).format(
+            n=n, k=k, w=_num(p.stock_w_mm), h=_num(p.stock_h_mm)))
+    else:
+        lines.append(T("Pieces to cut: {n}.").format(n=sum(len(c) for c in cuts)))
+    for i, text in enumerate(lines):
+        text = text.format(n=plan.count, rows=plan.rows, cols=plan.cols, ov=ov) if i == 0 else text
+        for line in wrap(text, R0 - L0, 9.5):
+            y += 5
+            pdf.text(L0, y, line, 9.5, bold=(i == len(lines) - 1))
+        y += 1.5
+    # one view per stencil, two per row
+    y += 6
+    col_w, gap = 86.0, 8.0
+    W, H = res.sheet_mm
+    row_h = 2.5 + 6 + 10                         # title above, warning below, gap
+    vh = min(105.0, col_w * H / W, (285 - y) / 2 - row_h)   # two rows on this page when possible
+    vh = max(vh, 40.0)
+    vw = vh * W / H
+    for i, (L, sp) in enumerate(splits):
+        col = i % 2
+        if col == 0 and i > 0:
+            y += vh + row_h
+        if y + vh + 8 > 287:
+            pdf.add_page()
+            y = 20.0
+        x = L0 + col * (col_w + gap)
+        title = f"{_name(L)} ({bgr_hex(L.color)})"
+        pdf.rect(x, y - 3.2, 3.5, 3.5, fill=bgr_hex(L.color), stroke="#666666", line_w=0.2)
+        pdf.text(x + 5, y, title, 9.5, bold=True)
+        jpg, pw, ph = _assembly_view(res, L, sp)
+        pdf.image(jpg, pw, ph, x, y + 2.5, vw, vh)
+        pdf.rect(x, y + 2.5, vw, vh, stroke="#999999", line_w=0.2)
+        if sp.lost:
+            pdf.text(x, y + 2.5 + vh + 4.5, T("material that falls: add a manual bridge"), 8, color="#c0392b")
 
 
 # ---------------------------------------------------------------- PDF of the layers (hand cutting)
@@ -646,15 +818,59 @@ def _draw_stencil(pdf: Pdf, res: Result, shapes: list, origin: tuple, clip: tupl
     pdf.end()
 
 
-def _scale_bar(pdf: Pdf, x: float, y: float, sheet_cut: bool):
+def _piece_shapes(res: Result, cut) -> list[tuple[tuple, bytes]]:
+    """What is cut in one piece (piece mm): its edge with the openings, holes, marks, as
+    (bbox, PDF subpath)."""
+    p = res.params
+    k = 0.5522847498
+    circ = lambda cx, cy, r: _pdf_ops([
+        ("M", cx + r, cy), ("C", cx + r, cy + k * r, cx + k * r, cy + r, cx, cy + r),
+        ("C", cx - k * r, cy + r, cx - r, cy + k * r, cx - r, cy), ("C", cx - r, cy - k * r, cx - k * r, cy - r, cx, cy - r),
+        ("C", cx + k * r, cy - r, cx + r, cy - k * r, cx + r, cy)])
+    out = []
+    for pts in cut.paths:
+        a = np.asarray(pts, np.float64)
+        if len(a) >= 3:
+            out.append(((a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max()),
+                        _pdf_ops(path_segs(a, p.smooth_curves, p.tolerance_mm))))
+    out += [((x - r, y - r, x + r, y + r), circ(x, y, r)) for x, y, r in cut.holes]
+    for sh in cut.shapes:
+        if sh["type"] == "poly":
+            a = np.asarray(sh["pts"], np.float64)
+            out.append(((a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max()),
+                        _pdf_ops([("M" if i == 0 else "L", x, y) for i, (x, y) in enumerate(a)])))
+        else:
+            cx, cy, r = sh["cx"], sh["cy"], sh["r"]
+            out.append(((cx - r, cy - r, cx + r, cy + r), circ(cx, cy, r)))
+    return out
+
+
+def _draw_piece(pdf: Pdf, size: tuple, shapes: list, origin: tuple, clip: tuple, view: tuple):
+    """One piece, (0, 0) of its box at `origin` (page mm), clipped to `clip`: what is cut out in
+    grey (around the piece and its openings: even-odd fill with the box), its cut lines in black,
+    the box dotted."""
+    W, H = size
+    x0, y0, x1, y1 = view
+    pdf.begin_mm(origin, clip)
+    sel = [o for (a, b, c, d), o in shapes if c >= x0 - 1 and a <= x1 + 1 and d >= y0 - 1 and b <= y1 + 1]
+    box = f"0 0 {_f(W)} {_f(H)} re".encode()
+    pdf.path(b"\n".join([box] + sel), fill=OPENING_FILL)
+    if sel:
+        pdf.path(b"\n".join(sel), stroke="#000000", line_w=0.15)
+    pdf.path(box, stroke="#000000", line_w=0.15, dash=True)
+    pdf.end()
+
+
+def _scale_bar(pdf: Pdf, x: float, y: float, sheet_cut: bool, piece: bool = False):
     """50 mm bar (ticks every 10 mm) to check that the page was printed at actual size."""
     pdf.line(x, y, x + 50, y, color="#000000", line_w=0.3)
     for i in range(6):
         t = 1.8 if i in (0, 5) else 1.0
         pdf.line(x + 10 * i, y - t, x + 10 * i, y + t, color="#000000", line_w=0.3)
     pdf.text(x + 53, y + 1.2, "50 mm", 7.5, bold=True)
-    pdf.text(x + 66, y + 1.2, T("Grey: cut out.") if sheet_cut else T("Grey: cut out. Dotted line: sheet edge (not cut)."),
-             7, color="#555555")
+    note = (T("Grey: cut out. Dotted line: box of the piece (not cut).") if piece else
+            T("Grey: cut out.") if sheet_cut else T("Grey: cut out. Dotted line: sheet edge (not cut)."))
+    pdf.text(x + 66, y + 1.2, note, 7, color="#555555")
 
 
 def _layer_title(res: Result, L) -> str:
@@ -675,18 +891,27 @@ def _pdf_header(pdf: Pdf, page_w: float, ml: float, mr: float, res: Result, L, n
         pdf.text(ml, 11.5, T("Print at 100 % (actual size) and check the 50 mm bar with a ruler."), 7, color="#444444")
 
 
-def layer_pdf(res: Result, L, name: str, mode: str) -> bytes:
+def layer_pdf(res: Result, L, name: str, mode: str, cut=None) -> bytes:
     """PDF of one stencil at actual size: tiled on A4 pages ("a4") or one page as large as the
-    sheet ("full"). Call within the export language (`_LANG`)."""
-    W, H = res.sheet_mm
-    shapes = _cut_shapes(res, L)
+    sheet ("full"); `cut` (split.PieceCut): only that piece of the stencil. Call within the export
+    language (`_LANG`)."""
+    if cut is None:
+        W, H = res.sheet_mm
+        shapes = _cut_shapes(res, L)
+        draw = lambda pdf, origin, clip, view: _draw_stencil(pdf, res, shapes, origin, clip, view)
+        sheet_cut, piece = res.params.sheet_outline, ""
+    else:
+        W, H = cut.size
+        shapes = _piece_shapes(res, cut)
+        draw = lambda pdf, origin, clip, view: _draw_piece(pdf, (W, H), shapes, origin, clip, view)
+        sheet_cut, piece = True, f"{T('Piece')} {cut.label}"
     if mode == "full":
         ml, mt, mr, mb = 10.0, 16.0, 10.0, 10.0
         size = (W + ml + mr, H + mt + mb)
         pdf = Pdf(size)
-        _pdf_header(pdf, size[0], ml, mr, res, L, name, "", True)
-        _draw_stencil(pdf, res, shapes, (ml, mt), (ml - 0.3, mt - 0.3, W + 0.6, H + 0.6), (0, 0, W, H))
-        _scale_bar(pdf, ml, size[1] - 5, res.params.sheet_outline)
+        _pdf_header(pdf, size[0], ml, mr, res, L, name, piece, True)
+        draw(pdf, (ml, mt), (ml - 0.3, mt - 0.3, W + 0.6, H + 0.6), (0, 0, W, H))
+        _scale_bar(pdf, ml, size[1] - 5, sheet_cut, bool(piece))
         return pdf.output()
     ml, mt, mr, mb = A4_MARGINS
     ov = A4_OVERLAP
@@ -707,9 +932,9 @@ def layer_pdf(res: Result, L, name: str, mode: str) -> bytes:
             pdf.add_page(size)
             where = (f"{T('page')} {num}/{total} ({T('row')} {r + 1}, {T('column')} {c + 1})"
                      if total > 1 else "")
+            where = " - ".join(s for s in (piece, where) if s)
             _pdf_header(pdf, size[0], ml, mr, res, L, name, where, False)
-            _draw_stencil(pdf, res, shapes, (ml - sx, mt - sy), (ml - 0.3, mt - 0.3, tw + 0.6, th + 0.6),
-                          (sx, sy, sx + tw, sy + th))
+            draw(pdf, (ml - sx, mt - sy), (ml - 0.3, mt - 0.3, tw + 0.6, th + 0.6), (sx, sy, sx + tw, sy + th))
             blue = "#1565c0"            # assembly lines: blue, apart from the black sheet edge
             if c > 0:                   # cut along this edge, laid on the left page's dotted line
                 pdf.line(ml, mt - 4, ml, mt + th + 4, color=blue, line_w=0.25)
@@ -723,7 +948,7 @@ def layer_pdf(res: Result, L, name: str, mode: str) -> bytes:
                 y = mt + uh - ov
                 pdf.line(ml, y, ml + tw, y, color=blue, line_w=0.25, dash=True)
                 pdf.text(ml + tw / 2 - 6, y + 5.5, f"{T('page')} {num + cols}", 7, color=blue)
-            _scale_bar(pdf, ml, size[1] - 6, res.params.sheet_outline)
+            _scale_bar(pdf, ml, size[1] - 6, sheet_cut, bool(piece))
     return pdf.output()
 
 
@@ -794,6 +1019,10 @@ def project_files(res: Result, material: dict | None, name: str = "stencil",
             {"couche": L.index, "couleur": bgr_hex(L.color), **layer_stats(L)} for L in res.layers
         ],
         "materiau": material,
+        # stencil cut into pieces (None: one piece)
+        "morceaux": ({"rangees": plan.rows, "colonnes": plan.cols, "recouvrement_mm": plan.overlap,
+                      "format_morceau_mm": [round(v, 1) for v in plan.piece_mm]}
+                     if (plan := splitmod.plan_of(res)) is not None else None),
         "parametres": res.params.__dict__,
     }
     files["infos.json"] = json.dumps(info, ensure_ascii=False, indent=2).encode("utf-8")
@@ -818,19 +1047,27 @@ def export_zip(res: Result, material: dict | None, name: str = "stencil", lang: 
             for f, data in project_files(res, material, name, **project).items():
                 z.writestr(f, data)
             n = _count(res)
+            cuts = piece_cuts(res)
             for L in res.layers:
                 kind = T("_" + L.kind) if L.kind in ("outline", "primer") else ""
                 base = f"{T('layer')}{L.index:02d}_{T('of')}{n:02d}{kind}_{bgr_hex(L.color)[1:]}"
+                if cuts[L.index]:            # cut into pieces: one file per piece, placed at the origin
+                    for c in cuts[L.index]:
+                        z.writestr(f"{base}_{c.label}.svg", piece_svg(res, L, c, material))
+                        for mode in PDF_MODES.get(pdf, ()):
+                            z.writestr(f"pdf/{base}_{c.label}_{'A4' if mode == 'a4' else T('actual_size')}.pdf",
+                                       layer_pdf(res, L, name, mode, c))
+                    continue
                 z.writestr(f"{base}.svg", layer_svg(res, L, material))
                 for mode in PDF_MODES.get(pdf, ()):
                     z.writestr(f"pdf/{base}_{'A4' if mode == 'a4' else T('actual_size')}.pdf",
                                layer_pdf(res, L, name, mode))
             z.writestr(f"{T('overview')}.svg", overview_svg(res))
             z.writestr("inkscape.svg", inkscape_svg(res, material))
-            z.writestr("silhouette.svg", silhouette_svg(res, material))
+            z.writestr("silhouette.svg", silhouette_svg(res, material, cuts))
             ok, png = cv2.imencode(".png", simulate(res))
             z.writestr(f"{T('simulated_render')}.png", png.tobytes())
-            z.writestr(f"{T('spray_sheet')}.pdf", sheet_pdf(res, name))
+            z.writestr(f"{T('spray_sheet')}.pdf", sheet_pdf(res, name, cuts))
             for f, data in sorted((folder or {}).items()):
                 # already compressed files (images, session dump) stored as is
                 packed = f.lower().endswith((".gz", ".jpg", ".jpeg", ".png", ".webp"))

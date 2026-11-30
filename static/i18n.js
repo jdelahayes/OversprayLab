@@ -726,6 +726,9 @@ try {
     "Pochoir en plusieurs morceaux": "Stencil in several pieces", "Pochoir trop grand": "Stencil too large",
     "Morceaux assemblés": "Assembled pieces", "Un seul morceau (avertir)": "One piece (warn)",
     "Recouvrement des morceaux (mm)": "Overlap of the pieces (mm)",
+    "Un morceau de plus": "One more piece",
+    "Une rangée ou une colonne de morceaux de plus (là où les morceaux sont le plus à l'étroit) : les jointures ont plus de place pour contourner les ouvertures, et moins de matière risque de tomber.":
+      "One more row or column of pieces (where the pieces are the most cramped): the seams have more room to go around the openings, and less material risks falling.",
     "Pochoir plus grand que ce qui se découpe d'un coup (feuille de matière, tapis, largeur ou longueur de coupe). Morceaux assemblés : chaque couche est découpée en morceaux qui se recouvrent, à scotcher ensemble avant de peindre (le calage sur le support ne change pas). Un seul morceau : un avertissement seulement.":
       "Stencil larger than what can be cut in one go (material sheet, mat, cutting width or length). Assembled pieces: each layer is cut into overlapping pieces, to tape together before spraying (registration on the support is unchanged). One piece: a warning only.",
     "Largeur de la bande commune à deux morceaux voisins, en mm : elle porte les mêmes ouvertures dans les deux, qu'on superpose pour les aligner. 0 = morceaux bord à bord.":
@@ -1595,6 +1598,9 @@ try {
     [/^Fusion acceptée jusqu'à ([\d.]+) mm² modifiés \(zone visible\), sinon un pont\.$/,
       (m, a) => `Merge accepted up to ${a} mm² changed (visible area), otherwise a bridge.`],
     [/^⚠ (\d+) îlot\(s\) sans place pour (\d+) ponts$/, (m, a, b) => `⚠ ${a} island(s) without room for ${b} bridges`],
+    [/^⚠ (\d+) partie\(s\) de matière tombent une fois découpée\(s\) en morceaux$/, (m, n) => `⚠ ${n} part(s) of material fall once cut into pieces`],
+    [/^(Couche (\d+)( \(contours\))?|Sous-couche) : (\d+) partie\(s\) de matière ne tiennent plus une fois le pochoir découpé en morceaux \(contour rouge sur la couche\) : ajoutez un pont manuel ou cochez « Un morceau de plus »\.$/,
+      (m, name, k, c, n) => `${k ? `Layer ${k}${c ? " (outline)" : ""}` : "Primer"}: ${n} part(s) of material are no longer held once the stencil is cut into pieces (red outline on the layer): add a manual bridge or tick “One more piece”.`],
     [/^dont (\d+) pont\(s\) structurel\(s\)$/, (m, a) => `including ${a} structural bridge(s)`],
     [/^dont (\d+) pont\(s\) manuel\(s\)$/, (m, a) => `including ${a} manual bridge(s)`],
     [/^⚠ (\d+) pont\(s\) manuel\(s\) ignoré\(s\) : extrémité hors de la matière ou de la feuille$/,
