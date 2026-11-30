@@ -705,6 +705,15 @@
   .seamov polyline.edge { stroke-width: 2px; }
   .seamov polyline.margin { stroke-width: 1.5px; stroke-dasharray: 4 3; opacity: .9; }
   .seamov polyline.sheet { stroke-width: 2px; stroke-dasharray: 7 4; }
+  /* mouse over a piece name: that piece (edges, material sheet, seams around it) highlighted */
+  .seamov text[data-plab], .piece span[data-plab], .stockpiece span[data-plab] { pointer-events: auto; cursor: default; }
+  .phover .seamov polyline:not(.phl), .phover .piece:not(.phl), .phover .stockpiece:not(.phl),
+  .phover .seamov text:not(.phl) { opacity: .25; }
+  .seamov polyline.phl { stroke-width: 3.5px; opacity: 1; }
+  .seamov polyline.seam.phl, .lv.seamdraw .seamov polyline.centre.phl { stroke-width: 5px; }
+  .piece.phl { border-width: 3px; z-index: 6; }
+  .stockpiece.phl { outline-width: 3px; z-index: 6; }
+  .seamov text.phl { font-weight: 800; }
   .seamov .cross { fill: rgba(255,255,255,.85); stroke: #15803d; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
   .seamov .cross.painted { stroke-dasharray: 3 2; }
   .seamov text.empty { fill: #9ca3af; }
@@ -2354,10 +2363,10 @@ function piecesHTML(sr, box, boxes = null, whole = []) {
   let html = "";
   for (const { lab, r, c, cols, x0, y0, x1, y1, s } of pieceSheets(sr, st, boxes)) {
     if (s && !whole.includes(lab))
-      html += `<div class="stockpiece${s.fits ? "" : " over"}" title="Feuille de matière du morceau ${lab}" ` +
-        `style="${box(s.x, s.y, s.w, s.h)};--pc:${pieceCol(r, c, cols)}"><span data-noi18n>${lab}</span></div>`;
+      html += `<div class="stockpiece${s.fits ? "" : " over"}" data-piece="${lab}" title="Feuille de matière du morceau ${lab}" ` +
+        `style="${box(s.x, s.y, s.w, s.h)};--pc:${pieceCol(r, c, cols)}"><span data-noi18n data-plab="${lab}">${lab}</span></div>`;
     if (!boxes)
-      html += `<div class="piece" title="Morceau ${lab}" style="${box(x0, y0, x1 - x0, y1 - y0)};--pc:${pieceCol(r, c, cols)};--pf:${pieceCol(r, c, cols, .07)}"><span data-noi18n>${lab}</span></div>`;
+      html += `<div class="piece" data-piece="${lab}" title="Morceau ${lab}" style="${box(x0, y0, x1 - x0, y1 - y0)};--pc:${pieceCol(r, c, cols)};--pf:${pieceCol(r, c, cols, .07)}"><span data-noi18n data-plab="${lab}">${lab}</span></div>`;
   }
   return html;
 }
@@ -4662,6 +4671,7 @@ async function init() {
   setupZoom();
   setupManualBridges();
   setupSeamGuides();
+  setupPieceHover();
   $("reg_shape").addEventListener("change", () => { $("reg_size_mm").value = REG_DEFAULT[val("reg_shape")]; regHint(); schedule(); });
   $("reg_corners").addEventListener("change", regHint);
   ["reg_corners", "reg_shape", "reg_size_mm"].forEach(k => $(k).addEventListener("input", () => { if (editorFollowsLayout()) render(); }));
@@ -7904,6 +7914,31 @@ function deleteSelectedGuide() {
   setGuideList(guideList().filter(g => g.id !== id));
   status("Point de passage supprimé : la jointure se place d'elle-même à cet endroit");
 }
+// Mouse over the name of a piece (A1, B2…), on a layer view, its thumbnail or the plan: the edges of
+// that piece, its material sheet and the seams around it are highlighted, the others dimmed
+function setupPieceHover() {
+  let cur = null;
+  const clear = () => {
+    if (!cur) return;
+    cur.scope.querySelectorAll(".phl").forEach(e => e.classList.remove("phl"));
+    cur.scope.classList.remove("phover");
+    cur = null;
+  };
+  document.addEventListener("mouseover", e => {
+    const t = e.target.closest && e.target.closest("[data-plab]");
+    if (!t) return clear();
+    const lab = t.dataset.plab, scope = t.closest(".card") || $("stage");
+    if (cur && cur.lab === lab && cur.scope === scope) return;
+    clear();
+    const r = lab.charCodeAt(0) - 65, c = +lab.slice(1) - 1;
+    // seams around piece (r, c): the horizontal ones above and below it, the vertical ones of its row
+    const sel = [`[data-piece="${lab}"]`, `[data-plab="${lab}"]`,
+                 ...[`h${r - 1}`, `h${r}`, `v${r}.${c - 1}`, `v${r}.${c}`].map(id => `[data-seam="${id}"]`)].join(",");
+    scope.querySelectorAll(sel).forEach(x => x.classList.add("phl"));
+    scope.classList.add("phover");
+    cur = { lab, scope };
+  });
+}
 function setupSeamGuides() {
   $("sgTool").onclick = () => setSeamTool(!SG.on);
   $("sgDelete").onclick = deleteSelectedGuide;
@@ -8003,16 +8038,16 @@ function seamSVG(sp) {
     sp.lost.map(a => `<polygon class="lost" points="${pts(a)}"/>`).join("") +
     // edges of the pieces, each in the colour of its piece and of its material sheet
     // piece by piece the seams are solid, the edges of the pieces (margins) and their whole sheets dashed
-    sp.edges.map(e => `<polyline class="edge${sp.mode !== "pieces" ? "" : (sp.whole || []).includes(e.piece) ? " sheet" : " margin"}" style="stroke:${pieceCol(e.piece.charCodeAt(0) - 65, +e.piece.slice(1) - 1, sp.cols)}" points="${pts((sp.whole || []).includes(e.piece) ? inside(e.pts) : e.pts)}"/>`).join("") +
+    sp.edges.map(e => `<polyline data-piece="${e.piece}" class="edge${sp.mode !== "pieces" ? "" : (sp.whole || []).includes(e.piece) ? " sheet" : " margin"}" style="stroke:${pieceCol(e.piece.charCodeAt(0) - 65, +e.piece.slice(1) - 1, sp.cols)}" points="${pts((sp.whole || []).includes(e.piece) ? inside(e.pts) : e.pts)}"/>`).join("") +
     // middle lines: the seams themselves piece by piece; assembled, shown while moving them
-    (sp.seams || []).map(s => `<polyline class="${sp.mode === "pieces" ? "seam" : "centre"}" points="${pts(s.pts)}"/>`).join("") +
+    (sp.seams || []).map(s => `<polyline data-seam="${s.id}" class="${sp.mode === "pieces" ? "seam" : "centre"}" points="${pts(s.pts)}"/>`).join("") +
     sp.holes.map(([x, y, r]) => `<circle class="hole" cx="${x}" cy="${y}" r="${r}"/>`).join("") +
     Object.values(sp.crosses || {}).flat().map(([x, y, painted]) => {
       const a = val("reg_size_mm") / 2, t = Math.max(1, Math.min(a * 2 / 5, 2.5)) / 2;
       const c = [[-t, -a], [t, -a], [t, -t], [a, -t], [a, t], [t, t], [t, a], [-t, a], [-t, t], [-a, t], [-a, -t], [-t, -t]];
       return `<polygon class="cross${painted ? " painted" : ""}" points="${c.map(([u, v]) => `${f(x + u)},${f(y + v)}`).join(" ")}"/>`;
     }).join("") +
-    sp.pieces.map(([l, x0, y0, x1, y1]) => `<text${(sp.empty || []).includes(l) ? ' class="empty"' : ` style="fill:${pieceCol(l.charCodeAt(0) - 65, +l.slice(1) - 1, sp.cols)}"`} x="${f((x0 + x1) / 2)}" y="${f((y0 + y1) / 2)}" font-size="${fs}">${l}</text>`).join("") +
+    sp.pieces.map(([l, x0, y0, x1, y1]) => `<text data-plab="${l}"${(sp.empty || []).includes(l) ? ' class="empty"' : ` style="fill:${pieceCol(l.charCodeAt(0) - 65, +l.slice(1) - 1, sp.cols)}"`} x="${f((x0 + x1) / 2)}" y="${f((y0 + y1) / 2)}" font-size="${fs}">${l}</text>`).join("") +
     `</svg>`;
 }
 function weakSVG(pts) {
