@@ -123,8 +123,10 @@ sprayed in several passes, one piece after the other. Every opening belongs to o
 seams a piece stays solid for 25 mm (**solid margin**), which masks the neighbouring part while
 spraying. The seams keep away from the openings (an opening a seam cuts is painted in two passes,
 and reported). Each piece has two registration crosses of its own, at the same places for every
-layer and measured from the support's top-left corner (a table on the spraying sheet), preferably
-where no layer paints so that the pencil marks stay visible. A piece that paints nothing in a
+layer and measured from the support's top-left corner (a table in **Ruler positioning** and on the
+spraying sheet), preferably where no layer paints so that the pencil marks stay visible. They replace
+the registration marks of the sheet: no corner marks, layer notches or sheet dimensions are made
+in this mode. A piece that paints nothing in a
 layer is not cut. With a material sheet format, **Whole sheet under the seams** leaves the solid
 margin uncut: each piece stays its whole material sheet, in which only its own openings, marks and
 crosses are cut (the margin is then the least solid material past the seams).

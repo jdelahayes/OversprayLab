@@ -534,6 +534,17 @@ def split_overlap(p: Params) -> float:
     return 2 * p.split_margin_mm if p.split_mode == "pieces" else p.split_overlap_mm
 
 
+def pieces_alone(res) -> bool:
+    """The stencil is painted piece by piece (split_mode "pieces" and the sheet does not fit in one
+    piece): each piece has its own registration crosses (split.piece_crosses), and the marks of the
+    sheet (corners, layer notches, ruler dimensions) are not made."""
+    p = res.params
+    if p.split_mode != "pieces":
+        return False
+    plan = piece_plan(p, *res.sheet_mm)
+    return plan is not None and plan.count > 1
+
+
 def whole_sheet(p: Params) -> bool:
     """Piece by piece, each piece left a whole material sheet (needs a sheet format)."""
     return p.split_mode == "pieces" and p.split_whole_sheet and p.stock_w_mm > 0 and p.stock_h_mm > 0
@@ -5901,8 +5912,11 @@ def _reg_layout(res: Result) -> tuple[str, list[tuple], float, list[str]]:
     """Effective shape, mark centres (sheet coordinates, mm) and width of the free band.
 
     Returns (shape, [(name, cx, cy, sx, sy)], band, warnings); (sx, sy) = inward direction.
+    Piece by piece (pieces_alone): no mark (band 0: no layer notch either).
     """
     p = res.params
+    if pieces_alone(res):
+        return p.reg_shape, [], 0.0, []
     a = p.reg_size_mm
     t = max(1.0, min(a / 5, 2.5))
     W, H = res.sheet_mm

@@ -560,7 +560,7 @@
   .regov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 5; }
   .regov polygon, .regov circle { fill: rgba(255,255,255,.9); stroke: #222; stroke-width: 1; vector-effect: non-scaling-stroke; }
   .regov .bad { fill: #e53935; stroke: #fff; }              /* the sheet rules can no longer be met at this mark */
-  body.no-reg .regov, body.no-reg .lay .regmark { display: none; }
+  body.no-reg .regov, body.no-reg .lay .regmark, body.no-reg .seamov .cross { display: none; }
   body.no-stock .sframe .sf-sheet, body.no-stock .lay .sheetol { display: none; }   /* "Sheet" button */
   .histo { margin: 6px 0 2px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; line-height: 0; }
   .histo canvas { width: 100%; height: 112px; display: block; touch-action: none; }
@@ -1749,7 +1749,8 @@
     </div>
     <div class="subhead">Repères d'alignement</div>
     <div class="ogroup">
-      <div style="display:flex; gap:6px">
+      <p class="hint" id="regPieces" hidden>Morceau par morceau : chaque morceau a ses propres croix de calage (vues des couches, Calage à la règle, fiche de pulvérisation) ; la feuille n'a ni repères ni encoches.</p>
+      <div style="display:flex; gap:6px" id="rowRegCorners">
         <select id="reg_corners" style="flex:1">
           <option value="3">3 coins (détrompeur)</option>
           <option value="4">4 coins</option>
@@ -1763,7 +1764,7 @@
       </div>
       <p class="hint" id="regHint"></p>
       <label class="row">Taille des repères (mm) <input type="number" id="reg_size_mm" value="8" min="2" max="40" step="0.5"></label>
-      <div class="check"><input type="checkbox" id="layer_notches" checked><label for="layer_notches">Encoches = numéro de couche</label></div>
+      <div class="check" id="rowNotches"><input type="checkbox" id="layer_notches" checked><label for="layer_notches">Encoches = numéro de couche</label></div>
     </div>
   </fieldset>
 
@@ -2122,7 +2123,7 @@ function syncSheetMode() {
   const mode = $("sheet_mode").value, inside = mode !== "around";
   $("rowMargin").hidden = inside;
   $("rowBorder").hidden = !inside;
-  $("rowDims").hidden = !inside;
+  $("rowDims").hidden = !inside || piecesAlone();
   // L-brackets aim at the support corners: impossible when the sheet is laid inside it
   const eq = $("reg_shape").querySelector('option[value="equerre"]');
   eq.disabled = inside;
@@ -2288,6 +2289,8 @@ function sheetPlan() {            // plan of the current stencil sheet
   return piecePlan(sr.x1 - sr.x0, sr.y1 - sr.y0);
 }
 const inPieces = plan => !!(plan && plan.rows);
+// painted piece by piece: each piece has its own crosses, the sheet no marks (pipeline.pieces_alone)
+const piecesAlone = () => $("split_mode").value === "pieces" && inPieces(sheetPlan());
 // Material sheet a piece is cut from (piece box x0..x1, y0..y1 mm, row r / column c of rows × cols):
 // turned so that the piece fits (long side along the long side when it fits both ways, the sheet
 // as laid when `keep`), laid against the corner of the piece on the outside of the stencil, so that
@@ -2347,6 +2350,11 @@ function syncSplit() {
     t = `${dims} : ${plan.rows * plan.cols} morceaux de ${Math.round(plan.pw)} × ${Math.round(plan.ph)} mm ` +
       `(${plan.rows} × ${plan.cols}), limités par ${plan.by.map(k => names[k]).join(" et ")}.`;
   }
+  // piece by piece: crosses of each piece instead of the marks of the sheet
+  const alone = mode === "pieces" && inPieces(plan);
+  $("regPieces").hidden = !alone;
+  $("rowRegCorners").hidden = $("regHint").hidden = $("rowNotches").hidden = alone;
+  $("rowDims").hidden = alone || $("sheet_mode").value === "around";
   if (plan && plan.rows && mode === "pieces" && $("split_whole_sheet").checked && !stockSheet())
     t += " Feuille entière : choisissez un format de feuille de matière.";
   $("splitHint").textContent = t;
@@ -2453,7 +2461,7 @@ function regLayout(L = layoutCalc()) {
   const ix = pyRound(vx0 * ppm), iy = pyRound(vy0 * ppm);
   const iw = Math.max(4, Math.min(SWp - ix, pyRound((vx1 - vx0) * ppm))), ih = Math.max(4, Math.min(SHp - iy, pyRound((vy1 - vy0) * ppm)));
   const vis = { x0: ix / ppm, y0: iy / ppm, x1: (ix + iw) / ppm, y1: (iy + ih) / ppm };
-  const names = ["haut-gauche", "haut-droite", "bas-gauche", "bas-droite"].slice(0, +val("reg_corners"));
+  const names = piecesAlone() ? [] : ["haut-gauche", "haut-droite", "bas-gauche", "bas-droite"].slice(0, +val("reg_corners"));
   let shape = val("reg_shape"), pts;
   if (!sheetInside()) {
     const sw = SWp / ppm, sh = SHp / ppm;
@@ -3400,7 +3408,8 @@ const SECTION_SUMMARY = {
     if (handCut()) return ["Découpe manuelle", pdf].filter(Boolean).join(" · ");
     return [m ? m.text.split(" (")[0].replace(/^Silhouette /, "") : "", mat ? mat.label : "Rouleau", pdf].filter(Boolean).join(" · ");
   },
-  "Matériau & découpe": () => `${$("material").selectedOptions[0] ? $("material").selectedOptions[0].text : ""} · ${val("reg_corners")} coins · ${{ equerre: "équerres", croix: "croix", rond: "trous" }[val("reg_shape")] || ""}`,
+  "Matériau & découpe": () => `${$("material").selectedOptions[0] ? $("material").selectedOptions[0].text : ""} · ` +
+    (piecesAlone() ? "croix par morceau" : `${val("reg_corners")} coins · ${{ equerre: "équerres", croix: "croix", rond: "trous" }[val("reg_shape")] || ""}`),
   "Vectorisation & aperçu": () => `tol. ${val("tolerance_mm")} mm`,
 };
 function setupAccordion() {
@@ -7329,6 +7338,8 @@ const fmtMM = v => `${(Math.round(v * 10) / 10).toString().replace(".", ",")} mm
 // Ruler dimensions: where to draw the crosses on the support (sheet laid inside the support)
 function renderCalage() {
   const box = $("calage"), pos = LAST && LAST.positioning;
+  const sp = LAST && (LAST.layers.find(l => l.split && l.split.crosses && Object.keys(l.split.crosses).length) || {}).split;
+  if (pos && sp) return renderPieceCrosses(box, pos, sp.crosses);
   const none = !pos || pos.mode === "around" || !val("reg_dims") || !pos.reperes.length;
   if (none !== box.hidden) { box.hidden = none; DOCK.update(); }
   if (none) return;
@@ -7341,6 +7352,22 @@ function renderCalage() {
     </table>
     <p class="hint" style="margin:6px 0 0">Bords de la feuille (${fmtMM(f.largeur)} × ${fmtMM(f.hauteur)}) : à ${fmtMM(f.gauche)} du bord gauche,
       ${fmtMM(f.haut)} du haut, ${fmtMM(f.droite)} de la droite, ${fmtMM(f.bas)} du bas.</p>`;
+}
+// Piece by piece: the crosses of each piece ({label: [[x, y, painted]]}, stencil sheet mm), from the
+// support's top-left corner (same for every layer)
+function renderPieceCrosses(box, pos, crosses) {
+  if (box.hidden) { box.hidden = false; DOCK.update(); }
+  const f = pos.feuille, sw = f.gauche + f.largeur + f.droite, sh = f.haut + f.hauteur + f.bas;
+  const rows = Object.entries(crosses).sort(([a], [b]) => a.localeCompare(b)).flatMap(([lab, pts]) => pts.map(([x, y, painted], i) => {
+    const X = x + f.gauche, Y = y + f.haut;
+    return `<tr><td data-noi18n>${lab} · ${i + 1}${painted ? " *" : ""}</td><td><b>${fmtMM(X)}</b></td><td><b>${fmtMM(Y)}</b></td>` +
+      `<td>${fmtMM(sw - X)}</td><td>${fmtMM(sh - Y)}</td></tr>`;
+  }));
+  const painted = Object.values(crosses).some(pts => pts.some(p => p[2]));
+  box.innerHTML = `
+    <p class="hint" style="margin:0 0 6px">Croix des morceaux, mesurées depuis le coin haut-gauche du support (les mêmes pour toutes les couches). Tracez-les au crayon, puis posez chaque morceau en alignant ses fenêtres en croix sur les traits ; couvrez les fenêtres d'un adhésif avant de pulvériser.</p>
+    <table><tr><th>Croix</th><th>depuis la gauche</th><th>depuis le haut</th><th>depuis la droite</th><th>depuis le bas</th></tr>${rows.join("")}</table>` +
+    (painted ? `<p class="hint" style="margin:6px 0 0">* Croix là où une couche peint : retracez-la à la règle une fois recouverte.</p>` : "");
 }
 // Layer view: base image + bridges and removed details as overlays (shown separately)
 function layerStack(L, attrs = "") {

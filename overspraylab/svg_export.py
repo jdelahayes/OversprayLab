@@ -16,8 +16,8 @@ import numpy as np
 
 from . import split as splitmod
 from .pdf_sheet import Pdf, text_width, wrap
-from .pipeline import (Result, bgr_hex, layer_stats, layer_view, positioning, registration_shapes, simulate, whole_sheet,
-                       simulate_sheet, support_overlap)
+from .pipeline import (Result, bgr_hex, layer_stats, layer_view, pieces_alone, positioning, registration_shapes,
+                       simulate, simulate_sheet, support_overlap, whole_sheet)
 
 CUT = 'fill="none" stroke="#ff0000" stroke-width="0.1"'
 
@@ -230,8 +230,9 @@ def _num(v: float) -> str:
 
 
 def positioning_text(res: Result) -> str | None:
-    """Ruler dimensions on one line (sheet laid inside the support), None otherwise."""
-    if res.params.sheet_mode == "around" or not res.params.reg_dims:
+    """Ruler dimensions on one line (sheet laid inside the support), None otherwise (and piece by
+    piece: the crosses of the pieces are on the spraying sheet)."""
+    if res.params.sheet_mode == "around" or not res.params.reg_dims or pieces_alone(res):
         return None
     pos = positioning(res)
     marks = " ; ".join(f"{_corner(m['coin'])} x={_num(m['x'])} y={_num(m['y'])}" for m in pos["reperes"])
@@ -648,7 +649,10 @@ def sheet_pdf(res: Result, name: str, cuts: dict | None = None) -> bytes:
         y += 5
         pdf.text(L0, y, line, 9, color="#333333")
 
-    # Ruler registration
+    # Ruler registration (piece by piece: the crosses of each piece, on the assembly page)
+    if pieces_alone(res):
+        _assembly_pages(pdf, res, cuts)
+        return pdf.output()
     y += 12
     if y > 235:
         pdf.add_page()
@@ -1111,7 +1115,8 @@ def project_files(res: Result, material: dict | None, name: str = "stencil",
         "format_feuille_mm": [round(v, 1) for v in res.sheet_mm],
         "format_support_mm": [round(v, 1) for v in res.support_mm],
         "feuille_dans_support_mm": [round(v, 1) for v in res.sheet_rect_mm],
-        "calage_a_la_regle": positioning(res) if res.params.sheet_mode != "around" else None,
+        "calage_a_la_regle": (positioning(res) if res.params.sheet_mode != "around" and not pieces_alone(res)
+                              else None),
         "format_image_mm": [round(v, 1) for v in res.image_mm],
         "couleur_support": bgr_hex(res.support_color),
         "teinte_laissee_au_support": (bgr_hex(res.prepared.palette[res.support_label])

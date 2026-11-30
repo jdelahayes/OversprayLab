@@ -361,6 +361,11 @@ try {
     "Auto (teinte calculée)": "Auto (computed tone)", "Revenir à la teinte calculée": "Back to the computed tone",
     "Calage à la règle": "Ruler positioning",
     "Cotes mesurées depuis le coin haut-gauche du support. Tracez au crayon une croix à chaque cote, puis posez chaque couche en alignant ses fenêtres en croix sur les traits.": "Dimensions measured from the support's top-left corner. Pencil a cross at each dimension, then lay each layer by aligning its cross windows on the marks.",
+    "Morceau par morceau : chaque morceau a ses propres croix de calage (vues des couches, Calage à la règle, fiche de pulvérisation) ; la feuille n'a ni repères ni encoches.":
+      "Piece by piece: each piece has its own registration crosses (layer views, Ruler positioning, spraying sheet); the sheet has neither marks nor notches.",
+    "Croix des morceaux, mesurées depuis le coin haut-gauche du support (les mêmes pour toutes les couches). Tracez-les au crayon, puis posez chaque morceau en alignant ses fenêtres en croix sur les traits ; couvrez les fenêtres d'un adhésif avant de pulvériser.":
+      "Crosses of the pieces, measured from the support's top-left corner (the same for every layer). Pencil them, then lay each piece by aligning its cross windows on the marks; cover the windows with tape before spraying.",
+    "* Croix là où une couche peint : retracez-la à la règle une fois recouverte.": "* Cross where a layer paints: draw it again with the ruler once painted over.",
     "Croix": "Cross", "depuis la gauche": "from left", "depuis le haut": "from top", "depuis la droite": "from right", "depuis le bas": "from bottom",
     "Recommandé :": "Recommended:", "Écart à l'original (ΔE) selon le nombre de pochoirs :": "Difference from original (ΔE) by number of stencils:",
     "Support :": "Support:", "Feuille du pochoir :": "Stencil sheet:", "Image :": "Image:",
@@ -1576,6 +1581,7 @@ try {
     [/^Dimensions et mesures$/, () => "Dimensions and measures"],
     [/^(\d+) coins · (.+)$/, (m, n, s) => `${n} corners · ${tr(s)}`],
     [/^(.+) · (\d+) coins · (.+)$/, (m, a, n, s) => `${tr(a)} · ${n} corners · ${tr(s)}`],
+    [/^(.+) · croix par morceau$/, (m, a) => `${tr(a)} · crosses per piece`],
     [/^tol\. ([\d.]+) mm$/, (m, t) => `tol. ${t} mm`],
     [/^trait seul : (.+)$/, (m, s) => "lines only: " + s.split(" · ").map(w => ({ "détails": "details", "silhouette": "silhouette", "coloriage": "colouring book", "aucun trait": "no line" })[w] || w).join(" · ")],
     [/^activé · (.+) · sens\. (\d+)( · silhouette)?$/, (m, z, s, sil) => `enabled · ${tr(z)} · sens. ${s}${sil || ""}`],
