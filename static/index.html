@@ -670,9 +670,11 @@
   .piece { position: absolute; border: 1.5px solid var(--pc); background: var(--pf); pointer-events: none; z-index: 5; }
   .piece span { position: absolute; left: 3px; top: 2px; font-size: 10px; font-weight: 700; color: var(--pc); }
   /* material sheet of a piece: dashed, in the colour of its piece */
-  .stockpiece { position: absolute; border: 1.5px dashed var(--pc); border-radius: 2px; pointer-events: none; z-index: 5; }
+  /* drawn just outside its box (outline): an edge flush with the piece or the stencil sheet stays
+     visible next to theirs instead of under them */
+  .stockpiece { position: absolute; outline: 1.5px dashed var(--pc); border-radius: 2px; pointer-events: none; z-index: 5; }
   .stockpiece span { position: absolute; right: 3px; bottom: 2px; font-size: 9px; color: var(--pc); opacity: .9; }
-  .stockpiece.over { border: 2px dashed #e0703a; }
+  .stockpiece.over { outline: 2px dashed #e0703a; }
   body.no-stock .piece, body.no-stock .stockpiece { display: none; }
   /* stencil cut into pieces, on the layer views: edges, names, registration holes, material that falls */
   .seamov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 5; }
@@ -2313,24 +2315,31 @@ const pieceCol = (r, c, cols, a = 1) => `rgba(${PIECE_RGB[(r * cols + c) % PIECE
 // material sheets are drawn, except those of the pieces left a whole sheet (`whole`), which its view
 // shows as their edges
 function piecesHTML(sr, box, boxes = null, whole = []) {
-  const plan = piecePlan(sr.x1 - sr.x0, sr.y1 - sr.y0);
-  if (!inPieces(plan)) return "";
   const st = showStockAll() && stockSheet();
   let html = "";
+  for (const { lab, r, c, cols, x0, y0, x1, y1, s } of pieceSheets(sr, st, boxes)) {
+    if (s && !whole.includes(lab))
+      html += `<div class="stockpiece${s.fits ? "" : " over"}" title="Feuille de matière du morceau ${lab}" ` +
+        `style="${box(s.x, s.y, s.w, s.h)};--pc:${pieceCol(r, c, cols)}"><span data-noi18n>${lab}</span></div>`;
+    if (!boxes)
+      html += `<div class="piece" title="Morceau ${lab}" style="${box(x0, y0, x1 - x0, y1 - y0)};--pc:${pieceCol(r, c, cols)};--pf:${pieceCol(r, c, cols, .07)}"><span data-noi18n>${lab}</span></div>`;
+  }
+  return html;
+}
+// Pieces of the stencil sheet laid at sr ({lab, r, c, cols, x0, y0, x1, y1} mm), from the plan or
+// from the actual pieces of a computed layer (`boxes`), with the material sheet `s` of each
+// (stockPlace) when `st` is given; [] when the stencil is in one piece
+function pieceSheets(sr, st, boxes = null) {
+  const plan = piecePlan(sr.x1 - sr.x0, sr.y1 - sr.y0), out = [];
+  if (!inPieces(plan)) return out;
   for (let r = 0; r < plan.rows; r++)
     for (let c = 0; c < plan.cols; c++) {
       const lab = String.fromCharCode(65 + r) + (c + 1), b = boxes && boxes.find(p => p[0] === lab);
       const x0 = b ? sr.x0 + b[1] : sr.x0 + c * (plan.pw - plan.ov), y0 = b ? sr.y0 + b[2] : sr.y0 + r * (plan.ph - plan.ov);
       const x1 = b ? sr.x0 + b[3] : x0 + plan.pw, y1 = b ? sr.y0 + b[4] : y0 + plan.ph;
-      if (st && !whole.includes(lab)) {
-        const s = stockPlace(st, x0, y0, x1, y1, r, c, plan.rows, plan.cols);
-        html += `<div class="stockpiece${s.fits ? "" : " over"}" title="Feuille de matière du morceau ${lab}" ` +
-          `style="${box(s.x, s.y, s.w, s.h)};--pc:${pieceCol(r, c, plan.cols)}"><span data-noi18n>${lab}</span></div>`;
-      }
-      if (!boxes)
-        html += `<div class="piece" title="Morceau ${lab}" style="${box(x0, y0, x1 - x0, y1 - y0)};--pc:${pieceCol(r, c, plan.cols)};--pf:${pieceCol(r, c, plan.cols, .07)}"><span data-noi18n>${lab}</span></div>`;
+      out.push({ lab, r, c, cols: plan.cols, x0, y0, x1, y1, s: st ? stockPlace(st, x0, y0, x1, y1, r, c, plan.rows, plan.cols) : null });
     }
-  return html;
+  return out;
 }
 // "Stencil in several pieces" hint: what the stencil is cut into, and what sets the piece size
 function syncSplit() {
@@ -2529,7 +2538,13 @@ function supportWorld(st, withMat = false, tight = false, area = null) {
   const mat = (withMat || showMatAll()) && cutMat();
   if (mat) { x0 = Math.min(x0, sr.x0 - 4); y0 = Math.min(y0, sr.y0 - 4); x1 = Math.max(x1, sr.x0 + mat.w + 4); y1 = Math.max(y1, sr.y0 + mat.h + 4); }
   const stock = showStockAll() && stockSheet();
-  if (stock) { x0 = Math.min(x0, sr.x0 - 4); y0 = Math.min(y0, sr.y0 - 16); x1 = Math.max(x1, sr.x0 + stock.w + 4); y1 = Math.max(y1, sr.y0 + stock.h + 4); }
+  if (stock) {     // the material sheet(s) shown entirely: in pieces, those of the plan and of every computed layer
+    const boxes = [null, ...(LAST ? LAST.layers.filter(l => l.split).map(l => l.split.pieces) : [])];
+    const all = boxes.flatMap(b => pieceSheets(sr, stock, b).map(p => p.s));
+    for (const s of all.length ? all : [stockPlace(stock, sr.x0, sr.y0, sr.x1, sr.y1, 0, 0, 1, 1, true)]) {
+      x0 = Math.min(x0, s.x - 4); y0 = Math.min(y0, s.y - 16); x1 = Math.max(x1, s.x + s.w + 4); y1 = Math.max(y1, s.y + s.h + 4);
+    }
+  }
   if (IMG && !tight) {
     const F = fullImageRect(L);
     x0 = Math.min(x0, F.x); y0 = Math.min(y0, F.y); x1 = Math.max(x1, F.x + F.w); y1 = Math.max(y1, F.y + F.h);
@@ -7850,9 +7865,10 @@ function setupSeamGuides() {
 function seamSVG(sp) {
   const f = v => Math.round(v * 100) / 100, [w, h] = LAST.sheet_mm, fs = f(Math.max(4, Math.min(w, h) / 22));
   const pts = a => a.map(([x, y]) => `${x},${y}`).join(" ");
-  // a whole material sheet: drawn inside the view, so that an edge on (or past) the edge of the
-  // stencil sheet is not clipped by the frame
-  const d = Math.max(w, h) / 300, inside = a => a.map(([x, y]) => [f(Math.min(Math.max(x, d), w - d)), f(Math.min(Math.max(y, d), h - d))]);
+  // a whole material sheet: an edge on the edge of the stencil sheet is drawn just inside it, so that
+  // a frame does not clip it (an edge past it is drawn where it is, outside the layer image)
+  const d = Math.max(w, h) / 300, near = (v, m) => Math.abs(v) < d ? d : Math.abs(v - m) < d ? m - d : v;
+  const inside = a => a.map(([x, y]) => [f(near(x, w)), f(near(y, h))]);
   return `<svg class="seamov" viewBox="0 0 ${f(w)} ${f(h)}" preserveAspectRatio="none" aria-hidden="true">` +
     sp.lost.map(a => `<polygon class="lost" points="${pts(a)}"/>`).join("") +
     // edges of the pieces, each in the colour of its piece and of its material sheet

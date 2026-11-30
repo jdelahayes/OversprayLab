@@ -728,40 +728,51 @@ def _dashed(img: np.ndarray, pts: np.ndarray, color: tuple, th: int, dash: float
 
 def _assembly_view(res: Result, L, sp, max_px: int = 900, crosses: dict | None = None) -> tuple[bytes, int, int]:
     """JPEG of a stencil with the edges of its pieces, their names (grey: not cut), the
-    registration holes or crosses and the material that falls."""
+    registration holes or crosses and the material that falls. Pieces left whole material sheets:
+    the view is widened to show them entirely (a sheet may go past the stencil sheet)."""
     ppm = res.params.px_per_mm
     img = layer_view(res, L, sheet_bgr=(236, 236, 236), bridges=False, lost=False, marks=True)
-    k = min(1.0, max_px / max(img.shape[:2]))
+    sheets = splitmod.whole_sheets(res, sp)
+    W, H = img.shape[1] / ppm, img.shape[0] / ppm
+    X0 = min([0.0] + [b[0] for b in sheets.values()])
+    Y0 = min([0.0] + [b[1] for b in sheets.values()])
+    X1 = max([W] + [b[2] for b in sheets.values()])
+    Y1 = max([H] + [b[3] for b in sheets.values()])
+    k = min(1.0, max_px / (max(X1 - X0, Y1 - Y0) * ppm))
     if k < 1:
         img = cv2.resize(img, (max(1, round(img.shape[1] * k)), max(1, round(img.shape[0] * k))),
                          interpolation=cv2.INTER_AREA)
     s = ppm * k
+    # room around the stencil sheet for the sheets past it (and for their edges on its border)
+    pad = [max(2, round(-X0 * s) + 2), max(2, round(-Y0 * s) + 2),
+           max(2, round((X1 - W) * s) + 2), max(2, round((Y1 - H) * s) + 2)] if sheets else [0, 0, 0, 0]
+    if sheets:
+        img = cv2.copyMakeBorder(img, pad[1], pad[3], pad[0], pad[2], cv2.BORDER_CONSTANT, value=(255, 255, 255))
+    o = np.array([pad[0], pad[1]], np.float64)
+    P = lambda a: np.round(np.asarray(a, np.float64) * s + o).astype(np.int32)
     for a in (sp.lost_shapes or []):
-        cv2.fillPoly(img, [np.round(a * s).astype(np.int32)], (60, 60, 225))
+        cv2.fillPoly(img, [P(a)], (60, 60, 225))
     alone = sp.mode == "pieces"
     for seam in sp.seams:
         if alone:                   # the seam divides the openings
-            cv2.polylines(img, [np.round(seam.points() * s).astype(np.int32)], False, (160, 30, 150), 3, cv2.LINE_AA)
+            cv2.polylines(img, [P(seam.points())], False, (160, 30, 150), 3, cv2.LINE_AA)
     # edges of the pieces, each in the colour of its piece (and of its material sheet on screen); a
     # piece left a whole material sheet: the sheet
-    sheets = splitmod.whole_sheets(res, sp)
     for lab, pts in splitmod.piece_edges(sp, sheets):
-        q = np.round(pts * s).astype(np.int32)
-        if lab in sheets:           # inside the image: an edge on (or past) the edge of the sheet stays visible
-            q = np.clip(q, 1, (img.shape[1] - 2, img.shape[0] - 2))
+        q = P(pts)
         if alone:                   # piece by piece: the seams solid, the edges of the pieces / sheets dashed
             _dashed(img, q, _piece_bgr(lab, sp.cols), 2 if lab in sheets else 1)
         else:
             cv2.polylines(img, [q], False, _piece_bgr(lab, sp.cols), 2, cv2.LINE_AA)
     for x, y, r in sp.holes:
-        cv2.circle(img, (round(x * s), round(y * s)), max(2, round(r * s)), (40, 140, 30), 2, cv2.LINE_AA)
+        cv2.circle(img, tuple(int(v) for v in P((x, y))), max(2, round(r * s)), (40, 140, 30), 2, cv2.LINE_AA)
     for lab, pts in (crosses or {}).items():
         for x, y, _painted in pts:
-            c = np.round(np.asarray(splitmod.cross_shape(x, y, res.params.reg_size_mm)["pts"]) * s).astype(np.int32)
+            c = P(splitmod.cross_shape(x, y, res.params.reg_size_mm)["pts"])
             cv2.polylines(img, [c], True, (40, 140, 30), 2, cv2.LINE_AA)
     empty = set(sp.empty or [])
     for lab, x0, y0, x1, y1 in sp.pieces:
-        cx, cy = (x0 + x1) / 2 * s, (y0 + y1) / 2 * s
+        cx, cy = (x0 + x1) / 2 * s + o[0], (y0 + y1) / 2 * s + o[1]
         (tw, th), _ = cv2.getTextSize(lab, cv2.FONT_HERSHEY_SIMPLEX, 1.0, 2)
         org = (round(cx - tw / 2), round(cy + th / 2))
         cv2.putText(img, lab, org, cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 6, cv2.LINE_AA)
