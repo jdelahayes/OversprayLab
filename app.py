@@ -700,9 +700,10 @@ def compute(sess, data):
         warnings.append(f"Contour de coloriage : le masque {SILHOUETTE_MASK_NAMES[p.line_zones_mask]} est vide "
                         f"(onglet Masques) ; limites tracées sur toute l'image")
     # Only the paints changed (and they do not change the cut): same geometry, new colours
-    # (nor do the cutting limits, pl.CUT_KEYS: used only by resolve_layout)
+    # (nor do the cutting limits, pl.CUT_KEYS: used only by resolve_layout, nor the cut sheet outline:
+    # only drawn on the layer views and in the exports)
     geom = ({f.name: getattr(p, f.name) for f in fields(p)
-             if f.name not in ("layer_colors", "primer_color", "px_per_mm_auto", *pl.CUT_KEYS)},
+             if f.name not in ("layer_colors", "primer_color", "px_per_mm_auto", "sheet_outline", *pl.CUT_KEYS)},
             (sess["prep"], sess.get("mask"), sess.get("silmask"), sess.get("fg"),
              *[m for _, m in sorted((sess.get("zmasks") or {}).items())]))
     old = sess.get("geom")
@@ -836,7 +837,7 @@ def compute(sess, data):
                              for b in L.bridges[getattr(L, "manual_bridges", 0):]],
             # layer view without highlights + bridges and removed details as separate overlays
             # (shown / hidden in the browser)
-            "image": cached((L.index, "view", hexc, tuple(sheet)),
+            "image": cached((L.index, "view", hexc, tuple(sheet), p.sheet_outline),
                             lambda: png_b64(pl.layer_view(res, L, sheet, bridges=False, lost=False, marks=False), 900)),
             # registration marks + layer-number notches (sheet coordinates, mm), drawn by the browser
             "reg": pl.reg_shapes_json(pl.registration_shapes(res, L.index)[0]),
