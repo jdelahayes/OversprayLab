@@ -699,7 +699,9 @@ def compute(sess, data):
         warnings.append(f"Contour de coloriage : le masque {SILHOUETTE_MASK_NAMES[p.line_zones_mask]} est vide "
                         f"(onglet Masques) ; limites tracées sur toute l'image")
     # Only the paints changed (and they do not change the cut): same geometry, new colours
-    geom = ({f.name: getattr(p, f.name) for f in fields(p) if f.name not in ("layer_colors", "primer_color", "px_per_mm_auto")},
+    # (nor do the cutting limits, pl.CUT_KEYS: used only by resolve_layout)
+    geom = ({f.name: getattr(p, f.name) for f in fields(p)
+             if f.name not in ("layer_colors", "primer_color", "px_per_mm_auto", *pl.CUT_KEYS)},
             (sess["prep"], sess.get("mask"), sess.get("silmask"), sess.get("fg"),
              *[m for _, m in sorted((sess.get("zmasks") or {}).items())]))
     old = sess.get("geom")
@@ -728,6 +730,7 @@ def compute(sess, data):
             res, keep = rebridged
         elif unchanged:      # kept whole, with what a manual bridge change can start from
             res, keep = prev, (rb[1] if rb is not None and rb[0] is prev else None)
+            res.params = p   # the cutting limits (pl.CUT_KEYS) may have changed: they go with the result
         elif recolored:
             res, keep = pl.recolor(sess["result"], p), None
         else:

@@ -523,7 +523,7 @@ try {
     "Contour de la feuille du pochoir (pointillés verts) et feuille de matière (posée dans le même coin) dans toutes les vues, à la même échelle": "Stencil sheet outline (green dashes) and material sheet (laid in the same corner) in every view, at the same scale",
     "Indiquez le format de la feuille de matière pour vérifier que le pochoir peut y être découpé en entier.": "Give the material sheet format to check that the stencil can be cut from it in full.",
     "Choisissez le format de la feuille de matière (section Matériau & découpe)": "Choose the material sheet format (Material & cutting section)",
-    "Format de la feuille de matière dans laquelle le pochoir est découpé : sert uniquement à vérifier que le pochoir y tient en entier (il ne change pas le pochoir).": "Format of the material sheet the stencil is cut from: only used to check that the stencil fits on it in full (it does not change the stencil).",
+    "Format de la feuille de matière dans laquelle le pochoir est découpé : vérifie que le pochoir y tient ; sinon il est découpé en plusieurs morceaux (Pochoir en plusieurs morceaux).": "Format of the material sheet the stencil is cut from: checks that the stencil fits on it; otherwise it is cut into several pieces (Stencil in several pieces).",
     "Portrait ou paysage : intervertit la largeur et la hauteur de la feuille de matière.": "Portrait or landscape: swaps the material sheet width and height.",
     "Largeur de la feuille de matière, en mm.": "Material sheet width, in mm.", "Hauteur de la feuille de matière, en mm.": "Material sheet height, in mm.",
     "Papier US": "US paper", "Feuilles pour machine de découpe": "Cutting-machine sheets", "Mes formats": "My formats",
@@ -720,6 +720,18 @@ try {
     "Ajoute à l'export un PDF par pochoir, à imprimer à taille réelle pour le découper au cutter : en pages A4 à assembler (bande commune, traits d'assemblage), sur une seule page à la taille de la feuille (imprimeur, traceur, impression « poster » du lecteur PDF), ou les deux.":
       "Adds one PDF per stencil to the export, to print at actual size and cut with a craft knife: on A4 pages to assemble (shared strip, assembly lines), on a single page as large as the sheet (print shop, plotter, \"poster\" printing of the PDF reader), or both.",
     "Largeur de coupe (mm)": "Cutting width (mm)", "Tapis de découpe": "Cutting mat",
+    "Longueur de coupe maxi (mm)": "Longest cut (mm)",
+    "Longueur maximale que la machine découpe d'un seul tenant sans tapis (matière en rouleau), en mm : 16 pieds (4 877 mm) sur les Cameo. 0 = pas de limite.":
+      "Longest length the machine cuts in one go without a mat (roll material), in mm: 16 ft (4,877 mm) on the Cameo machines. 0 = no limit.",
+    "Pochoir en plusieurs morceaux": "Stencil in several pieces", "Pochoir trop grand": "Stencil too large",
+    "Morceaux assemblés": "Assembled pieces", "Un seul morceau (avertir)": "One piece (warn)",
+    "Recouvrement des morceaux (mm)": "Overlap of the pieces (mm)",
+    "Pochoir plus grand que ce qui se découpe d'un coup (feuille de matière, tapis, largeur ou longueur de coupe). Morceaux assemblés : chaque couche est découpée en morceaux qui se recouvrent, à scotcher ensemble avant de peindre (le calage sur le support ne change pas). Un seul morceau : un avertissement seulement.":
+      "Stencil larger than what can be cut in one go (material sheet, mat, cutting width or length). Assembled pieces: each layer is cut into overlapping pieces, to tape together before spraying (registration on the support is unchanged). One piece: a warning only.",
+    "Largeur de la bande commune à deux morceaux voisins, en mm : elle porte les mêmes ouvertures dans les deux, qu'on superpose pour les aligner. 0 = morceaux bord à bord.":
+      "Width of the strip shared by two neighbouring pieces, in mm: it carries the same openings in both, laid over each other to line them up. 0 = pieces edge to edge.",
+    "Découpe manuelle sans format de feuille : pas de limite de taille.": "Hand cutting without a sheet format: no size limit.",
+    "un seul morceau ✓": "one piece ✓", "trop grand pour un seul morceau ✗": "too large for one piece ✗", "trop longue ✗": "too long ✗",
     "Tapis standard 12 × 12″ (304,8 × 304,8 mm)": "Standard mat 12 × 12″ (304.8 × 304.8 mm)", "Tapis long 12 × 24″ (304,8 × 609,6 mm)": "Long mat 12 × 24″ (304.8 × 609.6 mm)",
     "Tapis Cameo Pro 24 × 24″ (609,6 × 609,6 mm)": "Cameo Pro mat 24 × 24″ (609.6 × 609.6 mm)", "Sans tapis (matière en rouleau)": "No mat (roll material)",
     "Orientation du tapis par rapport au support (paysage = tapis tourné d'un quart de tour ; tournez le dessin de même dans Silhouette Studio)": "Mat orientation relative to the support (landscape = mat turned a quarter turn; rotate the design likewise in Silhouette Studio)",
@@ -1456,6 +1468,13 @@ try {
     return f ? `flat areas (${flatPartEn(f[1])})` : z ? `outline (${z[1]})` : w;
   };
   const decEN = x => x.replace(/(\d),(\d)/g, "$1.$2");
+  // what limits a piece of stencil: name only (hint), name and size (engine warning)
+  const LIMIT_EN = { "la feuille de matière": "the material sheet", "le tapis": "the mat",
+    "la largeur de coupe": "the cutting width", "la longueur de coupe maxi": "the longest cut", "la longueur de coupe maximale": "the longest cut" };
+  const limitsEN = s => s.split(" et ").map(x => {
+    const m = x.match(/^(.+?) \((.+)\)$/);
+    return m && LIMIT_EN[m[1]] ? `${LIMIT_EN[m[1]]} (${decEN(m[2])})` : x;
+  }).join(" and ");
   const P = [
     [/^(\d+) projets?$/, (m, n) => plural(n, "project")],
     [/^(\d+) couches? à colorer$/, (m, n) => `${plural(n, "layer")} to colour`],
@@ -1633,6 +1652,13 @@ try {
     [/^Feuille (\d+) × (\d+) mm\.$/, (m, a, b) => `Sheet ${a} × ${b} mm.`],
     [/^Rouleau : largeur de coupe (\d+) mm, longueur libre\. Feuille (\d+) × (\d+) mm : (.+)$/,
       (m, w, a, b, r) => `Roll: cutting width ${w} mm, free length. Sheet ${a} × ${b} mm: ${trAny(r)}`],
+    [/^Rouleau : largeur de coupe (\d+) mm, longueur (\d+) mm au plus\. Feuille (\d+) × (\d+) mm : (.+)$/,
+      (m, w, l, a, b, r) => `Roll: cutting width ${w} mm, length ${l} mm at most. Sheet ${a} × ${b} mm: ${trAny(r)}`],
+    [/^découpé en (\d+) morceaux$/, (m, n) => `cut into ${n} pieces`],
+    [/^morceaux trop petits pour un recouvrement de ([\d,]+) mm ✗$/, (m, o) => `pieces too small for a ${decEN(o)} mm overlap ✗`],
+    [/^(\d+) morceaux de (\d+) × (\d+) mm \((\d+) × (\d+)\), limités par (.+)\.$/,
+      (m, n, a, b, r, c, by) => `${n} pieces of ${a} × ${b} mm (${r} × ${c}), limited by ${by.split(" et ").map(x => LIMIT_EN[x] || x).join(" and ")}.`],
+    [/^Morceau ([A-Z]\d+)$/, (m, l) => `Piece ${l}`],
     [/^Image entière \((\d+) × (\d+) px\)$/, (m, a, b) => `Whole image (${a} × ${b} px)`],
     [/^Recadré : (\d+) × (\d+) px sur (\d+) × (\d+)$/, (m, a, b, c, d) => `Cropped: ${a} × ${b} px of ${c} × ${d}`],
     [/^Réduire l'image à (\d+) × (\d+) px$/, (m, w, h) => `Reduce the image to ${w} × ${h} px`],
@@ -1691,14 +1717,20 @@ try {
     [/^Pochoir de contours : aucun détail clé trouvé( dans les zones peintes du masque)?\. Augmentez la sensibilité \(actuellement (\d+)\) ou réduisez la longueur mini d'un trait\.$/,
       (m, z, s) => `Outline stencil: no key detail found${z ? " in the painted mask areas" : ""}. Increase the sensitivity (currently ${s}) or reduce the minimum line length.`],
     // Engine warnings
-    [/^La feuille \((\d+) × (\d+) mm\) dépasse le tapis de (\S+) × (\S+) mm( \(en paysage\))? : (.+), choisissez un tapis plus grand ou découpez en plusieurs morceaux\.$/,
-      (m, a, b, c, d, l, f) => `The sheet (${a} × ${b} mm) exceeds the ${c} × ${d} mm mat${l ? " (landscape)" : ""}: ${f === "réduisez la bordure ou la taille du motif" ? "reduce the border or the design size" : "reduce the margin around the support, switch to “sheet inside the support”"}, choose a larger mat or cut it into several pieces.`],
+    [/^La feuille \((\d+) × (\d+) mm\) dépasse le tapis de (\S+) × (\S+) mm( \(en paysage\))? : (.+), choisissez un tapis plus grand ou découpez-la en morceaux assemblés \(section Matériau & découpe\)\.$/,
+      (m, a, b, c, d, l, f) => `The sheet (${a} × ${b} mm) exceeds the ${c} × ${d} mm mat${l ? " (landscape)" : ""}: ${f === "réduisez la bordure ou la taille du motif" ? "reduce the border or the design size" : "reduce the margin around the support, switch to “sheet inside the support”"}, choose a larger mat or cut it into assembled pieces (Material & cutting section).`],
+    [/^Le pochoir \((\d+) × (\d+) mm\) est plus grand que (.+?) : chaque couche sera découpée en (\d+) morceaux \((\d+) × (\d+)\) de (\d+) × (\d+) mm, qui se recouvrent de ([\d,]+) mm\.$/,
+      (m, a, b, by, n, r, c, pw, ph, o) => `The stencil (${a} × ${b} mm) is larger than ${limitsEN(by)}: each layer will be cut into ${n} pieces (${r} × ${c}) of ${pw} × ${ph} mm, overlapping by ${decEN(o)} mm.`],
+    [/^Le pochoir \((\d+) × (\d+) mm\) est plus grand que (.+?) : les morceaux seraient trop petits pour se recouvrir de ([\d,]+) mm ; réduisez le recouvrement ou choisissez une feuille plus grande\.$/,
+      (m, a, b, by, o) => `The stencil (${a} × ${b} mm) is larger than ${limitsEN(by)}: the pieces would be too small to overlap by ${decEN(o)} mm; reduce the overlap or choose a larger sheet.`],
+    [/^La feuille \((\d+) × (\d+) mm\) est plus longue que la longueur de coupe maximale de la machine \((\d+) mm\) : découpez-la en morceaux assemblés \(section Matériau & découpe\)\.$/,
+      (m, a, b, l) => `The sheet (${a} × ${b} mm) is longer than the machine's longest cut (${l} mm): cut it into assembled pieces (Material & cutting section).`],
     [/^La feuille \((\d+) × (\d+) mm\) ne tient sur le tapis de (\S+) × (\S+) mm( \(en paysage\))? qu'en la tournant d'un quart de tour : passez le tapis en (portrait|paysage) \((section Machine de découpe)\)\.$/,
       (m, a, b, c, d, l, o) => `The sheet (${a} × ${b} mm) only fits on the ${c} × ${d} mm mat${l ? " (landscape)" : ""} when turned a quarter turn: switch the mat to ${o === "portrait" ? "portrait" : "landscape"} (Cutting machine section).`],
     [/^Le tapis de (\S+) × (\S+) mm( \(en paysage\))? est plus large que la largeur de coupe de la machine \((\d+) mm\) : il ne passera pas dans la machine\.$/,
       (m, a, b, l, w) => `The ${a} × ${b} mm mat${l ? " (landscape)" : ""} is wider than the machine's cutting width (${w} mm): it will not go through the machine.`],
-    [/^La feuille \((\d+) × (\d+) mm\) est plus large que la largeur de coupe de la machine \((\d+) mm\), même tournée : il faudra la découper en plusieurs morceaux\.$/,
-      (m, a, b, w) => `The sheet (${a} × ${b} mm) is wider than the machine's cutting width (${w} mm), even turned: it will have to be cut into several pieces.`],
+    [/^La feuille \((\d+) × (\d+) mm\) est plus large que la largeur de coupe de la machine \((\d+) mm\), même tournée : découpez-la en morceaux assemblés \(section Matériau & découpe\)\.$/,
+      (m, a, b, w) => `The sheet (${a} × ${b} mm) is wider than the machine's cutting width (${w} mm), even turned: cut it into assembled pieces (Material & cutting section).`],
     [/^La feuille fait (\d+) mm de large, plus que la largeur de coupe \((\d+) mm\) : faites-la passer tournée d'un quart de tour dans la machine\.$/,
       (m, a, w) => `The sheet is ${a} mm wide, more than the cutting width (${w} mm): feed it turned a quarter turn.`],
     [/^La feuille déborde du support \(bord (.+)\) : elle sera posée à cheval sur le bord ; les croix hors du support ne pourront pas y être tracées\.$/,

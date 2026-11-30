@@ -666,6 +666,10 @@
   .stockedge span { position: absolute; left: 0; bottom: 100%; margin-bottom: 2px; font-size: 10px; color: rgba(195,155,235,.95); white-space: nowrap; }
   .stockedge.over { border: 2px dashed #e0703a; }
   .stockedge.over span { color: #e0703a; }
+  /* pieces of a stencil cut in several pieces (their overlaps look darker) */
+  .piece { position: absolute; border: 1.5px dashed rgba(185,140,225,.95); background: rgba(185,140,225,.07); pointer-events: none; z-index: 5; }
+  .piece span { position: absolute; left: 3px; top: 2px; font-size: 10px; color: rgba(195,155,235,.95); }
+  body.no-stock .piece { display: none; }
   .calage table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
   .calage td, .calage th { padding: 2px 12px 2px 0; text-align: left; }
   .calage th { color: var(--muted); font-weight: 500; }
@@ -1532,7 +1536,8 @@
       <option value="custom">Autre machine</option>
       <option value="hand">Découpe manuelle (cutter)</option>
     </select>
-    <div id="rowMachineW" hidden><label class="row" id="machineWLabel">Largeur de coupe (mm) <input type="number" id="machine_max_mm" value="305" min="100" max="2000" step="1"></label></div>
+    <div id="rowMachineW" hidden><label class="row" id="machineWLabel">Largeur de coupe (mm) <input type="number" id="machine_max_mm" value="305" min="100" max="2000" step="1"></label>
+      <label class="row">Longueur de coupe maxi (mm) <input type="number" id="machine_max_len_mm" value="4876.8" min="0" max="20000" step="1"></label></div>
     <div class="nameform" hidden>
       <input type="text" maxlength="60" placeholder="Nom (ex. Cameo 4 atelier)" aria-label="Nom de la machine">
       <button type="button" class="ok">OK</button>
@@ -1660,6 +1665,17 @@
       </div>
       <p class="hint keep" id="stockHint"></p>
     </div>
+    </div>
+    <div class="subhead">Pochoir en plusieurs morceaux</div>
+    <div class="ogroup">
+      <label class="row sel">Pochoir trop grand
+        <select id="split_mode">
+          <option value="assembled">Morceaux assemblés</option>
+          <option value="none">Un seul morceau (avertir)</option>
+        </select>
+      </label>
+      <label class="row" id="rowSplitOverlap">Recouvrement des morceaux (mm) <input type="number" id="split_overlap_mm" value="12" min="0" max="50" step="1"></label>
+      <p class="hint keep" id="splitHint"></p>
     </div>
     <div class="subhead">Ponts</div>
     <div class="ogroup">
@@ -1973,7 +1989,8 @@ let SID = null, MATS = {}, LAST = null, VIEW = "preview", SEL = null, timer = nu
 
 const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "bridge_spacing_mm", "sheet_color"];
 const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_mm", "primer", "primer_color", "primer_inset_mm", "primer_lines",
-  "image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "margin_mm", "sheet_mode", "sheet_border_mm", "reg_dims", "machine_max_mm", "mat_w_mm", "mat_h_mm", "mat_orient", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
+  "image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "margin_mm", "sheet_mode", "sheet_border_mm", "reg_dims", "machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
+  "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
   "pre_invert", "pre_auto_levels", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_curve",
   "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg",
   "layer_colors", "layer_effects", "manual_bridges",
@@ -2018,15 +2035,21 @@ function syncPresetFromSize() {
 // Preset -> dimensions; "No mat" sends 0 × 0 (the engine then only checks the width).
 // ---------------- Cutting machine ----------------
 const MACHINES = { cameo4: 305, cameo5: 305, pro: 610 };
+const ROLL_MAX_MM = 4876.8;        // longest cut without a mat (roll): 16 ft on the Cameo machines
 // "hand": stencil cut with a craft knife, no machine: neither cutting width nor mat to respect
 function handCut() { return $("machine").value === "hand"; }
 function machineWidth(v) {         // cutting width of a list entry (★ included), or undefined ("custom", "hand")
   if (v.startsWith("user:")) { const m = (UP.machine || {})[v.slice(5)]; return m ? +m.machine_max_mm : undefined; }
   return MACHINES[v];
 }
+function machineLength(v) {        // longest cut without a mat of a list entry, or undefined ("custom", "hand", ★ saved without it)
+  if (v.startsWith("user:")) { const m = (UP.machine || {})[v.slice(5)]; return m && m.machine_max_len_mm !== undefined ? +m.machine_max_len_mm : undefined; }
+  return MACHINES[v] ? ROLL_MAX_MM : undefined;
+}
 function applyMachine() {
-  const w = machineWidth($("machine").value);
+  const w = machineWidth($("machine").value), l = machineLength($("machine").value);
   if (w) $("machine_max_mm").value = w;
+  if (l !== undefined) $("machine_max_len_mm").value = l;
   syncMat();
 }
 // Old setting without a machine choice: deduce it from the saved width
@@ -2072,7 +2095,7 @@ function syncSheetMode() {
     : "Le pochoir déborde du support ; calage sur les angles du support (équerres) ou croix dans la marge.";
 }
 function syncMat() {
-  syncStock();
+  syncStock(); syncSplit();
   const v = $("mat_preset").value, none = v === "none", mach = $("machine").value;
   const custom = mach === "custom" || mach.startsWith("user:");
   const mmax = val("machine_max_mm");
@@ -2096,11 +2119,13 @@ function syncMat() {
   // without a mat (roll): nothing to orient or to save
   $("mat_orient").hidden = $("cutMatBar").querySelector(".picons").hidden = none;
   if (none) $("cutMatBar").querySelector(".nameform").hidden = true;
-  const sr = sheetRectMM(), sw = sr.x1 - sr.x0, sh = sr.y1 - sr.y0;
+  const sr = sheetRectMM(), sw = sr.x1 - sr.x0, sh = sr.y1 - sr.y0, plan = piecePlan(sw, sh);
+  const pieces = inPieces(plan) ? `découpé en ${plan.rows * plan.cols} morceaux` : null;
   if (none) {
-    const ok = Math.min(sw, sh) <= mmax + 1e-6;
-    $("matHint").textContent = `Rouleau : largeur de coupe ${Math.round(mmax)} mm, longueur libre. Feuille ${Math.round(sw)} × ${Math.round(sh)} mm : ` +
-      (ok ? (sw <= mmax + 1e-6 ? "passe ✓" : "passe tournée d'un quart de tour") : "trop large ✗");
+    const len = val("machine_max_len_mm"), ok = Math.min(sw, sh) <= mmax + 1e-6 && !(len > 0 && Math.max(sw, sh) > len + 1e-6);
+    $("matHint").textContent = (len > 0 ? `Rouleau : largeur de coupe ${Math.round(mmax)} mm, longueur ${Math.round(len)} mm au plus. `
+      : `Rouleau : largeur de coupe ${Math.round(mmax)} mm, longueur libre. `) + `Feuille ${Math.round(sw)} × ${Math.round(sh)} mm : ` +
+      (ok ? (sw <= mmax + 1e-6 ? "passe ✓" : "passe tournée d'un quart de tour") : pieces || (Math.min(sw, sh) > mmax + 1e-6 ? "trop large ✗" : "trop longue ✗"));
     return;
   }
   const mat = cutMat();
@@ -2108,7 +2133,7 @@ function syncMat() {
   const fits = sw <= mat.w + 1e-6 && sh <= mat.h + 1e-6, rot = sh <= mat.w + 1e-6 && sw <= mat.h + 1e-6;
   $("matHint").textContent = (mat.pw > mmax + 1 ? `⚠ Tapis plus large que la machine (${Math.round(mmax)} mm). ` : "") +
     `Feuille ${Math.round(sw)} × ${Math.round(sh)} mm : ` +
-    (fits ? "tient sur le tapis ✓" : rot ? `tient avec le tapis en ${mat.land ? "portrait" : "paysage"}` : "dépasse du tapis ✗");
+    (fits ? "tient sur le tapis ✓" : rot ? `tient avec le tapis en ${mat.land ? "portrait" : "paysage"}` : pieces || "dépasse du tapis ✗");
 }
 function cutMat() {             // current mat (mm) or null ("No mat")
   const v = $("mat_preset").value;
@@ -2169,7 +2194,81 @@ function stockFit() {
   const st = stockSheet();
   if (!st) return null;
   const sr = sheetRectMM(), sw = sr.x1 - sr.x0, sh = sr.y1 - sr.y0;
-  return { st, sw, sh, fits: sw <= st.w + 1e-6 && sh <= st.h + 1e-6, rot: sh <= st.w + 1e-6 && sw <= st.h + 1e-6 };
+  return { st, sw, sh, fits: sw <= st.w + 1e-6 && sh <= st.h + 1e-6, rot: sh <= st.w + 1e-6 && sw <= st.h + 1e-6,
+           plan: piecePlan(sw, sh) };
+}
+// ---------------- Stencil in several pieces (same rules as pipeline.piece_limits / piece_plan) ----------------
+// Largest piece cut in one go, set by the material sheet, the mat, or the cutting width and longest
+// cut of the machine without a mat; a piece may be turned on the sheet and on the mat.
+const FIT_TOL = 0.05, PIECE_MIN = 20;
+function pieceLimits() {          // {a, b, ka, kb}: short / long side (mm, b may be Infinity) and what sets each; null = no limit
+  const lims = [], st = stockSheet(), mat = cutMat();
+  if (st) lims.push([Math.min(st.w, st.h), Math.max(st.w, st.h), "stock", "stock"]);
+  if (mat) lims.push([Math.min(mat.pw, mat.ph), Math.max(mat.pw, mat.ph), "mat", "mat"]);
+  else if (!handCut() && val("machine_max_mm") > 0) {
+    const w = val("machine_max_mm"), l = val("machine_max_len_mm") > 0 ? val("machine_max_len_mm") : Infinity;
+    lims.push([Math.min(w, l), Math.max(w, l), w <= l ? "width" : "length", w <= l ? "length" : "width"]);
+  }
+  if (!lims.length) return null;
+  const a = Math.min(...lims.map(l => l[0])), b = Math.min(...lims.map(l => l[1]));
+  return { a, b, ka: lims.find(l => l[0] === a)[2], kb: lims.find(l => l[1] === b)[3] };
+}
+// Stencil sheet sw × sh (mm) cut into rows × cols equal pieces overlapping by `ov` (included in
+// pw × ph); null = one piece (or "one piece" chosen); rows = 0: pieces too small for the overlap
+function piecePlan(sw, sh) {
+  if ($("split_mode").value !== "assembled") return null;
+  const lim = pieceLimits();
+  if (!lim) return null;
+  const { a, b, ka, kb } = lim;
+  if (Math.min(sw, sh) <= a + FIT_TOL && Math.max(sw, sh) <= b + FIT_TOL) return null;
+  const ov = clamp(val("split_overlap_mm") || 0, 0, 50);
+  const n = (len, u) => len <= u + FIT_TOL ? 1 : u - ov < PIECE_MIN ? 0 : Math.ceil((len - ov) / (u - ov) - 1e-9);
+  let best = null;
+  for (const [[pw, kw], [ph, kh]] of [[[a, ka], [b, kb]], [[b, kb], [a, ka]]]) {
+    const cols = n(sw, pw), rows = n(sh, ph);
+    if (!cols || !rows) continue;
+    const key = [cols * rows, (cols - 1) * sh + (rows - 1) * sw];
+    if (!best || key[0] < best.key[0] || (key[0] === best.key[0] && key[1] < best.key[1]))
+      best = { key, rows, cols, by: [...new Set([[kw, cols], [kh, rows]].filter(([, m]) => m > 1).map(([k]) => k))] };
+  }
+  if (!best) return { rows: 0, cols: 0, pw: 0, ph: 0, ov, by: [...new Set([ka, kb])] };
+  const { rows, cols } = best;
+  return { rows, cols, ov, by: best.by, pw: (sw + (cols - 1) * ov) / cols, ph: (sh + (rows - 1) * ov) / rows };
+}
+function sheetPlan() {            // plan of the current stencil sheet
+  const sr = sheetRectMM();
+  return piecePlan(sr.x1 - sr.x0, sr.y1 - sr.y0);
+}
+const inPieces = plan => !!(plan && plan.rows);
+// Outlines of the pieces (sheet laid at sr), labelled row letter + column number
+function piecesHTML(sr, box) {
+  const plan = piecePlan(sr.x1 - sr.x0, sr.y1 - sr.y0);
+  if (!inPieces(plan)) return "";
+  let html = "";
+  for (let r = 0; r < plan.rows; r++)
+    for (let c = 0; c < plan.cols; c++) {
+      const x = sr.x0 + c * (plan.pw - plan.ov), y = sr.y0 + r * (plan.ph - plan.ov), lab = String.fromCharCode(65 + r) + (c + 1);
+      html += `<div class="piece" title="Morceau ${lab}" style="${box(x, y, plan.pw, plan.ph)}"><span data-noi18n>${lab}</span></div>`;
+    }
+  return html;
+}
+// "Stencil in several pieces" hint: what the stencil is cut into, and what sets the piece size
+function syncSplit() {
+  const sr = sheetRectMM(), sw = sr.x1 - sr.x0, sh = sr.y1 - sr.y0, on = $("split_mode").value === "assembled";
+  $("rowSplitOverlap").hidden = !on;
+  const lim = pieceLimits(), plan = piecePlan(sw, sh), dims = `Pochoir ${Math.round(sw)} × ${Math.round(sh)} mm`;
+  let t;
+  if (!lim) t = "Découpe manuelle sans format de feuille : pas de limite de taille.";
+  else if (!plan) {
+    const one = Math.min(sw, sh) <= lim.a + FIT_TOL && Math.max(sw, sh) <= lim.b + FIT_TOL;
+    t = one ? `${dims} : un seul morceau ✓` : `${dims} : trop grand pour un seul morceau ✗`;
+  } else if (!plan.rows) t = `${dims} : morceaux trop petits pour un recouvrement de ${fmtMM(plan.ov)} ✗`;
+  else {
+    const names = { stock: "la feuille de matière", mat: "le tapis", width: "la largeur de coupe", length: "la longueur de coupe maxi" };
+    t = `${dims} : ${plan.rows * plan.cols} morceaux de ${Math.round(plan.pw)} × ${Math.round(plan.ph)} mm ` +
+      `(${plan.rows} × ${plan.cols}), limités par ${plan.by.map(k => names[k]).join(" et ")}.`;
+  }
+  $("splitHint").textContent = t;
 }
 function syncStock() {
   const none = $("stock_preset").value === "none";
@@ -2185,12 +2284,14 @@ function syncStock() {
   const mat = cutMat(), st = f.st;
   const tooBig = mat && !((st.w <= mat.w + 1e-6 && st.h <= mat.h + 1e-6) || (st.h <= mat.w + 1e-6 && st.w <= mat.h + 1e-6));
   $("stockHint").textContent = `Pochoir ${Math.round(f.sw)} × ${Math.round(f.sh)} mm : ` +
-    (f.fits ? "tient sur la feuille ✓" : f.rot ? `tient avec la feuille en ${st.w > st.h ? "portrait" : "paysage"}` : "dépasse de la feuille ✗") +
+    (f.fits ? "tient sur la feuille ✓" : f.rot ? `tient avec la feuille en ${st.w > st.h ? "portrait" : "paysage"}`
+      : inPieces(f.plan) ? `découpé en ${f.plan.rows * f.plan.cols} morceaux` : "dépasse de la feuille ✗") +
     (tooBig ? ". La feuille est plus grande que le tapis : recoupez-la." : "");
   updateWarnings();
 }
 function matParams(p) {           // "No mat": no mat check; cut by hand: no width check either
   if ($("mat_preset").value === "none" || handCut()) { p.mat_w_mm = 0; p.mat_h_mm = 0; }
+  if (!stockSheet()) { p.stock_w_mm = 0; p.stock_h_mm = 0; }   // material sheet not given
   if (handCut()) p.machine_max_mm = 0;
   return p;
 }
@@ -2370,11 +2471,12 @@ function supportFrame(st, tight = false, area = null) {
     if (!live) return;
     let html = sheetOverHTML(sr, L, box);
     if (mat) {
-      const over = sr.x1 - sr.x0 > mat.w + 1e-6 || sr.y1 - sr.y0 > mat.h + 1e-6;
+      const over = (sr.x1 - sr.x0 > mat.w + 1e-6 || sr.y1 - sr.y0 > mat.h + 1e-6) && !inPieces(piecePlan(sr.x1 - sr.x0, sr.y1 - sr.y0));
       html += `<div class="matedge${over ? " over" : ""}" title="${mat.label}" style="${box(sr.x0, sr.y0, mat.w, mat.h)};z-index:5">` +
         `<span>${mat.label}${over ? " — la feuille dépasse !" : ""}</span></div>`;
     }
     if (showStockAll()) html += stockEdgeHTML(sr, box);
+    html += piecesHTML(sr, box);
     if (SEL === null) html += frameRegSVG(w.px, w.py, k, w.W, w.H);
     live.innerHTML = html;
   };
@@ -2411,7 +2513,7 @@ function sheetOverHTML(sr, L, box) {
 function stockEdgeHTML(sr, box) {
   const f = stockFit();
   if (!f) return "";
-  const over = !f.fits;
+  const over = !f.fits && !inPieces(f.plan);   // in pieces: each one fits
   return `<div class="stockedge${over ? " over" : ""}" title="${f.st.label}" style="${box(sr.x0, sr.y0, f.st.w, f.st.h)}">` +
     `<span>${f.st.label}${over ? " — le pochoir dépasse !" : ""}</span></div>`;
 }
@@ -2512,7 +2614,8 @@ function stockWarnings() {
   const f = stockFit();
   if (!f) return [];
   const out = [], st = f.st, dims = `${Math.round(f.sw)} × ${Math.round(f.sh)} mm`;
-  if (!f.fits && f.rot)
+  if (!f.fits && f.plan) { /* cut in pieces: the engine's warning tells how */ }
+  else if (!f.fits && f.rot)
     out.push(`Le pochoir (${dims}) ne tient sur la feuille de matière ${st.name} qu'en la tournant : passez la feuille en ${st.w > st.h ? "portrait" : "paysage"} (section Matériau & découpe).`);
   else if (!f.fits)
     out.push(`Le pochoir (${dims}) dépasse de la feuille de matière ${st.name} : choisissez une feuille plus grande ou réduisez la feuille du pochoir (bordure, marge ou taille du motif).`);
@@ -2751,7 +2854,7 @@ function layoutEditor(st) {
   // Cutting mat (sheet laid in its top-left corner, as in Silhouette Studio) + sheet
   let sheet = "", mattop = "";
   if (mat) {
-    const sw = sr.x1 - sr.x0, sh = sr.y1 - sr.y0, over = sw > mat.w + 1e-6 || sh > mat.h + 1e-6;
+    const sw = sr.x1 - sr.x0, sh = sr.y1 - sr.y0, over = (sw > mat.w + 1e-6 || sh > mat.h + 1e-6) && !inPieces(piecePlan(sw, sh));
     const g = 25.4 * k;     // inch grid, like on Silhouette mats
     const box = `left:${ox + sr.x0 * k}px;top:${oy + sr.y0 * k}px;width:${mat.w * k}px;height:${mat.h * k}px`;
     sheet += `<div class="mat" style="${box};` +
@@ -2791,7 +2894,7 @@ function layoutEditor(st) {
     const sr = sheetRectMM(L);                       // the sheet follows the image while it is dragged
     sheetol.style.cssText = mmBox(sr.x0, sr.y0, sr.x1 - sr.x0, sr.y1 - sr.y0);
     const reg = regLayout(L);
-    overs.innerHTML = sheetOverHTML(sr, L, mmBox) + frameRegSVG(x => ox + x * k, y => oy + y * k, k, totW * k, totH * k) +
+    overs.innerHTML = sheetOverHTML(sr, L, mmBox) + piecesHTML(sr, mmBox) + frameRegSVG(x => ox + x * k, y => oy + y * k, k, totW * k, totH * k) +
       (sheetInside() && val("reg_dims") ? reg.pts.map(r => {
         const out = !(r.x >= 0 && r.x <= L.SW && r.y >= 0 && r.y <= L.SH);
         return `<div class="regmark${out ? " off" : ""}${r.bad ? " bad" : ""}" style="left:${ox + r.x * k}px;top:${oy + r.y * k}px" title="Croix ${r.coin}">` +
@@ -3061,7 +3164,7 @@ let DEFAULTS = null;   // interface state before the last settings are restored 
 function collectSettings(all) {
   const s = {};
   PARAMS.filter(k => all || !NOT_REMEMBERED.has(k)).forEach(k => s[k] = val(k));
-  ["material", "support_preset", "orientation", "align_margin_mm", "keep_ratio", "preview_sim", "preview_nobridges", "show_support", "show_mat", "mat_preset", "machine", "pdf_layers", "auto_calc", "show_stock", "show_reg", "stock_preset", "stock_orient", "stock_w_mm", "stock_h_mm"].forEach(k => s[k] = val(k));
+  ["material", "support_preset", "orientation", "align_margin_mm", "keep_ratio", "preview_sim", "preview_nobridges", "show_support", "show_mat", "mat_preset", "machine", "pdf_layers", "auto_calc", "show_stock", "show_reg", "stock_preset", "stock_orient"].forEach(k => s[k] = val(k));
   return s;
 }
 function rememberSettings() {
@@ -3324,11 +3427,14 @@ const TIPS = {
   reg_dims: "Affiche les cotes à la règle pour tracer les croix de calage sur le support (feuille posée dans le support).",
   pdf_layers: "Ajoute à l'export un PDF par pochoir, à imprimer à taille réelle pour le découper au cutter : en pages A4 à assembler (bande commune, traits d'assemblage), sur une seule page à la taille de la feuille (imprimeur, traceur, impression « poster » du lecteur PDF), ou les deux.",
   machine: "Machine de découpe : fixe la largeur de coupe et les tapis utilisables. Découpe manuelle : pochoir découpé à la main au cutter, sans largeur de coupe ni tapis à respecter.",
-  stock_preset: "Format de la feuille de matière dans laquelle le pochoir est découpé : sert uniquement à vérifier que le pochoir y tient en entier (il ne change pas le pochoir).",
+  stock_preset: "Format de la feuille de matière dans laquelle le pochoir est découpé : vérifie que le pochoir y tient ; sinon il est découpé en plusieurs morceaux (Pochoir en plusieurs morceaux).",
   stock_orient: "Portrait ou paysage : intervertit la largeur et la hauteur de la feuille de matière.",
   stock_w_mm: "Largeur de la feuille de matière, en mm.",
   stock_h_mm: "Hauteur de la feuille de matière, en mm.",
   machine_max_mm: "Largeur de coupe maximale de la machine, en mm (utile surtout sans tapis, matière en rouleau).",
+  machine_max_len_mm: "Longueur maximale que la machine découpe d'un seul tenant sans tapis (matière en rouleau), en mm : 16 pieds (4 877 mm) sur les Cameo. 0 = pas de limite.",
+  split_mode: "Pochoir plus grand que ce qui se découpe d'un coup (feuille de matière, tapis, largeur ou longueur de coupe). Morceaux assemblés : chaque couche est découpée en morceaux qui se recouvrent, à scotcher ensemble avant de peindre (le calage sur le support ne change pas). Un seul morceau : un avertissement seulement.",
+  split_overlap_mm: "Largeur de la bande commune à deux morceaux voisins, en mm : elle porte les mêmes ouvertures dans les deux, qu'on superpose pour les aligner. 0 = morceaux bord à bord.",
   mat_preset: "Tapis de découpe utilisé : vérifie que la feuille tient dessus et l'affiche dans la mise en page.",
   mat_w_mm: "Largeur du tapis, en mm (sens d'entrée dans la machine).",
   mat_h_mm: "Longueur du tapis, en mm.",
@@ -4050,7 +4156,7 @@ async function init() {
     kind: "machine", bar: "machBar", label: "Machine",
     selected: () => { const k = $("machine").value; return k.startsWith("user:") ? k.slice(5) : null; },
     select: n => { $("machine").value = "user:" + n; syncMat(); updateSummaries(); },
-    collect: () => ({ machine_max_mm: val("machine_max_mm") }),
+    collect: () => ({ machine_max_mm: val("machine_max_mm"), machine_max_len_mm: val("machine_max_len_mm") }),
     suggest: () => `Machine ${val("machine_max_mm")} mm`,
     afterDelete: () => { machineFromWidth(); syncMat(); },
   });
@@ -4065,7 +4171,7 @@ async function init() {
   STOCKBAR = makePresetBar({
     kind: "sheet", bar: "stockBar", label: "Format",
     selected: () => { const k = $("stock_preset").value; return k.startsWith("user:") ? k.slice(5) : null; },
-    select: n => { $("stock_preset").value = "user:" + n; syncStock(); updateSummaries(); },
+    select: n => { $("stock_preset").value = "user:" + n; syncMat(); updateSummaries(); schedule(); },
     collect: () => ({ stock_w_mm: val("stock_w_mm"), stock_h_mm: val("stock_h_mm") }),
     suggest: () => `Feuille ${val("stock_w_mm")} × ${val("stock_h_mm")}`,
     afterDelete: () => { $("stock_preset").value = "custom"; },
@@ -4229,8 +4335,16 @@ async function init() {
     if (VIEW === "layout" || showMatAll()) render(); schedule();
   });
   // editing the size of a ★ entry marks it as modified
-  $("machine_max_mm").addEventListener("input", () =>
-    MACHBAR.setDirty(machineWidth($("machine").value) !== val("machine_max_mm")));
+  const machineDirty = () => {
+    const v = $("machine").value, l = machineLength(v);
+    MACHBAR.setDirty(machineWidth(v) !== val("machine_max_mm") || (l !== undefined && l !== val("machine_max_len_mm")));
+  };
+  $("machine_max_mm").addEventListener("input", machineDirty);
+  // cutting limits and pieces: hints, outlines of the pieces, engine warnings
+  const cutChanged = () => { syncMat(); if (VIEW === "layout" || $("show_stock").checked) render(); schedule(); };
+  $("machine_max_len_mm").addEventListener("input", () => { machineDirty(); cutChanged(); });
+  $("split_mode").addEventListener("change", cutChanged);
+  $("split_overlap_mm").addEventListener("input", cutChanged);
   ["mat_w_mm", "mat_h_mm"].forEach(k => $(k).addEventListener("input", () => {
     const s = matSize($("mat_preset").value);
     CUTMATBAR.setDirty(!!s && (s[0] !== val("mat_w_mm") || s[1] !== val("mat_h_mm")));
@@ -4243,8 +4357,8 @@ async function init() {
     render(); rememberSettings();
     if ($("show_stock").checked && !stockSheet()) status("Choisissez le format de la feuille de matière (section Matériau & découpe)", true);
   });
-  // Material sheet: list, orientation, size typed in (only a check: the stencil is not changed)
-  const stockChanged = () => { syncStock(); updateSummaries(); if (VIEW === "layout" || $("show_stock").checked) render(); };
+  // Material sheet: list, orientation, size typed in (it may cut the stencil into pieces)
+  const stockChanged = () => { syncMat(); updateSummaries(); if (VIEW === "layout" || $("show_stock").checked) render(); schedule(); };
   $("stock_preset").addEventListener("change", () => { applyStockPreset(); STOCKBAR.setDirty(false); STOCKBAR.update(); stockChanged(); rememberSettings(); });
   $("stock_orient").addEventListener("change", () => {
     const w = val("stock_w_mm"), h = val("stock_h_mm"), land = $("stock_orient").value === "landscape";
@@ -4699,7 +4813,7 @@ function dropInfo() {
 // ("projet" key), with the original image and the mask. "Open a project" reads the zip back
 // (everything is restored) or only the .json (settings; the image is asked for next).
 const UI_EXTRA = ["layer_locks", "material", "support_preset", "orientation", "crop_ratio", "keep_ratio", "align_margin_mm",
-  "preview_sim", "show_support", "show_mat", "mat_preset", "machine", "pdf_layers", "show_stock", "show_reg", "stock_preset", "stock_orient", "stock_w_mm", "stock_h_mm"];
+  "preview_sim", "show_support", "show_mat", "mat_preset", "machine", "pdf_layers", "show_stock", "show_reg", "stock_preset", "stock_orient"];
 let PENDING_PROJECT = null;
 function uiState() {
   const values = {};

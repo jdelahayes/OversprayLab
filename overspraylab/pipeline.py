@@ -298,6 +298,14 @@ class Params:
     mat_w_mm: float = 304.8        # cutting mat (0 = no mat: only the width matters)
     mat_h_mm: float = 304.8
     mat_orient: str = "portrait"   # portrait = feed direction into the machine; landscape = mat turned a quarter turn
+    machine_max_len_mm: float = 4876.8  # longest cut without a mat (roll): 16 ft on the Cameo (0 = no limit)
+    stock_w_mm: float = 0.0        # material sheet the stencil is cut from (0 = not given)
+    stock_h_mm: float = 0.0
+    # Stencil larger than what can be cut in one piece (material sheet, mat, cutting width/length):
+    #   assembled = each layer cut into pieces overlapping by split_overlap_mm, taped together
+    #   none      = one piece, warning only
+    split_mode: str = "assembled"
+    split_overlap_mm: float = 12.0
     # Registration
     reg_corners: int = 4           # 0, 3 (keyed) or 4
     reg_shape: str = "croix"       # equerre | croix | rond
@@ -445,6 +453,10 @@ class Params:
         p.reg_corners = p.reg_corners if p.reg_corners in (0, 3, 4) else 4
         p.sheet_mode = p.sheet_mode if p.sheet_mode in ("around", "fit") else "fit"
         p.mat_orient = p.mat_orient if p.mat_orient in ("portrait", "landscape") else "portrait"
+        p.split_mode = p.split_mode if p.split_mode in ("assembled", "none") else "assembled"
+        p.split_overlap_mm = float(np.clip(p.split_overlap_mm, 0, 50))
+        p.machine_max_len_mm = max(0.0, p.machine_max_len_mm)
+        p.stock_w_mm, p.stock_h_mm = max(0.0, p.stock_w_mm), max(0.0, p.stock_h_mm)
         p.margin_mm = float(np.clip(p.margin_mm, 0, 200))
         p.sheet_border_mm = float(np.clip(p.sheet_border_mm, 3, 200))
         if not p.support_color.startswith("#") or len(p.support_color) != 7:
@@ -495,6 +507,103 @@ def sheet_rect(p: Params, vis_mm: tuple) -> tuple[float, float, float, float]:
     vx0, vy0, vx1, vy1 = vis_mm
     b = p.sheet_border_mm
     return (vx0 - b, vy0 - b, vx1 + b, vy1 + b)
+
+
+# Settings used only to check / plan the cut (resolve_layout): never by `build`, so that changing
+# them reuses the computed geometry (app.compute)
+CUT_KEYS = ("machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
+            "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm")
+PIECE_MIN_MM = 20.0   # a piece must exceed the overlap by this much (else: no plan)
+FIT_TOL_MM = 0.05     # rounding of the scale (0.01 %) and of the crop, nothing physical
+
+
+def piece_limits(p: Params) -> tuple[float, float, str, str] | None:
+    """Largest piece of stencil cut in one go: (short side, long side) in mm (the long side may be
+    inf) and what sets each, among "stock" (material sheet), "mat", "width" and "length" (cutting
+    width / longest cut of the machine without a mat). A piece may be turned on the material sheet
+    and on the mat. None: no limit (cut by hand and no sheet format).
+    Same rule as piecePlan in static/index.html."""
+    lims = []
+    if p.stock_w_mm > 0 and p.stock_h_mm > 0:
+        lims.append((min(p.stock_w_mm, p.stock_h_mm), max(p.stock_w_mm, p.stock_h_mm), "stock", "stock"))
+    if p.mat_w_mm > 0 and p.mat_h_mm > 0:
+        lims.append((min(p.mat_w_mm, p.mat_h_mm), max(p.mat_w_mm, p.mat_h_mm), "mat", "mat"))
+    elif p.machine_max_mm > 0:
+        w, ln = p.machine_max_mm, (p.machine_max_len_mm if p.machine_max_len_mm > 0 else math.inf)
+        lims.append((min(w, ln), max(w, ln), "width" if w <= ln else "length", "length" if w <= ln else "width"))
+    if not lims:
+        return None
+    a = min(lim[0] for lim in lims)
+    b = min(lim[1] for lim in lims)
+    return a, b, next(lim[2] for lim in lims if lim[0] == a), next(lim[3] for lim in lims if lim[1] == b)
+
+
+@dataclass
+class PiecePlan:
+    """Stencil sheet cut into rows × cols equal pieces that overlap by `overlap` mm (overlap
+    included in `piece_mm`). rows = cols = 0: pieces too small for the overlap."""
+    rows: int
+    cols: int
+    piece_mm: tuple       # (width, height) of a piece, sheet orientation
+    overlap: float
+    limit: tuple          # (short side, long side) of the largest piece
+    by: list              # what makes the cut necessary (see piece_limits)
+
+    @property
+    def count(self) -> int:
+        return self.rows * self.cols
+
+    def rects(self) -> list[tuple[str, float, float, float, float]]:
+        """(label, x0, y0, x1, y1) of each piece, sheet mm; label = row letter + column number."""
+        pw, ph = self.piece_mm
+        return [(f"{chr(65 + r)}{c + 1}", c * (pw - self.overlap), r * (ph - self.overlap),
+                 c * (pw - self.overlap) + pw, r * (ph - self.overlap) + ph)
+                for r in range(self.rows) for c in range(self.cols)]
+
+
+def piece_plan(p: Params, sheet_w: float, sheet_h: float) -> PiecePlan | None:
+    """How the stencil sheet is cut into pieces when it exceeds the largest piece (piece_limits):
+    the piece orientation needing the fewest pieces (then the shortest seams). None: the sheet is
+    cut in one piece (it fits, possibly turned), or nothing limits it.
+    Same rule as piecePlan in static/index.html."""
+    lim = piece_limits(p)
+    if lim is None:
+        return None
+    a, b, ka, kb = lim
+    if min(sheet_w, sheet_h) <= a + FIT_TOL_MM and max(sheet_w, sheet_h) <= b + FIT_TOL_MM:
+        return None
+    ov = p.split_overlap_mm
+
+    def n(length, u):
+        if length <= u + FIT_TOL_MM:
+            return 1
+        if u - ov < PIECE_MIN_MM:
+            return 0
+        return math.ceil((length - ov) / (u - ov) - 1e-9)
+
+    best = None
+    for (pw, kw), (ph, kh) in (((a, ka), (b, kb)), ((b, kb), (a, ka))):
+        cols, rows = n(sheet_w, pw), n(sheet_h, ph)
+        if not cols or not rows:
+            continue
+        key = (cols * rows, (cols - 1) * sheet_h + (rows - 1) * sheet_w)
+        if best is None or key < best[0]:
+            best = (key, rows, cols, [k for k, m in ((kw, cols), (kh, rows)) if m > 1])
+    if best is None:
+        return PiecePlan(0, 0, (0.0, 0.0), ov, (a, b), list(dict.fromkeys((ka, kb))))
+    _, rows, cols, by = best
+    return PiecePlan(rows, cols, ((sheet_w + (cols - 1) * ov) / cols, (sheet_h + (rows - 1) * ov) / rows),
+                     ov, (a, b), list(dict.fromkeys(by)))
+
+
+def _limit_text(p: Params, by: list) -> str:
+    """What limits a piece, for the warnings (French; translated by static/i18n.js)."""
+    g = lambda v: f"{v:g}".replace(".", ",")
+    names = {"stock": f"la feuille de matière ({g(p.stock_w_mm)} × {g(p.stock_h_mm)} mm)",
+             "mat": f"le tapis ({g(p.mat_w_mm)} × {g(p.mat_h_mm)} mm)",
+             "width": f"la largeur de coupe ({p.machine_max_mm:.0f} mm)",
+             "length": f"la longueur de coupe maximale ({p.machine_max_len_mm:.0f} mm)"}
+    return " et ".join(names[k] for k in by)
 
 
 def crop_rect(p: Params, img_shape) -> tuple[int, int, int, int]:
@@ -550,6 +659,19 @@ def resolve_layout(p: Params, img_shape) -> tuple[Layout, list[str]]:
         if out:
             warnings.append("La feuille déborde du support (bord " + ", ".join(out) + ") : elle sera posée "
                             "à cheval sur le bord ; les croix hors du support ne pourront pas y être tracées.")
+    # too large to be cut in one piece: cut into overlapping pieces (the overflow warnings below
+    # are then replaced by this one)
+    plan = piece_plan(p, sheet_w, sheet_h) if p.split_mode == "assembled" else None
+    if plan is not None:
+        dims = f"Le pochoir ({sheet_w:.0f} × {sheet_h:.0f} mm) est plus grand que {_limit_text(p, plan.by)}"
+        ov = f"{plan.overlap:g}".replace(".", ",")
+        if plan.count:
+            warnings.append(f"{dims} : chaque couche sera découpée en {plan.count} morceaux "
+                            f"({plan.rows} × {plan.cols}) de {plan.piece_mm[0]:.0f} × {plan.piece_mm[1]:.0f} mm, "
+                            f"qui se recouvrent de {ov} mm.")
+        else:
+            warnings.append(f"{dims} : les morceaux seraient trop petits pour se recouvrir de {ov} mm ; "
+                            f"réduisez le recouvrement ou choisissez une feuille plus grande.")
     if p.mat_w_mm > 0 and p.mat_h_mm > 0:
         land = p.mat_orient == "landscape"
         # physical dimensions (width = machine direction), then oriented as on the support
@@ -559,8 +681,8 @@ def resolve_layout(p: Params, img_shape) -> tuple[Layout, list[str]]:
         if p.mat_w_mm > p.machine_max_mm + 1:
             warnings.append(f"Le {mat} est plus large que la largeur de coupe de la machine "
                             f"({p.machine_max_mm:.0f} mm) : il ne passera pas dans la machine.")
-        tol = 0.05   # mm: rounding of the scale (0.01 %) and of the crop, nothing physical
-        if sheet_w <= mw + tol and sheet_h <= mh + tol:
+        tol = FIT_TOL_MM
+        if (sheet_w <= mw + tol and sheet_h <= mh + tol) or plan is not None:
             pass
         elif sheet_h <= mw + tol and sheet_w <= mh + tol:
             warnings.append(f"La feuille ({sheet_w:.0f} × {sheet_h:.0f} mm) ne tient sur le {mat} qu'en la "
@@ -570,12 +692,17 @@ def resolve_layout(p: Params, img_shape) -> tuple[Layout, list[str]]:
             fix = ("réduisez la marge autour du support, passez en « feuille dans le support »"
                    if p.sheet_mode == "around" else "réduisez la bordure ou la taille du motif")
             warnings.append(f"La feuille ({sheet_w:.0f} × {sheet_h:.0f} mm) dépasse le {mat} : {fix}, "
-                            f"choisissez un tapis plus grand ou découpez en plusieurs morceaux.")
-    elif p.machine_max_mm <= 0:            # cut by hand: no cutting width
+                            f"choisissez un tapis plus grand ou découpez-la en morceaux assemblés (section Matériau & découpe).")
+    elif p.machine_max_mm <= 0 or plan is not None:    # cut by hand (no cutting width), or in pieces
         pass
     elif min(sheet_w, sheet_h) > p.machine_max_mm:
         warnings.append(f"La feuille ({sheet_w:.0f} × {sheet_h:.0f} mm) est plus large que la largeur de coupe "
-                        f"de la machine ({p.machine_max_mm:.0f} mm), même tournée : il faudra la découper en plusieurs morceaux.")
+                        f"de la machine ({p.machine_max_mm:.0f} mm), même tournée : découpez-la en morceaux assemblés "
+                        f"(section Matériau & découpe).")
+    elif 0 < p.machine_max_len_mm < max(sheet_w, sheet_h):
+        warnings.append(f"La feuille ({sheet_w:.0f} × {sheet_h:.0f} mm) est plus longue que la longueur de coupe "
+                        f"maximale de la machine ({p.machine_max_len_mm:.0f} mm) : découpez-la en morceaux assemblés "
+                        f"(section Matériau & découpe).")
     elif sheet_w > p.machine_max_mm:
         warnings.append(f"La feuille fait {sheet_w:.0f} mm de large, plus que la largeur de coupe "
                         f"({p.machine_max_mm:.0f} mm) : faites-la passer tournée d'un quart de tour dans la machine.")
