@@ -679,7 +679,11 @@
      names of the pieces (A1, B1…) */
   body.no-stock .piece, body.no-stock .stockpiece, body.no-stock .seamov polyline.sheet, body.no-stock .seamov text { display: none; }
   /* "Seams" button: the seams and the edges along them (not while moving them) */
-  body.no-seams .lv:not(.seamdraw) .seamov polyline:not(.sheet) { display: none; }
+  body.no-seams .lv:not(.seamdraw) .seamov polyline:not(.sheet), body.no-seams .pseams { display: none; }
+  /* seams of every layer on the preview (no layer selected), in the colour of each layer */
+  .pseams { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 5; }
+  .pseams polyline { fill: none; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+  .pseams polyline.under { stroke: rgba(0,0,0,.55); stroke-width: 4px; }
   /* stencil cut into pieces, on the layer views: edges, names, registration holes, material that falls */
   .seamov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 5; }
   .seamov polyline { fill: none; stroke: #a21caf; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
@@ -1828,7 +1832,7 @@
         <button type="button" class="vt-opt" id="optReg" aria-pressed="true"
           title="Repères de calage (croix, équerres ou trous) et encoches du numéro de couche, dans toutes les vues">Repères</button>
         <button type="button" class="vt-opt" id="optSeams" aria-pressed="true" hidden
-          title="Jointures des morceaux et bords des morceaux le long des jointures, sur les vues des couches (les feuilles de matière ont le bouton Feuille)">Jointures</button>
+          title="Jointures des morceaux et bords des morceaux le long des jointures, sur les vues des couches (les feuilles de matière ont le bouton Feuille) ; en prévisualisation, les jointures de toutes les couches affichées, chacune dans la couleur de sa couche">Jointures</button>
         <input type="checkbox" id="show_stock" hidden>
         <input type="checkbox" id="show_reg" checked hidden>
         <input type="checkbox" id="show_seams" checked hidden>
@@ -2550,6 +2554,18 @@ function frameRegSVG(px, py, k, W, H) {
   if (!IMG) return "";
   return regSVG(regShapes(regLayout()).concat(pieceCrossShapes()), [-px(0) / k, -py(0) / k, W / k, H / k], 0, 0, `width:${W}px;height:${H}px`);
 }
+// No layer selected: the seams of every shown layer of the last computation (each layer has its own),
+// in the colour of the layer over a dark line, in support coordinates (mm)
+function previewSeamsSVG(px, py, k, W, H) {
+  if (!LAST || !LAST.sheet_rect_mm) return "";
+  const [ox, oy] = LAST.sheet_rect_mm, f = v => Math.round(v * 100) / 100;
+  const body = LAST.layers.filter(L => L.split && L.split.seams && !HIDDEN.has(L.index)).flatMap(L => L.split.seams.map(s => {
+    const p = s.pts.map(([x, y]) => `${f(ox + x)},${f(oy + y)}`).join(" ");
+    return `<polyline class="under" points="${p}"/><polyline style="stroke:${L.color}" points="${p}"/>`;
+  })).join("");
+  return body ? `<svg class="pseams" viewBox="${[-px(0) / k, -py(0) / k, W / k, H / k].map(f).join(" ")}" preserveAspectRatio="none" ` +
+    `style="width:${W}px;height:${H}px" aria-hidden="true">${body}</svg>` : "";
+}
 // Piece by piece: the registration crosses of the pieces of the last computation (the same for every
 // layer), in support coordinates (mm), as shapes for regSVG; [] otherwise
 function pieceCrossShapes() {
@@ -2632,7 +2648,7 @@ function supportFrame(st, tight = false, area = null) {
     // pieces left whole sheets: drawn by the layer view, and none for the pieces that are not cut
     const whole = split && split.whole && split.whole.length ? split.whole.concat(split.empty || []) : [];
     html += piecesHTML(sr, box, split ? split.pieces : null, whole);
-    if (SEL === null) html += frameRegSVG(w.px, w.py, k, w.W, w.H);
+    if (SEL === null) html += frameRegSVG(w.px, w.py, k, w.W, w.H) + previewSeamsSVG(w.px, w.py, k, w.W, w.H);
     live.innerHTML = html;
   };
   w.frame = fr;
