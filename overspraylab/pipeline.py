@@ -310,6 +310,8 @@ class Params:
     split_overlap_mm: float = 12.0
     split_margin_mm: float = 25.0  # "pieces": solid material past each seam (masks the neighbouring part)
     split_more: bool = False       # one more row or column of pieces: more room to move the seams
+    # points the seams of a layer must go through, moved by hand (JSON list, see split.parse_guides)
+    split_guides: str = ""
     # Registration
     reg_corners: int = 4           # 0, 3 (keyed) or 4
     reg_shape: str = "croix"       # equerre | croix | rond
@@ -517,7 +519,7 @@ def sheet_rect(p: Params, vis_mm: tuple) -> tuple[float, float, float, float]:
 # Settings used only to check / plan the cut (resolve_layout): never by `build`, so that changing
 # them reuses the computed geometry (app.compute)
 CUT_KEYS = ("machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
-            "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more")
+            "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_guides")
 PIECE_MIN_MM = 20.0   # a piece must exceed the overlap by this much (else: no plan)
 FIT_TOL_MM = 0.05     # rounding of the scale (0.01 %) and of the crop, nothing physical
 
@@ -3138,6 +3140,9 @@ class Result:
     support_px: tuple            # (width, height)
     img_off_px: tuple            # (x, y) of the image in the sheet
     sup_off_px: tuple = (0, 0)   # (x, y) of the support's top-left corner in the sheet (may be < 0)
+    # ((x0, y0, x1, y1) part of the source used, (width, height) of the source): set by app.compute,
+    # to place what is drawn on the source (seam guides); () in results saved before it existed
+    src_map: tuple = ()
     sheet_rect_mm: tuple = (0.0, 0.0, 0.0, 0.0)  # sheet in support coordinates (x0, y0, x1, y1)
     detect_sim: np.ndarray | None = None  # simulated render the key-detail search compared against
     lines_added: int = 0         # key-detail lines merged into the colour layers

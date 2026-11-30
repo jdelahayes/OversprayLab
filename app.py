@@ -741,6 +741,7 @@ def compute(sess, data):
         return jsonify(error=str(e)), 503
     # stencil cut into pieces: the seams of each layer (kept on the layer while its opening and the
     # plan stay the same), and the material that would fall once cut
+    res.src_map = src_map        # where the seam guides (drawn on the source) go on the sheet
     plan = splitmod.plan_of(res)
     crosses = {}
     if plan is not None:

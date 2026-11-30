@@ -121,6 +121,12 @@ layer and measured from the support's top-left corner (a table on the spraying s
 where no layer paints so that the pencil marks stay visible. A piece that paints nothing in a
 layer is not cut.
 
+In both modes the seams can be **moved by hand**: on a layer view, the **Seams** tool (J) lets you
+drag a seam, which then goes through the point where you drop it (within the room it has, so that
+no piece gets too large; a point beyond is moved to the edge of that room). The points follow the
+crop and the layout, like the manual bridges; Delete removes the selected one, **Automatic seams**
+those of the layer.
+
 ![Layout view with the cutting mat](docs/screenshots/layout.jpg)
 
 ### Preprocessing

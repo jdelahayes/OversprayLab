@@ -676,6 +676,16 @@
   .seamov .hole { fill: #fff; stroke: #15803d; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
   .seamov .lost { fill: rgba(225,29,72,.35); stroke: #e11d48; stroke-width: 2px; vector-effect: non-scaling-stroke; }
   .seamov polyline.seam { stroke-width: 2.5px; }
+  .seamov polyline.centre { display: none; }
+  .lv.seamdraw .seamov polyline.centre { display: inline; stroke-dasharray: 2 2; }
+  .lv.seamdraw .seamov polyline.seam, .lv.seamdraw .seamov polyline.centre { stroke-width: 3px; }
+  /* points the seams go through (seam tool) */
+  .sgov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 7; }
+  .sgov .sg { fill: #fff; stroke: #a21caf; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+  .sgov .sg.sel { fill: #a21caf; }
+  .sgov .sg-clipped { stroke: #ea580c; }
+  .sgov .sg-seam { stroke: #6b7280; stroke-dasharray: 3 2; }
+  .sgov .sg-pending, .sgov .sg-draft { opacity: .6; }
   .seamov polyline.margin { stroke-width: 1px; stroke-dasharray: 4 3; opacity: .75; }
   .seamov .cross { fill: rgba(255,255,255,.85); stroke: #15803d; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
   .seamov .cross.painted { stroke-dasharray: 3 2; }
@@ -1853,6 +1863,11 @@
       title="Ce pont n'appartient plus à aucune couche (aucune couche ne peint plus sa teinte) : le rattacher à la couche affichée">Rattacher à cette couche</button>
     <button type="button" class="vt-small" id="brDelete" hidden title="Supprimer le pont manuel sélectionné (Suppr)">Supprimer</button>
     <button type="button" class="vt-small" id="brClear" hidden title="Supprimer tous les ponts manuels de cette couche">Supprimer ceux de la couche</button>
+    <button type="button" class="vt-opt" id="sgTool" aria-pressed="false" hidden
+      title="Déplacer les jointures des morceaux de cette couche (J) : faites glisser une jointure, elle passera par le point où vous la lâchez (sans sortir de la place qu'elle a, pour qu'aucun morceau ne dépasse). Faites glisser un point pour le déplacer, cliquez dessus pour le sélectionner : Suppr l'efface.">Jointures</button>
+    <span class="hint" id="sgHint"></span>
+    <button type="button" class="vt-small" id="sgDelete" hidden title="Supprimer le point de passage sélectionné (Suppr) : la jointure se place d'elle-même à cet endroit">Supprimer le point</button>
+    <button type="button" class="vt-small" id="sgClear" hidden title="Supprimer tous les points de passage de cette couche : ses jointures sont de nouveau placées automatiquement">Jointures automatiques</button>
   </div>
   <div class="viewtools masktools" id="masktools" hidden>
     <div class="mrow">
@@ -1983,6 +1998,7 @@
     <input type="hidden" id="layer_colors" value="">
     <input type="hidden" id="layer_locks" value="">
     <input type="hidden" id="manual_bridges" value="">
+    <input type="hidden" id="split_guides" value="">
   </div>
   <div class="legend">
     <span><i style="background:#dcd3c3"></i>matière</span>
@@ -2005,7 +2021,7 @@ let SID = null, MATS = {}, LAST = null, VIEW = "preview", SEL = null, timer = nu
 const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "bridge_spacing_mm", "sheet_color"];
 const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_mm", "primer", "primer_color", "primer_inset_mm", "primer_lines",
   "image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "margin_mm", "sheet_mode", "sheet_border_mm", "reg_dims", "machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
-  "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
+  "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_guides", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
   "pre_invert", "pre_auto_levels", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_curve",
   "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg",
   "layer_colors", "layer_effects", "manual_bridges",
@@ -3184,7 +3200,7 @@ function makePresetBar(cfg) {
 
 // ---------------- Automatic memory of the last settings (browser) ----------------
 const LS_KEY = "overspraylab.derniers_reglages";
-const NOT_REMEMBERED = new Set(["image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "manual_bridges"]); // specific to each image
+const NOT_REMEMBERED = new Set(["image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "manual_bridges", "split_guides"]); // specific to each image
 let NO_REMEMBER = false;
 let DEFAULTS = null;   // interface state before the last settings are restored ("Default settings")
 function collectSettings(all) {
@@ -3218,7 +3234,7 @@ async function resetSettings() {
   $("material").value = d.material; applyMaterial(d.material); delete d.material;
   setVals(d);
   $("layer_colors").value = ""; $("layer_locks").value = ""; showPaletteChoice(""); PAL_LAST = "";
-  $("manual_bridges").value = "";
+  $("manual_bridges").value = ""; $("split_guides").value = "";
   // layer effects (and their stacking options) removed, whatever the captured state held
   $("layer_effects").value = ""; FXOPEN.clear(); renderFx(true);
   HIDDEN.clear();                                    // every layer shown again in the preview
@@ -4487,6 +4503,7 @@ async function init() {
   DOCK.init();
   setupZoom();
   setupManualBridges();
+  setupSeamGuides();
   $("reg_shape").addEventListener("change", () => { $("reg_size_mm").value = REG_DEFAULT[val("reg_shape")]; regHint(); schedule(); });
   $("reg_corners").addEventListener("change", regHint);
   ["reg_corners", "reg_shape", "reg_size_mm"].forEach(k => $(k).addEventListener("input", () => { if (editorFollowsLayout()) render(); }));
@@ -4823,6 +4840,7 @@ function setSession(j, name) {
   IMG = { w: j.width, h: j.height, src: j.original, name, gray: j.gray };
   CROP = { x: 0, y: 0, w: 1, h: 1 };
   $("manual_bridges").value = ""; BR.sel = null; BR.autoSeg = null; BR.draft = null;   // drawn on the former image
+  $("split_guides").value = ""; SG.sel = null; SG.draft = null;
   // paints chosen per layer / tone: they matched the tones of the former image (a project
   // opened puts its own back afterwards)
   $("layer_colors").value = ""; $("layer_locks").value = ""; showPaletteChoice(""); PAL_LAST = "";
@@ -5022,9 +5040,9 @@ async function applySettingsFile(file) {
     return;
   }
   if (SID) {
-    const manual = $("manual_bridges").value;   // drawn on the loaded image: kept, like its masks
+    const manual = $("manual_bridges").value, guides = $("split_guides").value;   // drawn on the loaded image: kept, like its masks
     applyProjectSettings(info);
-    $("manual_bridges").value = manual;
+    $("manual_bridges").value = manual; $("split_guides").value = guides;
     status("Réglages du projet appliqués à l'image chargée");
     render(); recommend(false); process();
   } else {
@@ -6994,7 +7012,7 @@ function setupZoom() {
     if (ZOOM.z <= 1 || !zoomTarget()) return;
     if (e.button === 0 && !space && e.target.closest(".splitgrip")) return;   // the comparison line is dragged
     // manual bridge tool: the left button draws (middle button or Space + drag still move the view)
-    const ok = e.button === 1 || (e.button === 0 && (space || (!editorView() && !bridgeTool())));
+    const ok = e.button === 1 || (e.button === 0 && (space || (!editorView() && !bridgeTool() && !seamTool())));
     if (!ok) return;
     pan = { x: e.clientX - ZOOM.tx, y: e.clientY - ZOOM.ty, id: e.pointerId };
     st.setPointerCapture(e.pointerId); st.classList.add("panning");
@@ -7150,7 +7168,7 @@ function render() {
   } else if (SEL !== null) {
     const L = LAST.layers[SEL];
     st.innerHTML = layerStack(L, `data-mm="${LAST.sheet_mm.join(",")}" data-at="sheet"`);
-    fitStage(); applyZoom(); renderManualBridges();
+    fitStage(); applyZoom(); renderManualBridges(); renderSeamGuides();
   } else if (VIEW === "reference") {
     const pre = SHOW_PRE && LAST.reference_pre;
     st.innerHTML = `<img src="${pre || LAST.reference}" alt="${pre ? "Image prétraitée" : "Image d'origine"} sur le support" data-mm="${LAST.support_mm.join(",")}" draggable="false">`;
@@ -7158,7 +7176,7 @@ function render() {
   } else {
     renderPreview(st);   // "preview" and "compare": layers composed in the browser
   }
-  renderToolbar(); renderBridgeTools();
+  renderToolbar(); renderBridgeTools(); renderSeamTools();
 
   const warns = [...(LAST.warnings || [])];   // the resolution warning is added by updateWarnings
   if (LAST.support_tone && lum(LAST.base) < 90 && LAST.layers.length)
@@ -7374,7 +7392,7 @@ function renderManualBridges() {
   if (!lv || SEL === null || !bridgeMap()) return;
   const L = LAST.layers[SEL];
   lv.querySelectorAll(".mbov").forEach(e => e.remove());
-  lv.classList.toggle("brdraw", bridgeTool());
+  lv.classList.toggle("brdraw", bridgeTool() || seamTool());
   const bw = Math.max(0.3, val("bridge_width_mm")), f = v => Math.round(v * 100) / 100;
   const line = (seg, cls, extra = "") => `<line class="${cls}" x1="${f(seg[0])}" y1="${f(seg[1])}" x2="${f(seg[2])}" y2="${f(seg[3])}"${extra}/>`;
   const sw = ` style="stroke-width:${f(bw)}px"`;
@@ -7434,6 +7452,7 @@ function renderBridgeTools() {
 }
 function setBridgeTool(on) {
   BR.on = on; BR.draft = null;
+  if (on && SG.on) setSeamTool(false);
   if (!on) { BR.sel = null; BR.autoSeg = null; document.querySelectorAll(".weakov g.near").forEach(g => g.classList.remove("near")); }
   renderManualBridges(); renderBridgeTools();
 }
@@ -7575,7 +7594,7 @@ function setupManualBridges() {
   };
   st.addEventListener("pointerup", end); st.addEventListener("pointercancel", end);
   // no native drag of the layer image while drawing (it would cancel the pointer: pointercancel)
-  st.addEventListener("dragstart", e => { if (bridgeTool()) e.preventDefault(); });
+  st.addEventListener("dragstart", e => { if (bridgeTool() || seamTool()) e.preventDefault(); });
   document.addEventListener("keydown", e => {
     if (SEL === null || !LAST || e.ctrlKey || e.metaKey || e.altKey) return;
     const a = document.activeElement;
@@ -7587,6 +7606,161 @@ function setupManualBridges() {
     else if ((e.key === "p" || e.key === "P") && !$("bridgetools").hidden) $("brTool").click();
     // K: "keep the automatic bridges" of the selected bridge (or of the next ones, nothing selected)
     else if ((e.key === "k" || e.key === "K") && !$("bridgetools").hidden && !$("brKeep").hidden) { e.preventDefault(); $("brKeep").click(); }
+  });
+}
+// ---------------- Seams moved by hand (layer view) ----------------
+// Field split_guides: JSON list [{id, layer, kind, ref, seam, pt: [u, v]}] (see split.parse_guides):
+// points a seam of a layer must go through, in fractions of the source image (they follow the crop
+// and the layout, and their layer, like the manual bridges). The server reports where it used each
+// one (layer.split.guides: [id, state, x, y] sheet mm; ok, clipped: moved to the edge of the room
+// the seam has, seam: no such seam any more). Tool on ("Seams", key J): drag a seam to move it
+// through the point where it is dropped; drag a point to move it; click it to select it (Delete).
+const SG = { on: false, sel: null, draft: null };
+function guideList() {
+  try { const a = JSON.parse($("split_guides").value || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+}
+function setGuideList(list) {
+  $("split_guides").value = list.length ? JSON.stringify(list) : "";
+  renderSeamGuides(); renderSeamTools(); schedule();
+}
+const seamTool = () => SG.on && SEL !== null && !!LAST && !!LAST.layers[SEL] && !!LAST.layers[SEL].split && !!bridgeMap();
+// points shown on a layer: those the server placed on it, and those drawn on it not computed yet
+function viewGuides(L) {
+  const placed = new Map(((L.split && L.split.guides) || []).map(g => [g[0], g]));
+  const anywhere = new Set(LAST.layers.flatMap(M => ((M.split && M.split.guides) || []).map(g => g[0])));
+  return guideList().filter(g => placed.has(g.id) || (!anywhere.has(g.id) && g.layer === L.index)).map(g => {
+    const s = placed.get(g.id);
+    return { g, state: s ? s[1] : "pending", at: s && s[1] !== "seam" ? [s[2], s[3]] : srcToMm(g.pt[0], g.pt[1]) };
+  });
+}
+function renderSeamGuides() {
+  const lv = $("stage").querySelector(".lv");
+  if (!lv || SEL === null || !LAST || !bridgeMap()) return;
+  const L = LAST.layers[SEL];
+  lv.querySelectorAll(".sgov").forEach(e => e.remove());
+  lv.classList.toggle("seamdraw", seamTool());
+  lv.classList.toggle("brdraw", bridgeTool() || seamTool());
+  if (!L || !L.split) return;
+  const f = v => Math.round(v * 100) / 100, [w, h] = LAST.sheet_mm, r = f(Math.max(2.5, Math.min(w, h) / 120));
+  const dot = (x, y, cls) => `<circle class="${cls}" cx="${f(x)}" cy="${f(y)}" r="${r}"/>`;
+  const body = viewGuides(L).filter(({ g }) => !(SG.draft && SG.draft.id === g.id))
+    .map(({ g, state, at }) => dot(at[0], at[1], `sg sg-${state}${SG.sel === g.id ? " sel" : ""}`)).join("")
+    + (SG.draft ? dot(SG.draft.x, SG.draft.y, "sg sg-draft") : "");
+  lv.insertAdjacentHTML("beforeend", `<svg class="sgov" viewBox="0 0 ${f(w)} ${f(h)}" preserveAspectRatio="none" aria-hidden="true">${body}</svg>`);
+}
+const SG_STATE = {
+  ok: "la jointure passe par ce point", pending: "en attente du calcul",
+  clipped: "ramené au bord de la place qu'a la jointure (un morceau dépasserait sinon)",
+  seam: "ignoré : cette jointure n'existe plus",
+};
+function renderSeamTools() {
+  const L = SEL !== null && LAST && LAST.layers[SEL], show = !!(L && L.split && bridgeMap());
+  $("sgTool").hidden = !show;
+  if (!show) { $("sgDelete").hidden = $("sgClear").hidden = true; $("sgHint").textContent = ""; return; }
+  const mine = viewGuides(L);
+  if (SG.sel && !mine.some(({ g }) => g.id === SG.sel)) SG.sel = null;
+  const sel = SG.sel && mine.find(({ g }) => g.id === SG.sel);
+  $("sgTool").setAttribute("aria-pressed", String(SG.on));
+  $("sgHint").textContent = sel ? `Point de passage sélectionné : ${SG_STATE[sel.state]}`
+    : SG.on ? "Faites glisser une jointure pour la déplacer : elle passera par le point où vous la lâchez. Cliquez sur un point pour le sélectionner."
+    : mine.length ? `${mine.length} point(s) de passage sur cette couche` : "";
+  $("sgDelete").hidden = !sel;
+  $("sgClear").hidden = !mine.length || !!sel;
+}
+function setSeamTool(on) {
+  SG.on = on; SG.draft = null;
+  if (!on) SG.sel = null;
+  if (on && BR.on) setBridgeTool(false);
+  renderManualBridges(); renderSeamGuides(); renderSeamTools();
+}
+const nextGuideId = list => "g" + (list.reduce((a, g) => Math.max(a, parseInt(String(g.id).slice(1)) || 0), 0) + 1);
+function deleteSelectedGuide() {
+  if (!SG.sel) return;
+  const id = SG.sel;
+  SG.sel = null;
+  setGuideList(guideList().filter(g => g.id !== id));
+  status("Point de passage supprimé : la jointure se place d'elle-même à cet endroit");
+}
+function setupSeamGuides() {
+  $("sgTool").onclick = () => setSeamTool(!SG.on);
+  $("sgDelete").onclick = deleteSelectedGuide;
+  $("sgClear").onclick = () => {
+    const L = LAST && SEL !== null && LAST.layers[SEL];
+    if (!L) return;
+    const gone = new Set(viewGuides(L).map(({ g }) => g.id));
+    SG.sel = null;
+    setGuideList(guideList().filter(g => !gone.has(g.id)));
+    status(`Jointures de la couche ${L.index} placées automatiquement`);
+  };
+  const st = $("stage");
+  const rect = () => st.querySelector(".lv").getBoundingClientRect();
+  const toMm = e => { const r = rect(); return [(e.clientX - r.left) / r.width * LAST.sheet_mm[0], (e.clientY - r.top) / r.height * LAST.sheet_mm[1]]; };
+  const tol = px => px * LAST.sheet_mm[0] / rect().width;
+  // point under the pointer (within 10 screen pixels), else the seam under it (within 12), or null
+  const hit = (x, y) => {
+    const L = LAST.layers[SEL];
+    let best = null, bd = Infinity;
+    for (const { g, at } of viewGuides(L)) {
+      const d = Math.hypot(x - at[0], y - at[1]);
+      if (d < bd) { bd = d; best = { id: g.id, seam: g.seam }; }
+    }
+    if (bd <= tol(10)) return best;
+    best = null; bd = Infinity;
+    for (const s of L.split.seams || []) {
+      for (let k = 1; k < s.pts.length; k++) {
+        const [x1, y1] = s.pts[k - 1], [x2, y2] = s.pts[k], dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy;
+        const t = l2 ? clamp(((x - x1) * dx + (y - y1) * dy) / l2, 0, 1) : 0;
+        const d = Math.hypot(x - x1 - t * dx, y - y1 - t * dy);
+        if (d < bd) { bd = d; best = { seam: s.id }; }
+      }
+    }
+    return bd <= tol(12) ? best : null;
+  };
+  let drag = null;
+  st.addEventListener("pointerdown", e => {
+    if (!seamTool() || e.button !== 0 || !e.target.closest(".lv")) return;
+    const [x, y] = toMm(e), h = hit(x, y);
+    e.preventDefault();
+    if (!h) { SG.sel = null; renderSeamGuides(); renderSeamTools(); return; }
+    drag = { id: e.pointerId, cx: e.clientX, cy: e.clientY, h };
+    e.target.closest(".lv").setPointerCapture(e.pointerId);
+  });
+  st.addEventListener("pointermove", e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const [x, y] = toMm(e);
+    SG.draft = { id: drag.h.id || null, x, y };
+    renderSeamGuides();
+  });
+  const end = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag, [x, y] = toMm(e);
+    drag = null; SG.draft = null;
+    if (e.type === "pointercancel" || Math.hypot(e.clientX - d.cx, e.clientY - d.cy) < 4) {
+      if (e.type !== "pointercancel") SG.sel = d.h.id || null;     // a click: selection
+      renderSeamGuides(); renderSeamTools(); return;
+    }
+    const L = LAST.layers[SEL], list = guideList(), r6 = v => Math.round(v * 1e6) / 1e6;
+    const pt = mmToSrc(x, y).map(r6);
+    let id = d.h.id;
+    if (id) list.forEach(g => { if (g.id === id) g.pt = pt; });
+    else {
+      id = nextGuideId(list);
+      list.push({ id, layer: L.index, ...layerRef(L), seam: d.h.seam, pt });
+    }
+    SG.sel = id;
+    setGuideList(list);
+    status(`Jointure de la couche ${L.index} déplacée`);
+  };
+  st.addEventListener("pointerup", end); st.addEventListener("pointercancel", end);
+  document.addEventListener("keydown", e => {
+    if (SEL === null || !LAST || e.ctrlKey || e.metaKey || e.altKey) return;
+    const a = document.activeElement;
+    if (a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+    if ((e.key === "Delete" || e.key === "Backspace") && SG.sel) { e.preventDefault(); deleteSelectedGuide(); }
+    else if (e.key === "Escape" && (SG.sel || SG.on)) {
+      if (SG.sel) { SG.sel = null; renderSeamGuides(); renderSeamTools(); } else setSeamTool(false);
+    }
+    else if ((e.key === "j" || e.key === "J") && !$("sgTool").hidden && !$("bridgetools").hidden) $("sgTool").click();
   });
 }
 // Parts held from one side only that found no room for a structural bridge ((x, y, radius) in
@@ -7601,7 +7775,8 @@ function seamSVG(sp) {
   return `<svg class="seamov" viewBox="0 0 ${f(w)} ${f(h)}" preserveAspectRatio="none" aria-hidden="true">` +
     sp.lost.map(a => `<polygon class="lost" points="${pts(a)}"/>`).join("") +
     sp.edges.map(e => `<polyline${sp.mode === "pieces" ? ' class="margin"' : ""} points="${pts(e)}"/>`).join("") +
-    (sp.seams || []).map(e => `<polyline class="seam" points="${pts(e)}"/>`).join("") +
+    // middle lines: the seams themselves piece by piece; assembled, shown while moving them
+    (sp.seams || []).map(s => `<polyline class="${sp.mode === "pieces" ? "seam" : "centre"}" points="${pts(s.pts)}"/>`).join("") +
     sp.holes.map(([x, y, r]) => `<circle class="hole" cx="${x}" cy="${y}" r="${r}"/>`).join("") +
     Object.values(sp.crosses || {}).flat().map(([x, y, painted]) => {
       const a = val("reg_size_mm") / 2, t = Math.max(1, Math.min(a * 2 / 5, 2.5)) / 2;

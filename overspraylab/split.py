@@ -23,13 +23,21 @@ is twice that margin. The seam itself is what divides the openings: it is search
 at the same places for every layer (piece_crosses), measured from the support. A piece of a layer
 that paints nothing (no opening on its side of the seams) is neither cut nor laid.
 
-The seams of a layer are kept on the layer (Layer.split) with the plan and the opening they were
-made for: changing only the cutting settings, or the manual bridges of another layer, does not
-search them again.
+Seams moved by hand (Params.split_guides): points a seam of a layer must go through, drawn on the
+layer view and stored, like the manual bridges, in fractions of the source image with what the layer
+paints (they follow the crop and the layout, and their layer when layers are added or removed). The
+search is forced through each point, kept inside the corridor of the seam (a piece never exceeds
+the largest piece): a point beyond it is moved to its edge ("clipped").
+
+The seams of a layer are kept on the layer (Layer.split) with the plan, the opening and the guides
+they were made for: changing only the cutting settings, the manual bridges or the guides of another
+layer, does not search them again.
 """
 from __future__ import annotations
 
+import json
 import math
+import re
 from dataclasses import dataclass
 
 import cv2
@@ -38,7 +46,7 @@ import numpy as np
 from . import pipeline as pl
 from .cancel import check_cancel
 
-SPLIT_FORMAT = 2        # LayerSplit made by an older version (different fields): made again
+SPLIT_FORMAT = 3        # LayerSplit made by an older version (different fields): made again
 CELL_MM = 0.5           # grid of the seam search
 CORRIDOR_MAX_MM = 60.0  # a seam moves at most this far from its place in the plan
 DIAG_COST = 0.02        # a seam step sideways (keeps straight seams where nothing is in the way)
@@ -53,6 +61,9 @@ HOLE_D_MM = 3.0         # registration holes, cut in both pieces where they over
 HOLE_END_MM = 8.0       # kept this far from the ends of a seam (and from the crossing seams)
 OPEN_COST = 6.0         # "pieces": the seam across an opening (painted in two passes)
 CROSS_GRID_MM = 1.0     # grid of the search for the crosses of each piece
+GUIDE_COST = 1e5        # a seam step away from a point it must go through
+_GUIDE_ID = re.compile(r"^g\d{1,6}$")
+_SEAM_ID = re.compile(r"^(h\d{1,2}|v\d{1,2}\.\d{1,2})$")
 
 
 @dataclass
@@ -93,6 +104,8 @@ class LayerSplit:
     mode: str = "assembled"    # "assembled" | "pieces" (Params.split_mode)
     empty: list = None         # "pieces": labels of the pieces that paint nothing in this layer
     crossings: int = 0         # "pieces": openings the seams cut through
+    guides: list = None        # points moved by hand: (id, state, x, y) sheet mm as used; state "ok",
+                               # "clipped" (moved to the edge of the corridor) or "seam" (no such seam)
     format: int = SPLIT_FORMAT
 
 
@@ -106,17 +119,80 @@ def plan_of(res) -> "pl.PiecePlan | None":
     return plan if plan is not None and plan.count > 1 else None
 
 
+def parse_guides(txt: str) -> list[dict]:
+    """Valid entries of a `split_guides` JSON text, in canonical form: {"id": "g1", "layer": 2,
+    "kind": "color", "ref": "#a0b0c0", "seam": "h0" | "v<row>.<col>", "pt": [u, v]} (point in
+    fractions of the source image; layer, kind and ref as for the manual bridges)."""
+    try:
+        data = json.loads(txt) if txt else []
+    except ValueError:
+        return []
+    out, seen = [], set()
+    for g in data if isinstance(data, list) else []:
+        if not isinstance(g, dict):
+            continue
+        gid, kind, ref, seam = str(g.get("id", "")), g.get("kind"), str(g.get("ref") or ""), str(g.get("seam", ""))
+        if not _GUIDE_ID.match(gid) or gid in seen or kind not in pl.MANUAL_KINDS or not _SEAM_ID.match(seam):
+            continue
+        try:
+            layer = 0 if kind == "primer" else int(g.get("layer"))
+            pt = [float(v) for v in g.get("pt")]
+        except (TypeError, ValueError):
+            continue
+        if len(pt) != 2 or not all(math.isfinite(v) for v in pt):
+            continue
+        if kind == "outline":
+            ok = bool(re.match(r"^[A-Z]$", ref))
+        elif kind == "primer":
+            ok, ref = True, pl.PRIMER_REF
+        else:
+            ref = pl._hex(ref, "")
+            ok = bool(ref)
+        if not ok:
+            continue
+        seen.add(gid)
+        out.append({"id": gid, "layer": layer, "kind": kind, "ref": ref, "seam": seam,
+                    "pt": [round(float(np.clip(v, -2.0, 3.0)), 6) for v in pt]})
+    return out
+
+
+def _layer_ref(res, L) -> tuple | None:
+    """(kind, ref) of what a layer paints, as stored with a guide (see static/index.html layerRef)."""
+    if L.kind == "primer":
+        return "primer", pl.PRIMER_REF
+    if L.kind != "outline":
+        return ("color", res.prepared.palette[L.tone]) if L.tone is not None else None
+    return ("line", L.color) if L.sources else ("outline", L.group or "A")
+
+
+def layer_guides(res, L) -> list[tuple]:
+    """Guides of a layer: [(id, seam, x, y)] sheet mm. None without a source map (result saved
+    before it existed)."""
+    guides = parse_guides(getattr(res.params, "split_guides", ""))
+    if not guides or not getattr(res, "src_map", ()):
+        return []
+    refs = [(M.index, *r) for M in res.layers if (r := _layer_ref(res, M)) is not None]
+    mine = pl.assign_manual(guides, refs).get(L.index, [])
+    (sx0, sy0, sx1, sy1), (sw, sh) = res.src_map
+    X0, Y0 = res.img_off_px
+    H, W = res.prepared.labels.shape
+    fx, fy = W / max(1e-9, sx1 - sx0), H / max(1e-9, sy1 - sy0)
+    ppm = res.params.px_per_mm
+    return [(g["id"], g["seam"], (X0 + (g["pt"][0] * sw - sx0) * fx) / ppm, (Y0 + (g["pt"][1] * sh - sy0) * fy) / ppm)
+            for g in mine]
+
+
 def _shapes(res, L) -> list:
     return pl.registration_shapes(res, L.index)[0]
 
 
-def _key(res, plan, shapes) -> tuple:
+def _key(res, plan, shapes, guides=()) -> tuple:
     p = res.params
     marks = tuple((s["type"], tuple((round(x, 2), round(y, 2)) for x, y in s["pts"])) if s["type"] == "poly"
                   else (s["type"], round(s["cx"], 2), round(s["cy"], 2), round(s["r"], 2)) for s in shapes)
     return (SPLIT_FORMAT, p.split_mode, plan.rows, plan.cols, round(plan.overlap, 3), tuple(round(v, 3) for v in plan.piece_mm),
             tuple(round(v, 3) if math.isfinite(v) else -1 for v in plan.max_mm), p.px_per_mm,
-            round(p.min_strip_mm, 3), marks)
+            round(p.min_strip_mm, 3), marks, tuple((g, s, round(x, 2), round(y, 2)) for g, s, x, y in guides))
 
 
 def layer_split(res, L, plan=None) -> LayerSplit | None:
@@ -125,12 +201,13 @@ def layer_split(res, L, plan=None) -> LayerSplit | None:
     if plan is None:
         return None
     shapes = _shapes(res, L)
-    key = _key(res, plan, shapes)
+    guides = layer_guides(res, L)
+    key = _key(res, plan, shapes, guides)
     s = getattr(L, "split", None)
     if (isinstance(s, LayerSplit) and getattr(s, "format", 0) == SPLIT_FORMAT and s.key == key
             and s.src is L.opening):
         return s
-    L.split = _make(res, L, plan, key, shapes)
+    L.split = _make(res, L, plan, key, shapes, guides)
     return L.split
 
 
@@ -224,9 +301,34 @@ def _corridor(piece: float, limit: float, ov: float, cell: float) -> float:
     return max(0.0, c)
 
 
-def _search(e: np.ndarray, plan, W: float, H: float, cell: float, centre: bool = False) -> list:
+def _force(sub: np.ndarray, guides: list, i0: int, j0: int, cell: float, along_x: bool, states: list) -> np.ndarray:
+    """`sub` (steps along the seam x cells across, first cell (i0, j0)) with the seam forced
+    through each guide [(id, x, y)] (kept inside the corridor: "clipped" otherwise)."""
+    if not guides:
+        return sub
+    sub = sub.copy()
+    n, m = sub.shape
+    for gid, x, y in guides:
+        t, q = (x, y) if along_x else (y, x)
+        i, j = int(round(t / cell - 0.5)) - i0, int(round(q / cell - 0.5)) - j0
+        if not 0 <= i < n:
+            states.append((gid, "seam", x, y))
+            continue
+        jc = min(max(j, 0), m - 1)
+        sub[i] += GUIDE_COST
+        sub[i, jc] -= GUIDE_COST
+        u, v = (i + i0 + 0.5) * cell, (jc + j0 + 0.5) * cell
+        states.append((gid, "ok" if jc == j else "clipped", *((u, v) if along_x else (v, u))))
+    return sub
+
+
+def _search(e: np.ndarray, plan, W: float, H: float, cell: float, centre: bool = False,
+            guides: dict | None = None, states: list | None = None) -> list:
     """Seams of one layer on the edge cost `e` (cells): horizontal ones, then those of each row.
-    `centre`: `e` is the cost of the seam itself (pieces mode), not of the two edges."""
+    `centre`: `e` is the cost of the seam itself (pieces mode), not of the two edges. `guides`:
+    {seam id: [(id, x, y)]} points the seams go through; their states are added to `states`."""
+    guides = guides or {}
+    states = states if states is not None else []
     rows, cols, ov = plan.rows, plan.cols, plan.overlap
     h = ov / 2
     k = int(round(h / cell))
@@ -245,7 +347,8 @@ def _search(e: np.ndarray, plan, W: float, H: float, cell: float, centre: bool =
             y = (r + 1) * (ph - ov) + h
             j0 = max(k, int(math.floor((y - c) / cell)))
             j1 = max(j0, min(hc - 1 - k, int(math.ceil((y + c) / cell))))
-            path = _dp(C[:, j0:j1 + 1], y / cell - 0.5 - j0)
+            sub = _force(C[:, j0:j1 + 1], guides.get(f"h{r}", []), 0, j0, cell, True, states)
+            path = _dp(sub, y / cell - 0.5 - j0)
             pos = _smooth(((path + j0 + 0.5) * cell).astype(np.float32), sm)
             seams.append(Seam("h", r, -1, 0.5 * cell, cell, pos))
     hs = seams[:]
@@ -273,6 +376,7 @@ def _search(e: np.ndarray, plan, W: float, H: float, cell: float, centre: bool =
                     for xp in prev:
                         near |= np.abs(xs - xp) < h + BRICK_MM
                     sub[:band, near] += BRICK_COST
+                sub = _force(sub, guides.get(f"v{r}.{j}", []), i0, j0, cell, False, states)
                 path = _dp(sub, x / cell - 0.5 - j0)
                 pos = _smooth(((path + j0 + 0.5) * cell).astype(np.float32), sm)
                 s = Seam("v", r, j, (i0 + 0.5) * cell, cell, pos)
@@ -533,7 +637,7 @@ def piece_crosses(res, plan=None) -> dict:
     return out
 
 
-def _make(res, L, plan, key, shapes) -> LayerSplit:
+def _make(res, L, plan, key, shapes, guides=()) -> LayerSplit:
     p = res.params
     ppm = p.px_per_mm
     op = L.opening
@@ -564,7 +668,13 @@ def _make(res, L, plan, key, shapes) -> LayerSplit:
     e = e0
     best = None
     for _ in range(LOST_TRIES + 1):
-        sp = LayerSplit(**base, seams=_search(e, plan, W, H, cell, pieces), pieces=[], holes=[], lost=[])
+        by_seam = {}
+        for gid, seam, x, y in guides:
+            by_seam.setdefault(seam, []).append((gid, x, y))
+        states = []
+        sp = LayerSplit(**base, seams=_search(e, plan, W, H, cell, pieces, by_seam, states), pieces=[], holes=[], lost=[])
+        known = {g for g, *_ in states}
+        sp.guides = states + [(gid, "seam", x, y) for gid, _s, x, y in guides if gid not in known]
         lost = _lost(material, held0, sp, ppm)
         if best is None or sp.lost_mm2 < best[0]:
             best = (sp.lost_mm2, sp)
@@ -610,14 +720,15 @@ def split_json(sp: LayerSplit | None, crosses: dict | None = None) -> dict | Non
             step = max(1, int(round(2.0 / s.step)))                   # about 2 mm between points
             pts = np.concatenate([pts[::step], pts[-1:]])
             edges.append([[f(x), f(y)] for x, y in pts])
-    centres = []
-    if sp.mode == "pieces":             # the seams themselves divide the openings
-        for s in sp.seams:
-            pts = s.points()
-            step = max(1, int(round(2.0 / s.step)))
-            pts = np.concatenate([pts[::step], pts[-1:]])
-            centres.append([[f(x), f(y)] for x, y in pts])
+    centres = []                        # middle lines (pieces mode: they divide the openings)
+    for s in sp.seams:
+        pts = s.points()
+        step = max(1, int(round(2.0 / s.step)))
+        pts = np.concatenate([pts[::step], pts[-1:]])
+        centres.append({"id": f"h{s.row}" if s.axis == "h" else f"v{s.row}.{s.col}",
+                        "pts": [[f(x), f(y)] for x, y in pts]})
     return {"edges": edges, "mode": sp.mode, "seams": centres, "empty": list(sp.empty or []),
+            "guides": [[g, st, f(x), f(y)] for g, st, x, y in (sp.guides or [])],
             "crosses": {k: [[f(x), f(y), bool(t)] for x, y, t in v] for k, v in (crosses or {}).items()},
             "pieces": [[lab, f(x0), f(y0), f(x1), f(y1)] for lab, x0, y0, x1, y1 in sp.pieces],
             "holes": [[f(x), f(y), f(r)] for x, y, r in sp.holes],
