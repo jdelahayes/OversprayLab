@@ -753,6 +753,8 @@ try {
     "Morceau par morceau": "Piece by piece",
     "Marge pleine au-delà des jointures (mm)": "Solid margin past the seams (mm)",
     "Feuille entière sous les jointures": "Whole sheet under the seams",
+    "Jointures des morceaux et bords des morceaux le long des jointures, sur les vues des couches (les feuilles de matière ont le bouton Feuille)":
+      "Seams of the pieces and edges of the pieces along the seams, on the layer views (the material sheets have the Sheet button)",
     "Alignement horizontal": "Horizontal alignment", "Alignement vertical": "Vertical alignment",
     "Extérieur": "Outer", "Centre": "Centre", "Haut": "Top", "Bas": "Bottom",
     "Où chaque morceau est placé dans sa feuille de matière, en largeur. Extérieur : contre le bord de la feuille tourné vers l'extérieur du pochoir, ce qui laisse une seule chute en L (à gauche quand il n'y a qu'une colonne de morceaux). En feuille entière, c'est aussi de quel côté la feuille dépasse.":

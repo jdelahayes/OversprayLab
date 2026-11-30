@@ -677,6 +677,8 @@
   .stockpiece.over { outline: 2px dashed #e0703a; }
   /* "Sheet" button: also the whole material sheets of the pieces drawn on the layer views */
   body.no-stock .piece, body.no-stock .stockpiece, body.no-stock .seamov polyline.sheet { display: none; }
+  /* "Seams" button: the seams and the edges along them (not while moving them) */
+  body.no-seams .lv:not(.seamdraw) .seamov polyline:not(.sheet) { display: none; }
   /* stencil cut into pieces, on the layer views: edges, names, registration holes, material that falls */
   .seamov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 5; }
   .seamov polyline { fill: none; stroke: #a21caf; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
@@ -1824,8 +1826,11 @@
         <input type="checkbox" id="show_support" checked hidden>
         <button type="button" class="vt-opt" id="optReg" aria-pressed="true"
           title="Repères de calage (croix, équerres ou trous) et encoches du numéro de couche, dans toutes les vues">Repères</button>
+        <button type="button" class="vt-opt" id="optSeams" aria-pressed="true" hidden
+          title="Jointures des morceaux et bords des morceaux le long des jointures, sur les vues des couches (les feuilles de matière ont le bouton Feuille)">Jointures</button>
         <input type="checkbox" id="show_stock" hidden>
         <input type="checkbox" id="show_reg" checked hidden>
+        <input type="checkbox" id="show_seams" checked hidden>
         <input type="checkbox" id="show_mat" hidden>
       </span>
       <label class="vt-bg" title="Couleur du fond de la vue, autour de l'image et sous ses parties transparentes">Fond
@@ -2370,6 +2375,7 @@ function syncSplit() {
   $("rowSplitOverlap").hidden = mode !== "assembled";
   $("rowSplitMargin").hidden = $("rowSplitWhole").hidden = mode !== "pieces";
   $("rowSplitMore").hidden = mode === "none";
+  $("optSeams").hidden = mode === "none" || !inPieces(piecePlan(sw, sh));     // "Seams" button: only in pieces
   const lim = pieceLimits(), plan = piecePlan(sw, sh), dims = `Pochoir ${Math.round(sw)} × ${Math.round(sh)} mm`;
   // where each piece goes in its material sheet: only with a sheet format, the stencil in pieces
   $("rowSplitAlignX").hidden = $("rowSplitAlignY").hidden = mode === "none" || !stockSheet() || !inPieces(plan);
@@ -3303,7 +3309,7 @@ let DEFAULTS = null;   // interface state before the last settings are restored 
 function collectSettings(all) {
   const s = {};
   PARAMS.filter(k => all || !NOT_REMEMBERED.has(k)).forEach(k => s[k] = val(k));
-  ["material", "support_preset", "orientation", "align_margin_mm", "keep_ratio", "preview_sim", "preview_nobridges", "show_support", "show_mat", "mat_preset", "machine", "pdf_layers", "auto_calc", "show_stock", "show_reg", "stock_preset", "stock_orient"].forEach(k => s[k] = val(k));
+  ["material", "support_preset", "orientation", "align_margin_mm", "keep_ratio", "preview_sim", "preview_nobridges", "show_support", "show_mat", "mat_preset", "machine", "pdf_layers", "auto_calc", "show_stock", "show_reg", "show_seams", "stock_preset", "stock_orient"].forEach(k => s[k] = val(k));
   return s;
 }
 function rememberSettings() {
@@ -4554,13 +4560,14 @@ async function init() {
   };
   $("optPre").onclick = () => { SHOW_PRE = !SHOW_PRE; render(); };
   $("show_reg").addEventListener("change", () => { render(); rememberSettings(); });
+  $("show_seams").addEventListener("change", () => { document.body.classList.toggle("no-seams", !$("show_seams").checked); rememberSettings(); });
   const setViewBg = () => {                        // display preference, not part of the project
     if ($("viewBg").selectedIndex < 0) $("viewBg").value = "";
     if ($("viewBg").value) $("stage").dataset.bg = $("viewBg").value; else delete $("stage").dataset.bg;
   };
   $("viewBg").value = prefs().view_bg || ""; setViewBg();
   $("viewBg").addEventListener("change", () => { setViewBg(); savePref("view_bg", $("viewBg").value); });
-  [["optSupport", "show_support"], ["optMat", "show_mat"], ["optStock", "show_stock"], ["optReg", "show_reg"],
+  [["optSupport", "show_support"], ["optMat", "show_mat"], ["optStock", "show_stock"], ["optReg", "show_reg"], ["optSeams", "show_seams"],
    ["optSim", "preview_sim"], ["optNoBridges", "preview_nobridges"]].forEach(([b, c]) => $(b).onclick = () => {
     $(c).checked = !$(c).checked;
     $(b).setAttribute("aria-pressed", String($(c).checked));
@@ -4965,7 +4972,7 @@ function dropInfo() {
 // ("projet" key), with the original image and the mask. "Open a project" reads the zip back
 // (everything is restored) or only the .json (settings; the image is asked for next).
 const UI_EXTRA = ["layer_locks", "material", "support_preset", "orientation", "crop_ratio", "keep_ratio", "align_margin_mm",
-  "preview_sim", "show_support", "show_mat", "mat_preset", "machine", "pdf_layers", "show_stock", "show_reg", "stock_preset", "stock_orient"];
+  "preview_sim", "show_support", "show_mat", "mat_preset", "machine", "pdf_layers", "show_stock", "show_reg", "show_seams", "stock_preset", "stock_orient"];
 let PENDING_PROJECT = null;
 function uiState() {
   const values = {};
@@ -5250,7 +5257,7 @@ async function applyOpened(j, name) {
 // opened (null: never saved): as soon as the state differs, the current version is a new one (next
 // number), saved by the next snapshot or export. CALC_KEY = state of the last computation.
 let PROJ = { dir: null, snapshots: [], current: null, next: "v0" }, SNAP_KEY = null, CALC_KEY = null, SNAP_BUSY = false;
-const VIEW_ONLY = ["preview_sim", "show_support", "show_mat", "show_stock", "show_reg"];   // display options: not a change
+const VIEW_ONLY = ["preview_sim", "show_support", "show_mat", "show_stock", "show_reg", "show_seams"];   // display options: not a change
 function snapKey() {
   const s = historySnap();
   VIEW_ONLY.forEach(k => delete s.values[k]);
@@ -7176,10 +7183,12 @@ function renderToolbar() {
   $("optMat").setAttribute("aria-pressed", String($("show_mat").checked));
   $("optStock").setAttribute("aria-pressed", String($("show_stock").checked));
   $("optReg").setAttribute("aria-pressed", String($("show_reg").checked));
+  $("optSeams").setAttribute("aria-pressed", String($("show_seams").checked));
   $("optSim").setAttribute("aria-pressed", String($("preview_sim").checked));
   $("optNoBridges").setAttribute("aria-pressed", String($("preview_nobridges").checked));
   document.body.classList.toggle("no-reg", !$("show_reg").checked);
   document.body.classList.toggle("no-stock", !$("show_stock").checked);
+  document.body.classList.toggle("no-seams", !$("show_seams").checked);
   if (!LAST) return;
   // forget layers that no longer exist
   [...HIDDEN].forEach(i => { if (!LAST.layers.some(L => L.index === i)) HIDDEN.delete(i); });
