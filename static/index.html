@@ -675,6 +675,11 @@
   .seamov polyline { fill: none; stroke: #a21caf; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
   .seamov .hole { fill: #fff; stroke: #15803d; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
   .seamov .lost { fill: rgba(225,29,72,.35); stroke: #e11d48; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+  .seamov polyline.seam { stroke-width: 2.5px; }
+  .seamov polyline.margin { stroke-width: 1px; stroke-dasharray: 4 3; opacity: .75; }
+  .seamov .cross { fill: rgba(255,255,255,.85); stroke: #15803d; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+  .seamov .cross.painted { stroke-dasharray: 3 2; }
+  .seamov text.empty { fill: #9ca3af; }
   .seamov text { fill: #a21caf; font-weight: 700; text-anchor: middle; dominant-baseline: central;
     paint-order: stroke; stroke: #fff; stroke-width: 3px; vector-effect: non-scaling-stroke; }
   .calage table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -1678,10 +1683,12 @@
       <label class="row sel">Pochoir trop grand
         <select id="split_mode">
           <option value="assembled">Morceaux assemblés</option>
+          <option value="pieces">Morceau par morceau</option>
           <option value="none">Un seul morceau (avertir)</option>
         </select>
       </label>
       <label class="row" id="rowSplitOverlap">Recouvrement des morceaux (mm) <input type="number" id="split_overlap_mm" value="12" min="0" max="50" step="1"></label>
+      <label class="row" id="rowSplitMargin">Marge pleine au-delà des jointures (mm) <input type="number" id="split_margin_mm" value="25" min="5" max="100" step="1"></label>
       <div class="check" id="rowSplitMore"><input type="checkbox" id="split_more"><label for="split_more">Un morceau de plus</label></div>
       <p class="hint keep" id="splitHint"></p>
     </div>
@@ -1998,7 +2005,7 @@ let SID = null, MATS = {}, LAST = null, VIEW = "preview", SEL = null, timer = nu
 const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "bridge_spacing_mm", "sheet_color"];
 const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_mm", "primer", "primer_color", "primer_inset_mm", "primer_lines",
   "image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "margin_mm", "sheet_mode", "sheet_border_mm", "reg_dims", "machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
-  "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_more", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
+  "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
   "pre_invert", "pre_auto_levels", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_curve",
   "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg",
   "layer_colors", "layer_effects", "manual_bridges",
@@ -2223,13 +2230,15 @@ function pieceLimits() {          // {a, b, ka, kb}: short / long side (mm, b ma
 }
 // Stencil sheet sw × sh (mm) cut into rows × cols equal pieces overlapping by `ov` (included in
 // pw × ph); null = one piece (or "one piece" chosen); rows = 0: pieces too small for the overlap
+// (piece by piece: the strip two pieces share is their solid margin on both sides of the seam)
 function piecePlan(sw, sh) {
-  if ($("split_mode").value !== "assembled") return null;
+  const mode = $("split_mode").value;
+  if (mode === "none") return null;
   const lim = pieceLimits();
   if (!lim) return null;
   const { a, b, ka, kb } = lim;
   if (Math.min(sw, sh) <= a + FIT_TOL && Math.max(sw, sh) <= b + FIT_TOL) return null;
-  const ov = clamp(val("split_overlap_mm") || 0, 0, 50);
+  const ov = mode === "pieces" ? 2 * clamp(val("split_margin_mm") || 0, 5, 100) : clamp(val("split_overlap_mm") || 0, 0, 50);
   const n = (len, u) => len <= u + FIT_TOL ? 1 : u - ov < PIECE_MIN ? 0 : Math.ceil((len - ov) / (u - ov) - 1e-9);
   let best = null;
   for (const [[pw, kw], [ph, kh]] of [[[a, ka], [b, kb]], [[b, kb], [a, ka]]]) {
@@ -2267,15 +2276,18 @@ function piecesHTML(sr, box) {
 }
 // "Stencil in several pieces" hint: what the stencil is cut into, and what sets the piece size
 function syncSplit() {
-  const sr = sheetRectMM(), sw = sr.x1 - sr.x0, sh = sr.y1 - sr.y0, on = $("split_mode").value === "assembled";
-  $("rowSplitOverlap").hidden = $("rowSplitMore").hidden = !on;
+  const sr = sheetRectMM(), sw = sr.x1 - sr.x0, sh = sr.y1 - sr.y0, mode = $("split_mode").value;
+  $("rowSplitOverlap").hidden = mode !== "assembled";
+  $("rowSplitMargin").hidden = mode !== "pieces";
+  $("rowSplitMore").hidden = mode === "none";
   const lim = pieceLimits(), plan = piecePlan(sw, sh), dims = `Pochoir ${Math.round(sw)} × ${Math.round(sh)} mm`;
   let t;
   if (!lim) t = "Découpe manuelle sans format de feuille : pas de limite de taille.";
   else if (!plan) {
     const one = Math.min(sw, sh) <= lim.a + FIT_TOL && Math.max(sw, sh) <= lim.b + FIT_TOL;
     t = one ? `${dims} : un seul morceau ✓` : `${dims} : trop grand pour un seul morceau ✗`;
-  } else if (!plan.rows) t = `${dims} : morceaux trop petits pour un recouvrement de ${fmtMM(plan.ov)} ✗`;
+  } else if (!plan.rows) t = mode === "pieces" ? `${dims} : morceaux trop petits pour une marge pleine de ${fmtMM(plan.ov / 2)} ✗`
+    : `${dims} : morceaux trop petits pour un recouvrement de ${fmtMM(plan.ov)} ✗`;
   else {
     const names = { stock: "la feuille de matière", mat: "le tapis", width: "la largeur de coupe", length: "la longueur de coupe maxi" };
     t = `${dims} : ${plan.rows * plan.cols} morceaux de ${Math.round(plan.pw)} × ${Math.round(plan.ph)} mm ` +
@@ -3447,7 +3459,8 @@ const TIPS = {
   stock_h_mm: "Hauteur de la feuille de matière, en mm.",
   machine_max_mm: "Largeur de coupe maximale de la machine, en mm (utile surtout sans tapis, matière en rouleau).",
   machine_max_len_mm: "Longueur maximale que la machine découpe d'un seul tenant sans tapis (matière en rouleau), en mm : 16 pieds (4 877 mm) sur les Cameo. 0 = pas de limite.",
-  split_mode: "Pochoir plus grand que ce qui se découpe d'un coup (feuille de matière, tapis, largeur ou longueur de coupe). Morceaux assemblés : chaque couche est découpée en morceaux qui se recouvrent, à scotcher ensemble avant de peindre (le calage sur le support ne change pas). Un seul morceau : un avertissement seulement.",
+  split_mode: "Pochoir plus grand que ce qui se découpe d'un coup (feuille de matière, tapis, largeur ou longueur de coupe). Morceaux assemblés : chaque couche est découpée en morceaux qui se recouvrent, à scotcher ensemble avant de peindre (le calage sur le support ne change pas). Morceau par morceau : chaque couche est peinte en plusieurs fois, un morceau après l'autre, chacun calé par ses propres croix (très grands formats, matière rigide) ; un morceau qui ne peint rien n'est pas découpé. Un seul morceau : un avertissement seulement.",
+  split_margin_mm: "Morceau par morceau : largeur de matière pleine que chaque morceau garde au-delà de ses jointures, en mm. Elle masque la partie voisine pendant qu'on pulvérise ; plus large = moins de risque de brouillard sur le voisin, mais des morceaux plus nombreux.",
   split_overlap_mm: "Largeur de la bande commune à deux morceaux voisins, en mm : elle porte les mêmes ouvertures dans les deux, qu'on superpose pour les aligner. 0 = morceaux bord à bord.",
   split_more: "Une rangée ou une colonne de morceaux de plus (là où les morceaux sont le plus à l'étroit) : les jointures ont plus de place pour contourner les ouvertures, et moins de matière risque de tomber.",
   mat_preset: "Tapis de découpe utilisé : vérifie que la feuille tient dessus et l'affiche dans la mise en page.",
@@ -4361,6 +4374,7 @@ async function init() {
   $("split_mode").addEventListener("change", cutChanged);
   $("split_overlap_mm").addEventListener("input", cutChanged);
   $("split_more").addEventListener("change", cutChanged);
+  $("split_margin_mm").addEventListener("input", cutChanged);
   ["mat_w_mm", "mat_h_mm"].forEach(k => $(k).addEventListener("input", () => {
     const s = matSize($("mat_preset").value);
     CUTMATBAR.setDirty(!!s && (s[0] !== val("mat_w_mm") || s[1] !== val("mat_h_mm")));
@@ -7207,6 +7221,7 @@ function render() {
         ${LAST.bridges_paused ? `<span style="color:#d97706">Ponts automatiques en pause</span><br>` : ""}
         ${L.short_islands ? `<span style="color:#d97706">⚠ ${L.short_islands} îlot(s) sans place pour ${val("min_bridges")} ponts</span><br>` : ""}
         ${L.split && L.split.lost.length ? `<span style="color:#d97706">⚠ ${L.split.lost.length} partie(s) de matière tombent une fois découpée(s) en morceaux</span><br>` : ""}
+        ${L.split && L.split.empty && L.split.empty.length ? `<span>Morceaux non découpés (ne peignent rien) : ${L.split.empty.join(", ")}</span><br>` : ""}
         ${(n => n ? `<span style="color:#d97706">⚠ ${n} pont(s) manuel(s) ignoré(s) : extrémité hors de la matière ou de la feuille</span><br>` : "")(manualIgnored(L))}
       </div>
       ${layerStack(L)}
@@ -7577,15 +7592,23 @@ function setupManualBridges() {
 // Parts held from one side only that found no room for a structural bridge ((x, y, radius) in
 // sheet mm): circled on the support map, so that they can be found on the layer
 // Stencil cut into pieces (layer.split, sheet mm): edges of the pieces, their names, registration
-// holes and the material that falls once cut (to hold with a manual bridge)
+// holes and the material that falls once cut (to hold with a manual bridge). Piece by piece: the
+// seams (they divide the openings), the edges of the solid margins, the crosses of each piece
+// (dashed: where a layer paints) and the names of the pieces that paint nothing in grey
 function seamSVG(sp) {
   const f = v => Math.round(v * 100) / 100, [w, h] = LAST.sheet_mm, fs = f(Math.max(4, Math.min(w, h) / 22));
   const pts = a => a.map(([x, y]) => `${x},${y}`).join(" ");
   return `<svg class="seamov" viewBox="0 0 ${f(w)} ${f(h)}" preserveAspectRatio="none" aria-hidden="true">` +
     sp.lost.map(a => `<polygon class="lost" points="${pts(a)}"/>`).join("") +
-    sp.edges.map(e => `<polyline points="${pts(e)}"/>`).join("") +
+    sp.edges.map(e => `<polyline${sp.mode === "pieces" ? ' class="margin"' : ""} points="${pts(e)}"/>`).join("") +
+    (sp.seams || []).map(e => `<polyline class="seam" points="${pts(e)}"/>`).join("") +
     sp.holes.map(([x, y, r]) => `<circle class="hole" cx="${x}" cy="${y}" r="${r}"/>`).join("") +
-    sp.pieces.map(([l, x0, y0, x1, y1]) => `<text x="${f((x0 + x1) / 2)}" y="${f((y0 + y1) / 2)}" font-size="${fs}">${l}</text>`).join("") +
+    Object.values(sp.crosses || {}).flat().map(([x, y, painted]) => {
+      const a = val("reg_size_mm") / 2, t = Math.max(1, Math.min(a * 2 / 5, 2.5)) / 2;
+      const c = [[-t, -a], [t, -a], [t, -t], [a, -t], [a, t], [t, t], [t, a], [-t, a], [-t, t], [-a, t], [-a, -t], [-t, -t]];
+      return `<polygon class="cross${painted ? " painted" : ""}" points="${c.map(([u, v]) => `${f(x + u)},${f(y + v)}`).join(" ")}"/>`;
+    }).join("") +
+    sp.pieces.map(([l, x0, y0, x1, y1]) => `<text${(sp.empty || []).includes(l) ? ' class="empty"' : ""} x="${f((x0 + x1) / 2)}" y="${f((y0 + y1) / 2)}" font-size="${fs}">${l}</text>`).join("") +
     `</svg>`;
 }
 function weakSVG(pts) {

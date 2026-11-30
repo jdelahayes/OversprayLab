@@ -742,15 +742,25 @@ def compute(sess, data):
     # stencil cut into pieces: the seams of each layer (kept on the layer while its opening and the
     # plan stay the same), and the material that would fall once cut
     plan = splitmod.plan_of(res)
+    crosses = {}
     if plan is not None:
         pl.run_threads([(lambda L=L: splitmod.layer_split(res, L, plan)) for L in res.layers])
+        # piece by piece: the registration crosses of each piece, the same for every layer
+        crosses = splitmod.piece_crosses(res, plan)
         for L in res.layers:
+            name = ("Sous-couche" if L.kind == "primer"
+                    else f"Couche {L.index}" + (" (contours)" if L.kind == "outline" else ""))
             if L.split.lost:
-                name = ("Sous-couche" if L.kind == "primer"
-                        else f"Couche {L.index}" + (" (contours)" if L.kind == "outline" else ""))
                 warnings.append(f"{name} : {len(L.split.lost)} partie(s) de matière ne tiennent plus une fois le "
                                 f"pochoir découpé en morceaux (contour rouge sur la couche) : ajoutez un pont manuel "
                                 f"ou cochez « Un morceau de plus ».")
+            if L.split.crossings:
+                warnings.append(f"{name} : {L.split.crossings} ouverture(s) coupée(s) par une jointure, peintes en deux "
+                                f"fois : le raccord peut se voir. Cochez « Un morceau de plus » pour donner plus de "
+                                f"place aux jointures.")
+        if (n := [lab for lab, pts in crosses.items() if len(pts) < 2]):
+            warnings.append(f"Morceaux {', '.join(n)} : pas de place pour deux croix de calage (il faut de la matière "
+                            f"dans toutes les couches, sur le support) : agrandissez la marge pleine.")
     if p.stencil_style == "halftone":
         lim = pl.halftone_limits(p)
         if lim["narrow"]:
@@ -819,7 +829,7 @@ def compute(sess, data):
             "weak_points": [list(w) for w in getattr(L, "weak_points", ())],
             # stencil cut into pieces: edges of the pieces, their names, registration holes and the
             # material that falls (sheet mm), drawn by the browser
-            "split": splitmod.split_json(L.split) if plan is not None else None,
+            "split": splitmod.split_json(L.split, crosses) if plan is not None else None,
             "auto_bridges": [[round(v / p.px_per_mm, 2) for v in b[:4]]
                              for b in L.bridges[getattr(L, "manual_bridges", 0):]],
             # layer view without highlights + bridges and removed details as separate overlays

@@ -729,8 +729,12 @@ try {
     "Un morceau de plus": "One more piece",
     "Une rangée ou une colonne de morceaux de plus (là où les morceaux sont le plus à l'étroit) : les jointures ont plus de place pour contourner les ouvertures, et moins de matière risque de tomber.":
       "One more row or column of pieces (where the pieces are the most cramped): the seams have more room to go around the openings, and less material risks falling.",
-    "Pochoir plus grand que ce qui se découpe d'un coup (feuille de matière, tapis, largeur ou longueur de coupe). Morceaux assemblés : chaque couche est découpée en morceaux qui se recouvrent, à scotcher ensemble avant de peindre (le calage sur le support ne change pas). Un seul morceau : un avertissement seulement.":
-      "Stencil larger than what can be cut in one go (material sheet, mat, cutting width or length). Assembled pieces: each layer is cut into overlapping pieces, to tape together before spraying (registration on the support is unchanged). One piece: a warning only.",
+    "Pochoir plus grand que ce qui se découpe d'un coup (feuille de matière, tapis, largeur ou longueur de coupe). Morceaux assemblés : chaque couche est découpée en morceaux qui se recouvrent, à scotcher ensemble avant de peindre (le calage sur le support ne change pas). Morceau par morceau : chaque couche est peinte en plusieurs fois, un morceau après l'autre, chacun calé par ses propres croix (très grands formats, matière rigide) ; un morceau qui ne peint rien n'est pas découpé. Un seul morceau : un avertissement seulement.":
+      "Stencil larger than what can be cut in one go (material sheet, mat, cutting width or length). Assembled pieces: each layer is cut into overlapping pieces, to tape together before spraying (registration on the support is unchanged). Piece by piece: each layer is sprayed in several passes, one piece after the other, each registered by its own crosses (very large formats, rigid material); a piece that paints nothing is not cut. One piece: a warning only.",
+    "Morceau par morceau": "Piece by piece",
+    "Marge pleine au-delà des jointures (mm)": "Solid margin past the seams (mm)",
+    "Morceau par morceau : largeur de matière pleine que chaque morceau garde au-delà de ses jointures, en mm. Elle masque la partie voisine pendant qu'on pulvérise ; plus large = moins de risque de brouillard sur le voisin, mais des morceaux plus nombreux.":
+      "Piece by piece: width of solid material each piece keeps past its seams, in mm. It masks the neighbouring part while spraying; wider = less overspray on the neighbour, but more pieces.",
     "Largeur de la bande commune à deux morceaux voisins, en mm : elle porte les mêmes ouvertures dans les deux, qu'on superpose pour les aligner. 0 = morceaux bord à bord.":
       "Width of the strip shared by two neighbouring pieces, in mm: it carries the same openings in both, laid over each other to line them up. 0 = pieces edge to edge.",
     "Découpe manuelle sans format de feuille : pas de limite de taille.": "Hand cutting without a sheet format: no size limit.",
@@ -1662,6 +1666,8 @@ try {
       (m, w, l, a, b, r) => `Roll: cutting width ${w} mm, length ${l} mm at most. Sheet ${a} × ${b} mm: ${trAny(r)}`],
     [/^découpé en (\d+) morceaux$/, (m, n) => `cut into ${n} pieces`],
     [/^morceaux trop petits pour un recouvrement de ([\d,]+) mm ✗$/, (m, o) => `pieces too small for a ${decEN(o)} mm overlap ✗`],
+    [/^morceaux trop petits pour une marge pleine de ([\d,]+) mm ✗$/, (m, o) => `pieces too small for a ${decEN(o)} mm solid margin ✗`],
+    [/^Morceaux non découpés \(ne peignent rien\) : (.+)$/, (m, l) => `Pieces not cut (they paint nothing): ${l}`],
     [/^(\d+) morceaux de (\d+) × (\d+) mm \((\d+) × (\d+)\), limités par (.+)\.$/,
       (m, n, a, b, r, c, by) => `${n} pieces of ${a} × ${b} mm (${r} × ${c}), limited by ${by.split(" et ").map(x => LIMIT_EN[x] || x).join(" and ")}.`],
     [/^Morceau ([A-Z]\d+)$/, (m, l) => `Piece ${l}`],
@@ -1727,6 +1733,14 @@ try {
       (m, a, b, c, d, l, f) => `The sheet (${a} × ${b} mm) exceeds the ${c} × ${d} mm mat${l ? " (landscape)" : ""}: ${f === "réduisez la bordure ou la taille du motif" ? "reduce the border or the design size" : "reduce the margin around the support, switch to “sheet inside the support”"}, choose a larger mat or cut it into assembled pieces (Material & cutting section).`],
     [/^Le pochoir \((\d+) × (\d+) mm\) est plus grand que (.+?) : chaque couche sera découpée en (\d+) morceaux \((\d+) × (\d+)\) de (\d+) × (\d+) mm, qui se recouvrent de ([\d,]+) mm\.$/,
       (m, a, b, by, n, r, c, pw, ph, o) => `The stencil (${a} × ${b} mm) is larger than ${limitsEN(by)}: each layer will be cut into ${n} pieces (${r} × ${c}) of ${pw} × ${ph} mm, overlapping by ${decEN(o)} mm.`],
+    [/^Le pochoir \((\d+) × (\d+) mm\) est plus grand que (.+?) : chaque couche sera peinte en (\d+) morceaux \((\d+) × (\d+)\) de (\d+) × (\d+) mm, posés l'un après l'autre, avec ([\d,]+) mm de matière pleine au-delà de chaque jointure\.$/,
+      (m, a, b, by, n, r, c, pw, ph, o) => `The stencil (${a} × ${b} mm) is larger than ${limitsEN(by)}: each layer will be sprayed in ${n} pieces (${r} × ${c}) of ${pw} × ${ph} mm, laid one after the other, with ${decEN(o)} mm of solid material past each seam.`],
+    [/^Le pochoir \((\d+) × (\d+) mm\) est plus grand que (.+?) : les morceaux seraient trop petits pour ([\d,]+) mm de matière pleine au-delà des jointures ; réduisez la marge ou choisissez une feuille plus grande\.$/,
+      (m, a, b, by, o) => `The stencil (${a} × ${b} mm) is larger than ${limitsEN(by)}: the pieces would be too small for ${decEN(o)} mm of solid material past the seams; reduce the margin or choose a larger sheet.`],
+    [/^(Couche (\d+)( \(contours\))?|Sous-couche) : (\d+) ouverture\(s\) coupée\(s\) par une jointure, peintes en deux fois : le raccord peut se voir\. Cochez « Un morceau de plus » pour donner plus de place aux jointures\.$/,
+      (m, name, k, c, n) => `${k ? `Layer ${k}${c ? " (outline)" : ""}` : "Primer"}: ${n} opening(s) cut by a seam, sprayed in two passes: the join may show. Tick “One more piece” to give the seams more room.`],
+    [/^Morceaux (.+) : pas de place pour deux croix de calage \(il faut de la matière dans toutes les couches, sur le support\) : agrandissez la marge pleine\.$/,
+      (m, l) => `Pieces ${l}: no room for two registration crosses (they need material in every layer, on the support): widen the solid margin.`],
     [/^Le pochoir \((\d+) × (\d+) mm\) est plus grand que (.+?) : les morceaux seraient trop petits pour se recouvrir de ([\d,]+) mm ; réduisez le recouvrement ou choisissez une feuille plus grande\.$/,
       (m, a, b, by, o) => `The stencil (${a} × ${b} mm) is larger than ${limitsEN(by)}: the pieces would be too small to overlap by ${decEN(o)} mm; reduce the overlap or choose a larger sheet.`],
     [/^La feuille \((\d+) × (\d+) mm\) est plus longue que la longueur de coupe maximale de la machine \((\d+) mm\) : découpez-la en morceaux assemblés \(section Matériau & découpe\)\.$/,

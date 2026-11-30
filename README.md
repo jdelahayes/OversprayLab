@@ -112,6 +112,15 @@ registration on the support does not change.
   one layer per piece; the spraying sheet adds an assembly page with the pieces of each layer and
   the number of material sheets needed.
 
+**Piece by piece** is the other way, for very large formats or rigid material: each layer is
+sprayed in several passes, one piece after the other. Every opening belongs to one piece; past its
+seams a piece stays solid for 25 mm (**solid margin**), which masks the neighbouring part while
+spraying. The seams keep away from the openings (an opening a seam cuts is painted in two passes,
+and reported). Each piece has two registration crosses of its own, at the same places for every
+layer and measured from the support's top-left corner (a table on the spraying sheet), preferably
+where no layer paints so that the pencil marks stay visible. A piece that paints nothing in a
+layer is not cut.
+
 ![Layout view with the cutting mat](docs/screenshots/layout.jpg)
 
 ### Preprocessing
@@ -244,7 +253,8 @@ difference (ΔE).
    By hand: print the layer PDFs at 100 %, check the 50 mm bar, assemble the A4 pages, fix the print
    on the material and cut out the grey areas with a craft knife.
    A stencil in pieces: cut each piece, then tape them together following the assembly page of the
-   spraying sheet (registration holes one over the other).
+   spraying sheet (registration holes one over the other). Piece by piece: pencil the crosses of
+   each piece from the table of the spraying sheet, then spray each layer one piece at a time.
 2. Fix the support; for stencils inside the support, pencil the registration crosses using the ruler
    measurements of the spraying sheet.
 3. Spray layer 1 (lightest), then 2, 3… aligning the marks each time; finish with the outline
@@ -272,7 +282,7 @@ layer effects, then held by merges and bridges before being vectorised into Béz
 ```
 overspraylab/
 ├── pipeline.py      image → layers → bridges → paths
-├── split.py         stencils cut into assembled pieces (seams, registration holes)
+├── split.py         stencils cut into pieces (seams, registration holes and crosses)
 ├── effects.py       layer effects
 ├── svg_export.py    SVG / Inkscape / zip export
 ├── pdf_sheet.py     spraying sheet (minimal PDF writer)

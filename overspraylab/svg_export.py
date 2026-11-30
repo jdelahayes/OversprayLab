@@ -96,6 +96,20 @@ _FR = {
     "Pieces to cut: {n}.": "Morceaux à découper : {n}.",
     "material that falls: add a manual bridge": "de la matière tombe : ajoutez un pont manuel",
     "Grey: cut out. Dotted line: box of the piece (not cut).": "Gris : à évider. Pointillé : cadre du morceau (non découpé).",
+    # piece by piece
+    "Pieces, one after the other": "Pose morceau par morceau",
+    "Each stencil is painted in {n} pieces ({rows} x {cols}), laid one after the other; past its seams each piece is solid for {m} mm, which masks its neighbours.":
+        "Chaque pochoir est peint en {n} morceaux ({rows} x {cols}), posés l'un après l'autre ; au-delà de ses jointures, chaque morceau est plein sur {m} mm, ce qui masque ses voisins.",
+    "Pencil the crosses of each piece on the support with the ruler (table below, from the support's top-left corner). For each layer, lay each piece with its cross windows on its crosses, spray, remove it, then go on with the next piece; cover the cross windows with tape before spraying.":
+        "Tracez au crayon les croix de chaque morceau sur le support, à la règle (tableau ci-dessous, depuis le coin haut-gauche du support). Pour chaque couche, posez chaque morceau en alignant ses fenêtres en croix sur ses croix, pulvérisez, retirez-le, puis passez au morceau suivant ; couvrez les fenêtres en croix de scotch avant de pulvériser.",
+    "Crosses marked * fall where a layer paints: draw them again with the ruler once painted over.":
+        "Les croix marquées * tombent là où une couche peint : retracez-les à la règle une fois recouvertes.",
+    "Piece names: row letter (A at the top), then column number (1 on the left). Each stencil has its own seams; a piece that paints nothing in a stencil is not cut.":
+        "Nom des morceaux : lettre de la rangée (A en haut), puis numéro de la colonne (1 à gauche). Chaque pochoir a ses propres jointures ; un morceau qui ne peint rien dans un pochoir n'est pas découpé.",
+    "Registration crosses of the pieces, from the support's top-left corner": "Croix de calage des morceaux, depuis le coin haut-gauche du support",
+    "Cross 1": "Croix 1", "Cross 2": "Croix 2", "no room": "pas de place",
+    "not cut (paint nothing): {labels}": "non découpés (ne peignent rien) : {labels}",
+    "openings cut by a seam: {n}": "ouvertures coupées par une jointure : {n}",
 }
 _CORNERS_EN = {"haut-gauche": "top-left", "haut-droite": "top-right", "bas-gauche": "bottom-left", "bas-droite": "bottom-right"}
 
@@ -670,9 +684,9 @@ def sheet_pdf(res: Result, name: str, cuts: dict | None = None) -> bytes:
     return pdf.output()
 
 
-def _assembly_view(res: Result, L, sp, max_px: int = 900) -> tuple[bytes, int, int]:
-    """JPEG of a stencil with the edges of its pieces, their names, the registration holes and
-    the material that falls."""
+def _assembly_view(res: Result, L, sp, max_px: int = 900, crosses: dict | None = None) -> tuple[bytes, int, int]:
+    """JPEG of a stencil with the edges of its pieces, their names (grey: not cut), the
+    registration holes or crosses and the material that falls."""
     ppm = res.params.px_per_mm
     img = layer_view(res, L, sheet_bgr=(236, 236, 236), bridges=False, lost=False, marks=True)
     k = min(1.0, max_px / max(img.shape[:2]))
@@ -682,17 +696,27 @@ def _assembly_view(res: Result, L, sp, max_px: int = 900) -> tuple[bytes, int, i
     s = ppm * k
     for a in (sp.lost_shapes or []):
         cv2.fillPoly(img, [np.round(a * s).astype(np.int32)], (60, 60, 225))
+    alone = sp.mode == "pieces"
     for seam in sp.seams:
+        if alone:                   # the seam divides the openings; the edges of the solid margins, thin
+            cv2.polylines(img, [np.round(seam.points() * s).astype(np.int32)], False, (160, 30, 150), 3, cv2.LINE_AA)
         for off in ((-sp.half, sp.half) if sp.half > 0 else (0.0,)):
-            cv2.polylines(img, [np.round(seam.points(off) * s).astype(np.int32)], False, (160, 30, 150), 2, cv2.LINE_AA)
+            cv2.polylines(img, [np.round(seam.points(off) * s).astype(np.int32)], False, (200, 150, 200) if alone
+                          else (160, 30, 150), 1 if alone else 2, cv2.LINE_AA)
     for x, y, r in sp.holes:
         cv2.circle(img, (round(x * s), round(y * s)), max(2, round(r * s)), (40, 140, 30), 2, cv2.LINE_AA)
+    for lab, pts in (crosses or {}).items():
+        for x, y, _painted in pts:
+            c = np.round(np.asarray(splitmod.cross_shape(x, y, res.params.reg_size_mm)["pts"]) * s).astype(np.int32)
+            cv2.polylines(img, [c], True, (40, 140, 30), 2, cv2.LINE_AA)
+    empty = set(sp.empty or [])
     for lab, x0, y0, x1, y1 in sp.pieces:
         cx, cy = (x0 + x1) / 2 * s, (y0 + y1) / 2 * s
         (tw, th), _ = cv2.getTextSize(lab, cv2.FONT_HERSHEY_SIMPLEX, 1.0, 2)
         org = (round(cx - tw / 2), round(cy + th / 2))
         cv2.putText(img, lab, org, cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 6, cv2.LINE_AA)
-        cv2.putText(img, lab, org, cv2.FONT_HERSHEY_SIMPLEX, 1.0, (160, 30, 150), 2, cv2.LINE_AA)
+        cv2.putText(img, lab, org, cv2.FONT_HERSHEY_SIMPLEX, 1.0, (170, 170, 170) if lab in empty else (160, 30, 150),
+                    2, cv2.LINE_AA)
     ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
     return jpg.tobytes(), img.shape[1], img.shape[0]
 
@@ -707,18 +731,32 @@ def _assembly_pages(pdf: Pdf, res: Result, cuts: dict | None = None) -> None:
     cuts = cuts if cuts is not None else piece_cuts(res)
     cuts = [cuts[L.index] for L, _ in splits]
     L0, R0 = 15.0, 195.0
+    p = res.params
+    alone = p.split_mode == "pieces"
+    crosses = splitmod.piece_crosses(res, plan)
     pdf.add_page()
     y = 20.0
-    pdf.text(L0, y, T("Assembly of the pieces"), 14, bold=True)
+    pdf.text(L0, y, T("Pieces, one after the other") if alone else T("Assembly of the pieces"), 14, bold=True)
     ov = _num(plan.overlap)
-    lines = [T("Each stencil is cut into {n} pieces ({rows} x {cols}) that overlap by {ov} mm.") if plan.overlap > 0
-             else T("Each stencil is cut into {n} pieces ({rows} x {cols}), laid edge to edge."),
-             T("Lay each piece over its neighbour so that the shared strips match (same openings) and the "
-               "registration holes are one over the other, then tape the seams on both sides: the tape also "
-               "covers the holes.") if plan.overlap > 0 else T("Butt the pieces edge to edge and tape the seams on the back."),
-             T("Piece names: row letter (A at the top), then column number (1 on the left). Each stencil has its own seams.")]
+    if alone:
+        lines = [T("Each stencil is painted in {n} pieces ({rows} x {cols}), laid one after the other; past its "
+                   "seams each piece is solid for {m} mm, which masks its neighbours."),
+                 T("Pencil the crosses of each piece on the support with the ruler (table below, from the support's "
+                   "top-left corner). For each layer, lay each piece with its cross windows on its crosses, spray, "
+                   "remove it, then go on with the next piece; cover the cross windows with tape before spraying."),
+                 T("Piece names: row letter (A at the top), then column number (1 on the left). Each stencil has its "
+                   "own seams; a piece that paints nothing in a stencil is not cut.")]
+        if any(t for pts in crosses.values() for *_xy, t in pts):
+            lines.insert(2, T("Crosses marked * fall where a layer paints: draw them again with the ruler once "
+                              "painted over."))
+    else:
+        lines = [T("Each stencil is cut into {n} pieces ({rows} x {cols}) that overlap by {ov} mm.") if plan.overlap > 0
+                 else T("Each stencil is cut into {n} pieces ({rows} x {cols}), laid edge to edge."),
+                 T("Lay each piece over its neighbour so that the shared strips match (same openings) and the "
+                   "registration holes are one over the other, then tape the seams on both sides: the tape also "
+                   "covers the holes.") if plan.overlap > 0 else T("Butt the pieces edge to edge and tape the seams on the back."),
+                 T("Piece names: row letter (A at the top), then column number (1 on the left). Each stencil has its own seams.")]
     need = splitmod.sheets_needed(res, cuts)
-    p = res.params
     if need:
         n, k = need
         lines.append((T("Material sheets needed: {n} of {w} x {h} mm (one piece per sheet).") if k == 1 else
@@ -727,11 +765,36 @@ def _assembly_pages(pdf: Pdf, res: Result, cuts: dict | None = None) -> None:
     else:
         lines.append(T("Pieces to cut: {n}.").format(n=sum(len(c) for c in cuts)))
     for i, text in enumerate(lines):
-        text = text.format(n=plan.count, rows=plan.rows, cols=plan.cols, ov=ov) if i == 0 else text
+        text = text.format(n=plan.count, rows=plan.rows, cols=plan.cols, ov=ov, m=_num(p.split_margin_mm)) if i == 0 else text
         for line in wrap(text, R0 - L0, 9.5):
             y += 5
             pdf.text(L0, y, line, 9.5, bold=(i == len(lines) - 1))
         y += 1.5
+    if alone:                       # the crosses of the pieces, measured from the support corner
+        ox, oy = res.sup_off_mm
+        y += 6
+        pdf.text(L0, y, T("Registration crosses of the pieces, from the support's top-left corner"), 11, bold=True)
+        y += 6
+        cols = [L0, L0 + 25, L0 + 95]
+        for x, head in zip(cols, (T("Piece"), T("Cross 1"), T("Cross 2"))):
+            pdf.text(x, y, head, 9, color="#555555")
+        y += 1.8
+        pdf.line(L0, y, R0, y)
+        for lab, pts in crosses.items():
+            if y > 280:
+                pdf.add_page()
+                y = 20.0
+            y += 5.5
+            pdf.text(cols[0], y, lab, 10, bold=True)
+            for k in range(2):
+                if k < len(pts):
+                    x, yy, painted = pts[k]
+                    txt = f"x {_mm(x - ox)}   y {_mm(yy - oy)}" + (" *" if painted else "")
+                    pdf.text(cols[1 + k], y, txt, 10, bold=True)
+                else:
+                    pdf.text(cols[1 + k], y, T("no room"), 9.5, color="#c0501e")
+        y += 3
+        pdf.line(L0, y, R0, y)
     # one view per stencil, two per row
     y += 6
     col_w, gap = 86.0, 8.0
@@ -751,11 +814,16 @@ def _assembly_pages(pdf: Pdf, res: Result, cuts: dict | None = None) -> None:
         title = f"{_name(L)} ({bgr_hex(L.color)})"
         pdf.rect(x, y - 3.2, 3.5, 3.5, fill=bgr_hex(L.color), stroke="#666666", line_w=0.2)
         pdf.text(x + 5, y, title, 9.5, bold=True)
-        jpg, pw, ph = _assembly_view(res, L, sp)
+        jpg, pw, ph = _assembly_view(res, L, sp, crosses=crosses)
         pdf.image(jpg, pw, ph, x, y + 2.5, vw, vh)
         pdf.rect(x, y + 2.5, vw, vh, stroke="#999999", line_w=0.2)
-        if sp.lost:
-            pdf.text(x, y + 2.5 + vh + 4.5, T("material that falls: add a manual bridge"), 8, color="#c0392b")
+        notes = [(T("material that falls: add a manual bridge"), "#c0392b")] if sp.lost else []
+        if sp.empty:
+            notes.append((T("not cut (paint nothing): {labels}").format(labels=", ".join(sp.empty)), "#666666"))
+        if sp.crossings:
+            notes.append((T("openings cut by a seam: {n}").format(n=sp.crossings), "#c0501e"))
+        if notes:
+            pdf.text(x, y + 2.5 + vh + 4.5, " · ".join(t for t, _c in notes), 7.5, color=notes[0][1])
 
 
 # ---------------------------------------------------------------- PDF of the layers (hand cutting)
@@ -1020,8 +1088,12 @@ def project_files(res: Result, material: dict | None, name: str = "stencil",
         ],
         "materiau": material,
         # stencil cut into pieces (None: one piece)
-        "morceaux": ({"rangees": plan.rows, "colonnes": plan.cols, "recouvrement_mm": plan.overlap,
-                      "format_morceau_mm": [round(v, 1) for v in plan.piece_mm]}
+        "morceaux": ({"mode": res.params.split_mode, "rangees": plan.rows, "colonnes": plan.cols,
+                      "recouvrement_mm": plan.overlap, "format_morceau_mm": [round(v, 1) for v in plan.piece_mm],
+                      # piece by piece: crosses of each piece from the support's top-left corner
+                      "croix_mm": {lab: [[round(x - res.sup_off_mm[0], 1), round(y - res.sup_off_mm[1], 1)]
+                                         for x, y, _t in pts]
+                                   for lab, pts in splitmod.piece_crosses(res, plan).items()} or None}
                      if (plan := splitmod.plan_of(res)) is not None else None),
         "parametres": res.params.__dict__,
     }

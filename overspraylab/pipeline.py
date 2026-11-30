@@ -303,9 +303,12 @@ class Params:
     stock_h_mm: float = 0.0
     # Stencil larger than what can be cut in one piece (material sheet, mat, cutting width/length):
     #   assembled = each layer cut into pieces overlapping by split_overlap_mm, taped together
+    #   pieces    = each layer painted piece by piece: every opening belongs to one piece, which goes
+    #               on in solid material split_margin_mm past its seams, with its own registration crosses
     #   none      = one piece, warning only
     split_mode: str = "assembled"
     split_overlap_mm: float = 12.0
+    split_margin_mm: float = 25.0  # "pieces": solid material past each seam (masks the neighbouring part)
     split_more: bool = False       # one more row or column of pieces: more room to move the seams
     # Registration
     reg_corners: int = 4           # 0, 3 (keyed) or 4
@@ -454,8 +457,9 @@ class Params:
         p.reg_corners = p.reg_corners if p.reg_corners in (0, 3, 4) else 4
         p.sheet_mode = p.sheet_mode if p.sheet_mode in ("around", "fit") else "fit"
         p.mat_orient = p.mat_orient if p.mat_orient in ("portrait", "landscape") else "portrait"
-        p.split_mode = p.split_mode if p.split_mode in ("assembled", "none") else "assembled"
+        p.split_mode = p.split_mode if p.split_mode in ("assembled", "pieces", "none") else "assembled"
         p.split_overlap_mm = float(np.clip(p.split_overlap_mm, 0, 50))
+        p.split_margin_mm = float(np.clip(p.split_margin_mm, 5, 100))
         p.machine_max_len_mm = max(0.0, p.machine_max_len_mm)
         p.stock_w_mm, p.stock_h_mm = max(0.0, p.stock_w_mm), max(0.0, p.stock_h_mm)
         p.margin_mm = float(np.clip(p.margin_mm, 0, 200))
@@ -513,9 +517,15 @@ def sheet_rect(p: Params, vis_mm: tuple) -> tuple[float, float, float, float]:
 # Settings used only to check / plan the cut (resolve_layout): never by `build`, so that changing
 # them reuses the computed geometry (app.compute)
 CUT_KEYS = ("machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
-            "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_more")
+            "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more")
 PIECE_MIN_MM = 20.0   # a piece must exceed the overlap by this much (else: no plan)
 FIT_TOL_MM = 0.05     # rounding of the scale (0.01 %) and of the crop, nothing physical
+
+
+def split_overlap(p: Params) -> float:
+    """Width of the strip two neighbouring pieces share (mm): the overlap of the assembled pieces, or
+    in the "pieces" mode the solid margin of each piece past the seam, on both sides of it."""
+    return 2 * p.split_margin_mm if p.split_mode == "pieces" else p.split_overlap_mm
 
 
 def piece_limits(p: Params) -> tuple[float, float, str, str] | None:
@@ -574,7 +584,7 @@ def piece_plan(p: Params, sheet_w: float, sheet_h: float) -> PiecePlan | None:
     a, b, ka, kb = lim
     if min(sheet_w, sheet_h) <= a + FIT_TOL_MM and max(sheet_w, sheet_h) <= b + FIT_TOL_MM:
         return None
-    ov = p.split_overlap_mm
+    ov = split_overlap(p)
 
     def n(length, u):
         if length <= u + FIT_TOL_MM:
@@ -670,16 +680,21 @@ def resolve_layout(p: Params, img_shape) -> tuple[Layout, list[str]]:
                             "à cheval sur le bord ; les croix hors du support ne pourront pas y être tracées.")
     # too large to be cut in one piece: cut into overlapping pieces (the overflow warnings below
     # are then replaced by this one)
-    plan = piece_plan(p, sheet_w, sheet_h) if p.split_mode == "assembled" else None
+    plan = piece_plan(p, sheet_w, sheet_h) if p.split_mode != "none" else None
     if plan is not None:
         dims = f"Le pochoir ({sheet_w:.0f} × {sheet_h:.0f} mm) est plus grand que {_limit_text(p, plan.by)}"
-        ov = f"{plan.overlap:g}".replace(".", ",")
-        if plan.count:
-            warnings.append(f"{dims} : chaque couche sera découpée en {plan.count} morceaux "
-                            f"({plan.rows} × {plan.cols}) de {plan.piece_mm[0]:.0f} × {plan.piece_mm[1]:.0f} mm, "
-                            f"qui se recouvrent de {ov} mm.")
+        g = lambda v: f"{v:g}".replace(".", ",")
+        size = f"{plan.count} morceaux ({plan.rows} × {plan.cols}) de {plan.piece_mm[0]:.0f} × {plan.piece_mm[1]:.0f} mm"
+        if plan.count and p.split_mode == "pieces":
+            warnings.append(f"{dims} : chaque couche sera peinte en {size}, posés l'un après l'autre, "
+                            f"avec {g(p.split_margin_mm)} mm de matière pleine au-delà de chaque jointure.")
+        elif plan.count:
+            warnings.append(f"{dims} : chaque couche sera découpée en {size}, qui se recouvrent de {g(plan.overlap)} mm.")
+        elif p.split_mode == "pieces":
+            warnings.append(f"{dims} : les morceaux seraient trop petits pour {g(p.split_margin_mm)} mm de matière "
+                            f"pleine au-delà des jointures ; réduisez la marge ou choisissez une feuille plus grande.")
         else:
-            warnings.append(f"{dims} : les morceaux seraient trop petits pour se recouvrir de {ov} mm ; "
+            warnings.append(f"{dims} : les morceaux seraient trop petits pour se recouvrir de {g(plan.overlap)} mm ; "
                             f"réduisez le recouvrement ou choisissez une feuille plus grande.")
     if p.mat_w_mm > 0 and p.mat_h_mm > 0:
         land = p.mat_orient == "landscape"

@@ -15,6 +15,14 @@ that no piece exceeds the largest piece. Material that no piece holds any more o
 across a seam) is searched, the seams are searched again away from it, and what still falls is
 reported (to be held with a manual bridge).
 
+Piece by piece (split_mode "pieces"): the pieces are laid and sprayed one after the other. Every
+opening belongs to one piece, the one on its side of the seam; past its seams a piece goes on in
+solid material for split_margin_mm (it masks the neighbouring part), so the strip two pieces share
+is twice that margin. The seam itself is what divides the openings: it is searched away from them
+(an opening it crosses is painted in two passes). Each piece has its own registration crosses,
+at the same places for every layer (piece_crosses), measured from the support. A piece of a layer
+that paints nothing (no opening on its side of the seams) is neither cut nor laid.
+
 The seams of a layer are kept on the layer (Layer.split) with the plan and the opening they were
 made for: changing only the cutting settings, or the manual bridges of another layer, does not
 search them again.
@@ -30,7 +38,7 @@ import numpy as np
 from . import pipeline as pl
 from .cancel import check_cancel
 
-SPLIT_FORMAT = 1        # LayerSplit made by an older version (different fields): made again
+SPLIT_FORMAT = 2        # LayerSplit made by an older version (different fields): made again
 CELL_MM = 0.5           # grid of the seam search
 CORRIDOR_MAX_MM = 60.0  # a seam moves at most this far from its place in the plan
 DIAG_COST = 0.02        # a seam step sideways (keeps straight seams where nothing is in the way)
@@ -43,6 +51,8 @@ LOST_MIN_MM2 = 2.0      # smaller bits are ignored (slivers along an edge)
 LOST_TRIES = 2
 HOLE_D_MM = 3.0         # registration holes, cut in both pieces where they overlap
 HOLE_END_MM = 8.0       # kept this far from the ends of a seam (and from the crossing seams)
+OPEN_COST = 6.0         # "pieces": the seam across an opening (painted in two passes)
+CROSS_GRID_MM = 1.0     # grid of the search for the crosses of each piece
 
 
 @dataclass
@@ -80,6 +90,9 @@ class LayerSplit:
     lost: list           # material no piece holds any more: (x, y, r), sheet mm
     lost_shapes: list = None   # outlines of that material ((N, 2) sheet mm), for the layer view
     lost_mm2: float = 0.0      # its area
+    mode: str = "assembled"    # "assembled" | "pieces" (Params.split_mode)
+    empty: list = None         # "pieces": labels of the pieces that paint nothing in this layer
+    crossings: int = 0         # "pieces": openings the seams cut through
     format: int = SPLIT_FORMAT
 
 
@@ -87,7 +100,7 @@ def plan_of(res) -> "pl.PiecePlan | None":
     """Plan of the pieces of a result, None when the stencil is cut in one piece (it fits, the
     "one piece" mode is chosen, or the pieces would be too small for the overlap)."""
     p = res.params
-    if getattr(p, "split_mode", "none") != "assembled":
+    if getattr(p, "split_mode", "none") not in ("assembled", "pieces"):
         return None
     plan = pl.piece_plan(p, *res.sheet_mm)
     return plan if plan is not None and plan.count > 1 else None
@@ -101,7 +114,7 @@ def _key(res, plan, shapes) -> tuple:
     p = res.params
     marks = tuple((s["type"], tuple((round(x, 2), round(y, 2)) for x, y in s["pts"])) if s["type"] == "poly"
                   else (s["type"], round(s["cx"], 2), round(s["cy"], 2), round(s["r"], 2)) for s in shapes)
-    return (SPLIT_FORMAT, plan.rows, plan.cols, round(plan.overlap, 3), tuple(round(v, 3) for v in plan.piece_mm),
+    return (SPLIT_FORMAT, p.split_mode, plan.rows, plan.cols, round(plan.overlap, 3), tuple(round(v, 3) for v in plan.piece_mm),
             tuple(round(v, 3) if math.isfinite(v) else -1 for v in plan.max_mm), p.px_per_mm,
             round(p.min_strip_mm, 3), marks)
 
@@ -211,11 +224,13 @@ def _corridor(piece: float, limit: float, ov: float, cell: float) -> float:
     return max(0.0, c)
 
 
-def _search(e: np.ndarray, plan, W: float, H: float, cell: float) -> list:
-    """Seams of one layer on the edge cost `e` (cells): horizontal ones, then those of each row."""
+def _search(e: np.ndarray, plan, W: float, H: float, cell: float, centre: bool = False) -> list:
+    """Seams of one layer on the edge cost `e` (cells): horizontal ones, then those of each row.
+    `centre`: `e` is the cost of the seam itself (pieces mode), not of the two edges."""
     rows, cols, ov = plan.rows, plan.cols, plan.overlap
     h = ov / 2
     k = int(round(h / cell))
+    pair = (lambda e, axis: e) if centre else (lambda e, axis: _pair_cost(e, k, axis))
     pw, ph = plan.piece_mm
     mw, mh = plan.max_mm
     hc, wc = e.shape
@@ -223,7 +238,7 @@ def _search(e: np.ndarray, plan, W: float, H: float, cell: float) -> list:
     sm = max(1, int(round(1.0 / cell)))
     # horizontal seams, across the whole width
     if rows > 1:
-        C = _pair_cost(e, k, 0).T                    # steps along x, cells across = y
+        C = pair(e, 0).T                             # steps along x, cells across = y
         c = _corridor(ph, mh, ov, cell)
         for r in range(rows - 1):
             check_cancel()
@@ -236,7 +251,7 @@ def _search(e: np.ndarray, plan, W: float, H: float, cell: float) -> list:
     hs = seams[:]
     # seams between the pieces of each row: from the top edge of the row to its bottom edge
     if cols > 1:
-        C = _pair_cost(e, k, 1)
+        C = pair(e, 1)
         c = _corridor(pw, mw, ov, cell)
         prev = []                                    # x where the seams of the row above end
         for r in range(rows):
@@ -292,12 +307,27 @@ def piece_boxes(sp: LayerSplit) -> list:
     return out
 
 
-def piece_masks(sp: LayerSplit, ppm: float, shape: tuple):
-    """For each piece: (label, (x0, y0, x1, y1) pixel box, bool mask of the box). A pixel belongs to
-    a piece when its centre lies between the edges of the piece."""
+def _between(sp: LayerSplit, hs: list, vs: dict, r: int, c: int, xs: np.ndarray, ys: np.ndarray,
+            h: float) -> np.ndarray:
+    """Points (ys x xs grid, sheet mm) between the seams around piece (r, c), widened by `h`."""
+    m = np.ones((len(ys), len(xs)), bool)
+    if r > 0:
+        m &= ys[:, None] >= (hs[r - 1].at(xs) - h)[None, :]
+    if r < sp.rows - 1:
+        m &= ys[:, None] < (hs[r].at(xs) + h)[None, :]
+    if c > 0:
+        m &= xs[None, :] >= (vs[(r, c - 1)].at(ys) - h)[:, None]
+    if c < sp.cols - 1:
+        m &= xs[None, :] < (vs[(r, c)].at(ys) + h)[:, None]
+    return m
+
+
+def piece_masks(sp: LayerSplit, ppm: float, shape: tuple, own: bool = False):
+    """For each piece: (label, (x0, y0, x1, y1) pixel box, bool mask of the box[, own part]). A
+    pixel belongs to a piece when its centre lies between the edges of the piece; `own`: also the
+    part of the piece between its seams (the openings it paints in the pieces mode)."""
     hs, vs = _bounds(sp)
     Hp, Wp = shape
-    h = sp.half
     for label, bx0, by0, bx1, by1 in piece_boxes(sp):
         r, c = ord(label[0]) - 65, int(label[1:]) - 1
         x0, y0 = max(0, int(math.floor(bx0 * ppm))), max(0, int(math.floor(by0 * ppm)))
@@ -306,31 +336,37 @@ def piece_masks(sp: LayerSplit, ppm: float, shape: tuple):
             continue
         xs = (np.arange(x0, x1) + 0.5) / ppm
         ys = (np.arange(y0, y1) + 0.5) / ppm
-        m = np.ones((y1 - y0, x1 - x0), bool)
-        if r > 0:
-            m &= ys[:, None] >= (hs[r - 1].at(xs) - h)[None, :]
-        if r < sp.rows - 1:
-            m &= ys[:, None] < (hs[r].at(xs) + h)[None, :]
-        if c > 0:
-            m &= xs[None, :] >= (vs[(r, c - 1)].at(ys) - h)[:, None]
-        if c < sp.cols - 1:
-            m &= xs[None, :] < (vs[(r, c)].at(ys) + h)[:, None]
-        yield label, (x0, y0, x1, y1), m
+        m = _between(sp, hs, vs, r, c, xs, ys, sp.half)
+        if own:
+            yield label, (x0, y0, x1, y1), m, _between(sp, hs, vs, r, c, xs, ys, 0.0)
+        else:
+            yield label, (x0, y0, x1, y1), m
 
 
 def _lost(material: np.ndarray, held0: np.ndarray, sp: LayerSplit, ppm: float) -> np.ndarray:
     """Material held in the whole stencil that no piece holds once cut (each piece keeps its
     largest part of material), bits larger than LOST_MIN_MM2 (bool mask, sheet pixels): stored
     on `sp` ((x, y, r) of each bit, its outline, the area)."""
-    held = np.zeros(material.shape, bool)
-    for _label, (x0, y0, x1, y1), m in piece_masks(sp, ppm, material.shape):
-        check_cancel()
-        mat = (material[y0:y1, x0:x1] & m).astype(np.uint8)
-        n, lab, st, _ = cv2.connectedComponentsWithStats(mat, connectivity=8)
-        if n > 1:
-            big = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
-            held[y0:y1, x0:x1] |= lab == big
-    lost = (held0 & ~held).astype(np.uint8)
+    if sp.mode == "pieces":
+        # each piece is laid alone: what falls from a piece is lost on its own part, whatever the
+        # others hold; past its seams the piece is solid (that keeps the material crossing them)
+        lost = np.zeros(material.shape, np.uint8)
+        for _label, (x0, y0, x1, y1), m, own in piece_masks(sp, ppm, material.shape, own=True):
+            check_cancel()
+            mat = (m & (material[y0:y1, x0:x1] | ~own)).astype(np.uint8)
+            n, lab, st, _ = cv2.connectedComponentsWithStats(mat, connectivity=8)
+            kept = lab == (1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))) if n > 1 else np.zeros(m.shape, bool)
+            lost[y0:y1, x0:x1] |= (held0[y0:y1, x0:x1] & own & ~kept).astype(np.uint8)
+    else:
+        held = np.zeros(material.shape, bool)
+        for _label, (x0, y0, x1, y1), m in piece_masks(sp, ppm, material.shape):
+            check_cancel()
+            mat = (material[y0:y1, x0:x1] & m).astype(np.uint8)
+            n, lab, st, _ = cv2.connectedComponentsWithStats(mat, connectivity=8)
+            if n > 1:
+                big = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+                held[y0:y1, x0:x1] |= lab == big
+        lost = (held0 & ~held).astype(np.uint8)
     sp.lost, sp.lost_shapes, sp.lost_mm2 = [], [], 0.0
     if not lost.any():
         return lost > 0
@@ -396,6 +432,107 @@ def _holes(sp: LayerSplit, e: np.ndarray, cell: float, dist: np.ndarray, clear_m
     return out
 
 
+def _crossings(sp: LayerSplit, occ: np.ndarray, cell: float) -> int:
+    """Openings (connected parts of the grid of the search) that the seams run through."""
+    hc, wc = occ.shape
+    _n, lab = cv2.connectedComponents(occ.astype(np.uint8), connectivity=8)
+    hit = set()
+    for s in sp.seams:
+        pts = s.points()
+        v = lab[np.clip((pts[:, 1] / cell).astype(int), 0, hc - 1), np.clip((pts[:, 0] / cell).astype(int), 0, wc - 1)]
+        hit.update(int(x) for x in np.unique(v) if x)
+    return len(hit)
+
+
+def cross_shape(x: float, y: float, a: float) -> dict:
+    """Registration cross window centred on (x, y), arms `a` mm long (as registration_shapes)."""
+    t = max(1.0, min(a / 5, 2.5))
+    half, w = a / 2, t / 2
+    rel = [(-w, -half), (w, -half), (w, -w), (half, -w), (half, w), (w, w),
+           (w, half), (-w, half), (-w, w), (-half, w), (-half, -w), (-w, -w)]
+    return {"type": "poly", "pts": [(x + u, y + v) for u, v in rel]}
+
+
+_CROSSES: dict = {}
+
+
+def piece_crosses(res, plan=None) -> dict:
+    """Pieces mode: registration crosses of each piece, {label: [(x, y, painted), ...]} in sheet
+    mm, at the same places for every layer: two crosses near opposite corners of the piece, where
+    the piece is solid in every layer (material, or past its seams), on the support, away from the
+    marks of the sheet. Preferably where no layer paints, so that the pencil cross stays visible
+    from the first layer to the last; otherwise `painted`: the cross is drawn again with the ruler
+    (its dimensions from the support corner) once painted over. Empty dict in the other modes."""
+    plan = plan if plan is not None else plan_of(res)
+    if plan is None or res.params.split_mode != "pieces":
+        return {}
+    splits = [layer_split(res, L, plan) for L in res.layers]
+    p = res.params
+    a = p.reg_size_mm
+    key = (tuple(id(s) for s in splits), a, tuple(round(v, 3) for v in res.sheet_rect_mm), res.support_mm)
+    hit = _CROSSES.get("last")
+    if hit is not None and hit[0] == key:
+        return hit[2]
+    g = CROSS_GRID_MM
+    W, H = res.sheet_mm
+    xs = np.arange(g / 2, W, g)
+    ys = np.arange(g / 2, H, g)
+    ppm = p.px_per_mm
+    f = max(1, int(round(ppm * g)))
+    # what may hold a cross: on the support (pencilled there), away from the marks of the sheet
+    ox, oy = res.sup_off_mm
+    sw, sh = res.support_mm
+    room = a / 2 + 2.0
+    ok = (((xs[None, :] >= ox + room) & (xs[None, :] <= ox + sw - room))
+          & ((ys[:, None] >= oy + room) & (ys[:, None] <= oy + sh - room)))
+    marks = np.zeros(ok.shape, bool)
+    for L in res.layers:
+        marks |= _marks_grid(_shapes(res, L), ok.shape, g, a / 2 + 3.0)
+    ok &= ~marks
+    opened = []
+    for L in res.layers:
+        fr = _coarse(L.opening, f)[:len(ys), :len(xs)]
+        opened.append(np.pad(fr, ((0, len(ys) - fr.shape[0]), (0, len(xs) - fr.shape[1]))) > 0)
+    bare = ~np.logical_or.reduce(opened)        # no layer paints there: the pencil stays visible
+    out = {}
+    for lab, *_box in splits[0].pieces:
+        r, c = ord(lab[0]) - 65, int(lab[1:]) - 1
+        solid = ok.copy()
+        for sp, occ in zip(splits, opened):
+            hs, vs = _bounds(sp)
+            whole = _between(sp, hs, vs, r, c, xs, ys, sp.half)
+            own = _between(sp, hs, vs, r, c, xs, ys, 0.0)
+            solid &= whole & (~occ | ~own)
+        need = a / 2 + 1.5
+        dist = cv2.distanceTransform(solid.astype(np.uint8), cv2.DIST_L2, 3) * g
+        dbare = cv2.distanceTransform((solid & bare).astype(np.uint8), cv2.DIST_L2, 3) * g
+        bx0, by0 = min(s.pieces[r * s.cols + c][1] for s in splits), min(s.pieces[r * s.cols + c][2] for s in splits)
+        bx1, by1 = max(s.pieces[r * s.cols + c][3] for s in splits), max(s.pieces[r * s.cols + c][4] for s in splits)
+        diag = math.hypot(bx1 - bx0, by1 - by0)
+        pts = []
+        for cx, cy in ((bx0, by0), (bx1, by1)):
+            found = []
+            for d, painted in ((dbare, False), (dist, True)):
+                cand = np.argwhere(d >= need)
+                if not len(cand):
+                    found.append(None)
+                    continue
+                py, px = ys[cand[:, 0]], xs[cand[:, 1]]
+                score = np.hypot(px - cx, py - cy)
+                if pts:                             # the second one away from the first
+                    score = score - 0.5 * np.hypot(px - pts[0][0], py - pts[0][1])
+                i = int(np.argmin(score))
+                found.append((float(score[i]), (float(px[i]), float(py[i]), painted)))
+            vis, any_ = found
+            # a place no layer paints, unless it is much farther from the corner than a painted one
+            pick = vis if vis is not None and (any_ is None or vis[0] <= any_[0] + 0.25 * diag) else any_
+            if pick is not None and (not pts or math.hypot(pick[1][0] - pts[0][0], pick[1][1] - pts[0][1]) > 2 * a):
+                pts.append(pick[1])
+        out[lab] = pts
+    _CROSSES["last"] = (key, splits, out)
+    return out
+
+
 def _make(res, L, plan, key, shapes) -> LayerSplit:
     p = res.params
     ppm = p.px_per_mm
@@ -407,7 +544,10 @@ def _make(res, L, plan, key, shapes) -> LayerSplit:
     frac = _coarse(op, f)
     marks = _marks_grid(shapes, frac.shape, cell, 2.0)
     clear = max(p.min_strip_mm, 1.0) + cell
+    pieces = p.split_mode == "pieces"
     e0 = _edge_cost(frac, marks, cell, clear)
+    if pieces:          # the seam divides the openings: across one only where it cannot be avoided
+        e0 = np.where(frac > 0, OPEN_COST + frac, e0).astype(np.float32)
     dist = cv2.distanceTransform((frac == 0).astype(np.uint8), cv2.DIST_L2, 3) * cell
     material = op == 0
     # material held in the whole stencil: its largest part (bits already loose are not the seams')
@@ -419,11 +559,12 @@ def _make(res, L, plan, key, shapes) -> LayerSplit:
     else:
         held0 = np.zeros(material.shape, bool)
     del lab
-    base = dict(key=key, src=op, rows=plan.rows, cols=plan.cols, half=plan.overlap / 2, sheet=(W, H))
+    base = dict(key=key, src=op, rows=plan.rows, cols=plan.cols, half=plan.overlap / 2, sheet=(W, H),
+                mode=p.split_mode)
     e = e0
     best = None
     for _ in range(LOST_TRIES + 1):
-        sp = LayerSplit(**base, seams=_search(e, plan, W, H, cell), pieces=[], holes=[], lost=[])
+        sp = LayerSplit(**base, seams=_search(e, plan, W, H, cell, pieces), pieces=[], holes=[], lost=[])
         lost = _lost(material, held0, sp, ppm)
         if best is None or sp.lost_mm2 < best[0]:
             best = (sp.lost_mm2, sp)
@@ -440,6 +581,11 @@ def _make(res, L, plan, key, shapes) -> LayerSplit:
         del lost
     sp = best[1]
     sp.pieces = piece_boxes(sp)
+    if pieces:
+        sp.empty = [lab for lab, (x0, y0, x1, y1), _m, own in piece_masks(sp, ppm, op.shape, own=True)
+                    if not (own & (op[y0:y1, x0:x1] > 0)).any()]
+        sp.crossings = _crossings(sp, frac > 0, cell)
+        return sp           # no registration holes: each piece has its crosses
     # no registration hole in material that falls
     loose = np.zeros(e0.shape, np.uint8)
     for a in sp.lost_shapes:
@@ -452,7 +598,7 @@ def _make(res, L, plan, key, shapes) -> LayerSplit:
 
 # ---------------------------------------------------------------- browser and export
 
-def split_json(sp: LayerSplit | None) -> dict | None:
+def split_json(sp: LayerSplit | None, crosses: dict | None = None) -> dict | None:
     """Edges of the pieces (polylines, sheet mm), labels, registration holes and lost material."""
     if sp is None:
         return None
@@ -464,7 +610,15 @@ def split_json(sp: LayerSplit | None) -> dict | None:
             step = max(1, int(round(2.0 / s.step)))                   # about 2 mm between points
             pts = np.concatenate([pts[::step], pts[-1:]])
             edges.append([[f(x), f(y)] for x, y in pts])
-    return {"edges": edges,
+    centres = []
+    if sp.mode == "pieces":             # the seams themselves divide the openings
+        for s in sp.seams:
+            pts = s.points()
+            step = max(1, int(round(2.0 / s.step)))
+            pts = np.concatenate([pts[::step], pts[-1:]])
+            centres.append([[f(x), f(y)] for x, y in pts])
+    return {"edges": edges, "mode": sp.mode, "seams": centres, "empty": list(sp.empty or []),
+            "crosses": {k: [[f(x), f(y), bool(t)] for x, y, t in v] for k, v in (crosses or {}).items()},
             "pieces": [[lab, f(x0), f(y0), f(x1), f(y1)] for lab, x0, y0, x1, y1 in sp.pieces],
             "holes": [[f(x), f(y), f(r)] for x, y, r in sp.holes],
             "lost": [[[f(x), f(y)] for x, y in a] for a in (sp.lost_shapes or [])],
@@ -494,31 +648,41 @@ def _inside(m: np.ndarray, box: tuple, ppm: float, pts) -> bool:
 
 
 def piece_cuts(res, L) -> list[PieceCut]:
-    """What to cut for each piece of a layer (empty list: the layer is cut in one piece)."""
+    """What to cut for each piece of a layer (empty list: the layer is cut in one piece). In the
+    pieces mode, a piece holds only the openings of its own part (solid past its seams), its
+    registration crosses, and the pieces that paint nothing are left out."""
     sp = layer_split(res, L)
     if sp is None:
         return []
     p = res.params
     ppm = p.px_per_mm
     shapes = _shapes(res, L)
+    alone = sp.mode == "pieces"
+    crosses = piece_crosses(res) if alone else {}
     out = []
-    for label, (x0, y0, x1, y1), m in piece_masks(sp, ppm, L.opening.shape):
+    for label, (x0, y0, x1, y1), m, own in piece_masks(sp, ppm, L.opening.shape, own=True):
         check_cancel()
+        if alone and label in (sp.empty or []):
+            continue
         ys, xs = np.nonzero(m)
         if not len(ys):
             continue
         # the box of the piece: its own pixels (the edges are not straight)
+        crop = (slice(ys.min(), ys.max() + 1), slice(xs.min(), xs.max() + 1))
         x0, y0, x1, y1 = x0 + int(xs.min()), y0 + int(ys.min()), x0 + int(xs.max()) + 1, y0 + int(ys.max()) + 1
-        m = m[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        m, own = m[crop], own[crop]
         box = (x0 / ppm, y0 / ppm, x1 / ppm, y1 / ppm)
         pad = 2
         mat = np.zeros((m.shape[0] + 2 * pad, m.shape[1] + 2 * pad), np.uint8)
-        mat[pad:-pad, pad:-pad] = np.where(m & (L.opening[y0:y1, x0:x1] == 0), 255, 0)
+        solid = L.opening[y0:y1, x0:x1] == 0
+        if alone:
+            solid |= ~own
+        mat[pad:-pad, pad:-pad] = np.where(m & solid, 255, 0)
         paths = [pts - pad / ppm for pts in pl.vectorize(mat, p)]
         holes = [(x - box[0], y - box[1], r) for x, y, r in sp.holes
                  if _inside(m, (x0, y0), ppm, [(x - r, y), (x + r, y), (x, y - r), (x, y + r)])]
         mine = []
-        for s in shapes:
+        for s in shapes + [cross_shape(x, y, p.reg_size_mm) for x, y, _painted in crosses.get(label, [])]:
             pts = (s["pts"] if s["type"] == "poly"
                    else [(s["cx"] - s["r"], s["cy"]), (s["cx"] + s["r"], s["cy"]),
                          (s["cx"], s["cy"] - s["r"]), (s["cx"], s["cy"] + s["r"])])
