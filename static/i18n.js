@@ -539,7 +539,8 @@ try {
     "Marge autour du support (mm)": "Margin around the support (mm)",
     "Feuille de matière": "Material sheet", "Orientation de la feuille de matière": "Material sheet orientation",
     "Non précisée (pas de contrôle)": "Not specified (no check)", "Machine": "Machine", "Feuille": "Sheet", "Rouleau": "Roll",
-    "Contour de la feuille du pochoir (pointillés verts) et feuille de matière (posée dans le même coin) dans toutes les vues, à la même échelle": "Stencil sheet outline (green dashes) and material sheet (laid in the same corner) in every view, at the same scale",
+    "Contour de la feuille du pochoir (pointillés verts) et feuille de matière (posée dans le même coin) dans toutes les vues, à la même échelle ; en morceaux, la feuille de chaque morceau et les noms des morceaux":
+      "Stencil sheet outline (green dashes) and material sheet (laid in the same corner) in every view, at the same scale; in pieces, the sheet of each piece and the names of the pieces",
     "Indiquez le format de la feuille de matière pour vérifier que le pochoir peut y être découpé en entier.": "Give the material sheet format to check that the stencil can be cut from it in full.",
     "Choisissez le format de la feuille de matière (section Matériau & découpe)": "Choose the material sheet format (Material & cutting section)",
     "Format de la feuille de matière dans laquelle le pochoir est découpé : vérifie que le pochoir y tient ; sinon il est découpé en plusieurs morceaux (Pochoir en plusieurs morceaux).": "Format of the material sheet the stencil is cut from: checks that the stencil fits on it; otherwise it is cut into several pieces (Stencil in several pieces).",

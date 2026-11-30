@@ -675,8 +675,9 @@
   .stockpiece { position: absolute; outline: 1.5px dashed var(--pc); border-radius: 2px; pointer-events: none; z-index: 5; }
   .stockpiece span { position: absolute; right: 3px; bottom: 2px; font-size: 9px; color: var(--pc); opacity: .9; }
   .stockpiece.over { outline: 2px dashed #e0703a; }
-  /* "Sheet" button: also the whole material sheets of the pieces drawn on the layer views */
-  body.no-stock .piece, body.no-stock .stockpiece, body.no-stock .seamov polyline.sheet { display: none; }
+  /* "Sheet" button: also the whole material sheets of the pieces drawn on the layer views, and the
+     names of the pieces (A1, B1…) */
+  body.no-stock .piece, body.no-stock .stockpiece, body.no-stock .seamov polyline.sheet, body.no-stock .seamov text { display: none; }
   /* "Seams" button: the seams and the edges along them (not while moving them) */
   body.no-seams .lv:not(.seamdraw) .seamov polyline:not(.sheet) { display: none; }
   /* stencil cut into pieces, on the layer views: edges, names, registration holes, material that falls */
@@ -1822,7 +1823,7 @@
         <button type="button" class="vt-opt" id="optMat" aria-pressed="false"
           title="Tapis de découpe (feuille posée dans son coin) dans toutes les vues, à la même échelle">Tapis</button>
         <button type="button" class="vt-opt" id="optStock" aria-pressed="false"
-          title="Contour de la feuille du pochoir (pointillés verts) et feuille de matière (posée dans le même coin) dans toutes les vues, à la même échelle">Feuille</button>
+          title="Contour de la feuille du pochoir (pointillés verts) et feuille de matière (posée dans le même coin) dans toutes les vues, à la même échelle ; en morceaux, la feuille de chaque morceau et les noms des morceaux">Feuille</button>
         <input type="checkbox" id="show_support" checked hidden>
         <button type="button" class="vt-opt" id="optReg" aria-pressed="true"
           title="Repères de calage (croix, équerres ou trous) et encoches du numéro de couche, dans toutes les vues">Repères</button>
