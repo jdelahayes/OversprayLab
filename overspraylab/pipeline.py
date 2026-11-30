@@ -3041,47 +3041,34 @@ def job_params(p: Params) -> Params:
 
 
 def layer_job(job):
-    """Manual bridges + merges + bridges + vectorisation of one layer (module-level function: can
+    """Merges + manual bridges + bridges + vectorisation of one layer (module-level function: can
     run in another process). `protect`: areas no merge may change (lines added to the layer);
     `weight`: see merge_zones; `manual`: manual bridges of the layer (see apply_manual_bridges);
     an eighth item, the screen bridges of a halftone layer (see cut_screen_bridges), first of
-    its automatic bridges."""
+    its automatic bridges.
+    The manual bridges come after the merges: they only strengthen the stencil (retouched like the
+    automatic ones), so what the layer paints once its bridges are retouched (its opening after the
+    merges) never depends on them, nor do the outline stencils, the primer or the other layers."""
     opening, hidden, p, weight, protect, manual, others, *more = job
     screen = more[0] if more else None
-    s = opening.copy()
-    m_drawn, m_states, forbid = apply_manual_bridges(opening, manual, p)
-    cut = _cut_by(s, opening)
     merged, n_merged = merge_zones(opening, p, hidden, weight, protect, others)
-    s = opening.copy()
-    pre = s if needs_pre(manual) else None
+    s = opening.copy()                      # what the layer paints once its bridges are retouched
+    m_drawn, m_states, forbid = apply_manual_bridges(opening, manual, p)
+    pre = opening.copy() if needs_pre(manual) else None
     sc = cut_screen_bridges(opening, screen, p, forbid)
     held = hold_material(opening, p, hidden, forbid, m_drawn + sc)
     if sc:                                  # first of the automatic bridges (structural ones last)
         held = (sc + held[0], *held[1:])
     held, l_drawn, l_states = late_manual(opening, pre, held, manual, p)   # automatic bridges kept
-    cut = _bridge_cut(cut | _cut_by(s, opening), opening, merged)
     return (opening, held, vectorize(opening, p), merged, n_merged, (m_drawn + l_drawn, m_states + l_states),
-            cut)
+            _bridge_cut(s, opening))
 
 
-def _cut_by(before: np.ndarray, opening: np.ndarray) -> np.ndarray:
-    """Opening pixels of `before` that are material in `opening` (cut by the bridges drawn since)."""
-    return (before > 0) & (opening == 0)
-
-
-def _bridge_cut(cut: np.ndarray, opening: np.ndarray, merged) -> np.ndarray | None:
-    """Layer.bridge_cut: what the bridges cut and is still material, minus the merged areas."""
-    cut &= opening == 0
-    if merged is not None:
-        cut &= ~(np.asarray(merged) > 0)
+def _bridge_cut(before: np.ndarray, opening: np.ndarray) -> np.ndarray | None:
+    """Layer.bridge_cut: the opening pixels of `before` (the opening after the merges, before any
+    bridge) that the bridges made material in `opening`, None = none."""
+    cut = (before > 0) & (opening == 0)
     return cut if cut.any() else None
-
-
-def _outline_paints(cut0: np.ndarray, s: np.ndarray, opening: np.ndarray, merged) -> np.ndarray:
-    """What an outline stencil paints once its bridges are retouched, its merges included: `cut0`
-    cut by its manual bridges, `s` its opening before the automatic bridges, `opening` after."""
-    cut = _bridge_cut(cut0 | _cut_by(s, opening), opening, merged)
-    return (opening > 0) if cut is None else ((opening > 0) | cut)
 
 
 # --------------------------------------------------------------------------
@@ -4080,33 +4067,28 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
     outline_info = []                      # what rebridge needs to redo an outline stencil
 
     def outline_tail(mb, o, mine):
-        """Manual bridges and merges of the outline stencil `o` (dict made below), from its opening
-        before them: (what it paints if exclusive, function making its bridges and paths, which
-        returns (Layer, what it paints once its bridges are retouched if exclusive))."""
+        """Merges of the outline stencil `o` (dict made below), from its opening before them: (what
+        it paints if exclusive, function making its manual bridges, bridges and paths, which
+        returns its Layer). What it paints once its bridges are retouched is its opening after the
+        merges: its bridges, manual ones included, never change it (see layer_job)."""
         opening = o["base"].copy()
-        n_out, exclusive = o["n_out"], o["exclusive"]
-        s = opening.copy()
-        m_drawn, forbid = mb.apply(opening, n_out, mine)
-        cut0 = _cut_by(s, opening)
+        n_out = o["n_out"]
         merged, n_merged = merge_line_islands(opening, p, o["color"], support)
         s = opening.copy()
-        # what the stencil paints once its bridges are retouched (its merges included), taken
-        # before they are cut: checked once they are (_outline_paints)
-        part = _outline_paints(cut0, s, s, merged)[Y0:Y0 + H, X0:X0 + W] if exclusive else None
+        part = (s[Y0:Y0 + H, X0:X0 + W] > 0) if o["exclusive"] else None
 
         def finish():
-            pre = s if needs_pre(mb.segments(mine)) else None
+            m_drawn, forbid = mb.apply(opening, n_out, mine)
+            pre = opening.copy() if needs_pre(mb.segments(mine)) else None
             held = hold_material(opening, p, None, forbid, m_drawn)
             held, l_drawn = mb.late(opening, pre, n_out, mine, held)
-            cut = _bridge_cut(cut0 | _cut_by(s, opening), opening, merged)
             bridges, n_isl, n_short, n_struct, n_weak = held
             drawn = m_drawn + l_drawn
-            paints = _outline_paints(cut0, s, opening, merged)[Y0:Y0 + H, X0:X0 + W] if exclusive else None
             return Layer(index=n_out, color=o["color"], target=o["target"], opening=opening,
                          lost=o["lost"], bridges=drawn + bridges, paths=vectorize(opening, p),
                          islands=n_isl, short_islands=n_short, struct_bridges=n_struct, weak_spots=len(n_weak), weak_points=_weak_mm(n_weak, p),
                          merged=merged, n_merged=n_merged,
-                         kind="outline", group=o["g"], manual_bridges=len(drawn), bridge_cut=cut), paints
+                         kind="outline", group=o["g"], manual_bridges=len(drawn), bridge_cut=_bridge_cut(s, opening))
         return part, finish
 
     sim = sim_pre = None
@@ -4114,8 +4096,8 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
         check_cancel()
         if sim is None:
             # the outline stencils come on top; searched on the render of the colour layers once
-            # their bridges are retouched (opening_without_bridges): a bridge changes the lines only
-            # through the merges it changes (see rebridge)
+            # their bridges are retouched (opening_without_bridges): the bridges, manual ones
+            # included, never change the lines (see layer_job, rebridge)
             sim = res.detect_sim = image_sim(_retouched(res), keep=True)
             if need_pre:           # same render (lines added to the layers included), effects left out
                 pre = [base_masks[li] | strokes[li] if li in strokes else base_masks[li] for li in range(len(base_masks))]
@@ -4154,7 +4136,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
             layers.append(None)            # filled below
 
     saved = (list(cleaned_all), list(targets), list(pre_fx))
-    finals, last_redo = {}, []             # jobs of the second computation (not run, kept as is), redone layers
+    finals = {}                            # jobs of the second computation (not run, kept as is)
 
     def second_jobs(excluded):
         """(colour layers computed again, their jobs). Outline stencils `excluded` (image area): only
@@ -4165,8 +4147,8 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
         redo, ex_sheet = [], None
         if excluded is not None:
             ex_sheet = place(excluded.astype(np.uint8) * 255) > 0
-            for li in range(len(color_ids)):
-                img_part = layers[li].opening[Y0:Y0 + H, X0:X0 + W] > 0
+            for li in range(len(color_ids)):     # what it paints once its bridges are retouched
+                img_part = _retouched_opening(layers[li].opening, layers[li].bridge_cut)[Y0:Y0 + H, X0:X0 + W] > 0
                 if (img_part & excluded).any() or (cleaned_all[li][excluded] > 0).any():
                     redo.append(li)
             for li in redo:
@@ -4175,39 +4157,25 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
                 pre_fx[li] = np.where(excluded, np.uint8(0), pre_fx[li])
         todo = list(range(len(color_ids))) if p_first is not None else redo
         finals.clear()
-        last_redo[:] = redo
         for li in todo:                   # layer_job changes the opening of its job: run on a copy
             finals[li] = layer_job_of(li, color_ids[li], ex_sheet) if li in redo else jobs1[li]
         return todo, [(finals[li][0].copy(), *finals[li][1:]) for li in todo]
 
     def outlines():
-        return [(i, *fin()) for i, fin in pending]
-
-    def exact(done):
-        out = None
-        for _, _, part in done:
-            if part is not None:
-                out = part if out is None else (out | part)
-        return out
+        return [(i, fin()) for i, fin in pending]
 
     if pending and PARALLEL != "none":
         # The bridges and paths of the outline stencils are made while the colour layers are
-        # computed again without them, from what they paint before their bridges. If a bridge
-        # changes it (one crossing a merged area), the colour layers are computed once more.
+        # computed again without them (what they paint does not depend on their bridges)
         job = _thread_pool().submit(contextvars.copy_context().run, outlines)
         todo, jobs = second_jobs(excluded)
         again = run_layer_jobs(jobs) if jobs else []
         done = job.result()
-        ex = exact(done)
-        if not (ex is None and excluded is None) and (ex is None or excluded is None or not np.array_equal(ex, excluded)):
-            todo, jobs = second_jobs(ex)
-            again = run_layer_jobs(jobs) if jobs else []
     else:
         done = outlines()
-        todo, jobs = second_jobs(exact(done))
+        todo, jobs = second_jobs(excluded)
         again = run_layer_jobs(jobs) if jobs else []
-    first_layers = layers[:len(color_ids)]      # the ones the outline stencils were searched against
-    for i, L, _ in done:
+    for i, L in done:
         layers[i] = L
     for li, r in zip(todo, again):
         layers[li] = color_layer(li, color_ids[li], r)
@@ -4224,17 +4192,12 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
         res.layers = [primer, *layers]
     res.manual = manual.report()                # with the outline stencils and the primer
     if keep is not None and src_map is not None:
-        for o, (_, _, paints) in zip(outline_info, done):
-            o["paints"] = paints
         keep.update(
             manual_args=(src_map, (X0, Y0), (W, H)),
             refs=[(li + 1, prep.palette[ci]) for li, ci in enumerate(color_ids)], color_ids=list(color_ids),
-            # job of the last computation of each colour layer, and of the first one (two passes)
-            jobs={li: finals.get(li, jobs1[li]) for li in range(len(color_ids))},
-            first={li: (jobs1[li], _retouched_opening(first_layers[li].opening, first_layers[li].bridge_cut))
-                   for li in finals},
-            first_no_bridges=p_first is not None,
-            searched=bool(order), redo=set(last_redo), excluded=exact(done), cleaned=saved[0],
+            jobs={li: finals.get(li, jobs1[li]) for li in range(len(color_ids))},   # last computation of each
+            # halftone layers whose lines go back under the bridges of the darker ones
+            ht_under=set(ht_covered) if halftone else set(),
             outlines=outline_info, tail=outline_tail, color_layer=color_layer,
             states=_states_by_layer(manual), painted=painted, img_box=(X0, Y0, W, H))
     return res
@@ -4313,25 +4276,25 @@ def _states_by_layer(mb: "ManualBridges") -> dict:
 
 def rebridge(old: Result, p: Params, ctx: dict) -> tuple | None:
     """`build` when only the manual bridges changed since `old`, made with `ctx` (its `keep`): only
-    the layers whose manual bridges changed are computed again. None when the change reaches
-    further: a colour layer painting something else once its bridges are retouched (a manual
-    bridge changes its merges) while the key-detail lines were searched against it, or an
-    exclusive outline stencil painting something else; build is needed then.
+    the layers whose manual bridges changed are computed again: a manual bridge never changes what
+    a layer paints once its bridges are retouched (see layer_job), so neither the key-detail lines
+    searched on that render, nor the exclusive stacking, nor the primer openings change. None
+    (build needed) in the halftone style when a lighter layer's lines go back under the bridges of
+    a darker layer whose manual bridges changed (halftone_under_bridges).
     Returns (result, ctx of that result)."""
     mb = ManualBridges(p, *ctx["manual_args"])
     pj = job_params(p)
     body = [L for L in old.layers if L.kind != "primer"]    # positions as in build (primer added last)
     by_layer = mb.assign("color", ctx["refs"])
-    jobs, first = dict(ctx["jobs"]), dict(ctx["first"])
+    jobs = dict(ctx["jobs"])
     changed = []
     for li, j in ctx["jobs"].items():
         segs = mb.segments(by_layer.get(li + 1, []))
         if segs != j[5]:
             changed.append(li)
             jobs[li] = (j[0], j[1], pj, j[3], j[4], segs, j[6], *j[7:])
-            if li in first:
-                j1, paint = first[li]
-                first[li] = ((j1[0], j1[1], pj, j1[3], j1[4], segs, j1[6], *j1[7:]), paint)
+    if any(k < li for k in ctx["ht_under"] for li in changed):
+        return None
     outlines, redo_out = [], []
     for o in ctx["outlines"]:
         mine = mb.assign("outline", [(o["n_out"], o["g"])]).get(o["n_out"], [])
@@ -4340,46 +4303,16 @@ def rebridge(old: Result, p: Params, ctx: dict) -> tuple | None:
             o = dict(o, segs=segs)
             redo_out.append((o, mine))
         outlines.append(o)
-    # colour layers: their last computation, and the first one where the lines were searched on it
-    p1 = replace(pj, bridges=False) if ctx["first_no_bridges"] else pj
-    again1 = [li for li in changed if li in first]
-    run = ([(jobs[li][0].copy(), *jobs[li][1:]) for li in changed]
-           + [(first[li][0][0].copy(), first[li][0][1], p1, *first[li][0][3:]) for li in again1])
-    results = run_layer_jobs(run) if run else []
-    fin, res1 = results[:len(changed)], dict(zip(again1, results[len(changed):]))
-    if ctx["searched"]:
-        X0, Y0 = ctx["manual_args"][1]
-        W, H = ctx["manual_args"][2]
-        ex = ctx["excluded"]
-        for li, r in zip(changed, fin):
-            if li in res1:
-                r, before = res1[li], first[li][1]
-            else:
-                before = _retouched_opening(body[li].opening, body[li].bridge_cut)
-            if not np.array_equal(_retouched_opening(r[0], r[6]), before):
-                return None
-            if li in res1 and ex is not None:   # still computed again without the outline lines?
-                redo = bool(((r[0][Y0:Y0 + H, X0:X0 + W] > 0) & ex).any() or (ctx["cleaned"][li][ex] > 0).any())
-                if redo != (li in ctx["redo"]):
-                    return None
-    # outline stencils: their manual bridges, merges, bridges and paths
+    fin = run_layer_jobs([(jobs[li][0].copy(), *jobs[li][1:]) for li in changed]) if changed else []
+    # outline stencils: their merges, manual bridges, bridges and paths
     done = run_threads([(lambda o=o, mine=mine: ctx["tail"](mb, o, mine)[1]()) for o, mine in redo_out])
-    for (o, _), (_, paints) in zip(redo_out, done):
-        o["paints"] = paints
-    if any(o["exclusive"] for o, _ in redo_out):
-        ex = None
-        for o in outlines:
-            if o["paints"] is not None:
-                ex = o["paints"] if ex is None else (ex | o["paints"])
-        if (ex is None) != (ctx["excluded"] is None) or (ex is not None and not np.array_equal(ex, ctx["excluded"])):
-            return None
     layers = list(body)
     for li, r in zip(changed, fin):
         layers[li] = ctx["color_layer"](li, ctx["color_ids"][li], r, mb)
-    for (o, _), (L, _) in zip(redo_out, done):
+    for (o, _), L in zip(redo_out, done):
         layers[o["pos"]] = L
-    # the primer follows what the layers paint (a merge a bridge changes) and its own manual bridges
-    # (its layer job is cached: unchanged, it costs only the comparison of its inputs)
+    # the primer: its own manual bridges (its layer job is cached: unchanged, it costs only the
+    # comparison of its inputs)
     primer = primer_layer(layers, p, mb, ctx.get("painted"), ctx["img_box"])
     # states of the bridges of the layers kept as they were
     redone = {li + 1 for li in changed} | {o["n_out"] for o, _ in redo_out} | {0}
@@ -4387,7 +4320,7 @@ def rebridge(old: Result, p: Params, ctx: dict) -> tuple | None:
         if index not in redone:
             mb.record(index, states)
     res = replace(old, params=p, layers=([primer] if primer is not None else []) + layers, manual=mb.report())
-    return res, dict(ctx, jobs=jobs, first=first, outlines=outlines, states=_states_by_layer(mb))
+    return res, dict(ctx, jobs=jobs, outlines=outlines, states=_states_by_layer(mb))
 
 
 # --------------------------------------------------------------------------
@@ -5159,17 +5092,15 @@ def line_stencils(prep: Prepared, p: Params, entries: list, groups: dict, suppor
         done.append(cleaned)
         opening = place(cleaned)
         mine = by_layer.get(i + 1, [])
-        s = opening.copy()
-        m_drawn, forbid = manual.apply(opening, i + 1, mine) if manual else ([], None)
-        cut = _cut_by(s, opening)
         merged, n_merged = merge_line_islands(opening, p, c, support)
-        s = opening.copy()
-        pre = s if manual and needs_pre(manual.segments(mine)) else None
+        s = opening.copy()                 # manual bridges after the merges (see layer_job)
+        m_drawn, forbid = manual.apply(opening, i + 1, mine) if manual else ([], None)
+        pre = opening.copy() if manual and needs_pre(manual.segments(mine)) else None
         held = hold_material(opening, p, None, forbid, m_drawn)
         if manual:
             held, l_drawn = manual.late(opening, pre, i + 1, mine, held)
             m_drawn = m_drawn + l_drawn
-        cut = _bridge_cut(cut | _cut_by(s, opening), opening, merged)
+        cut = _bridge_cut(s, opening)
         bridges, n_isl, n_short, n_struct, n_weak = held
         layers.append(Layer(index=i + 1, color=c, target=target, opening=opening,
                             lost=lost, bridges=m_drawn + bridges,

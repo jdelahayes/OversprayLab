@@ -71,15 +71,17 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
 - An outline stencil excluded from the colour layers (exclusive stacking) makes `build` compute the
   colour layers twice: the first time without the automatic bridges (`FIRST_PASS_BRIDGES`, author's
   choice: the lines are searched on the render once the bridges are retouched), the second time
-  with them, while the outline stencils get their own bridges in parallel (checked afterwards, the
-  colour layers are computed again if those bridges change what the stencils paint).
-- The outline stencils are always searched on the render of the colour layers with their bridges
-  retouched (`_retouched`). So a manual bridge changes them only through the merges it changes, which
-  lets `pl.rebridge` (called by `compute` when only `manual_bridges` changed) redo just the layers
-  whose manual bridges changed, from what `build(keep=...)` kept (`sess["rebridge"]`, never saved in a
-  snapshot); it returns None (full build) when a recomputed layer paints something else once
-  retouched, or an exclusive outline stencil does. A new build step that depends on the bridges must
-  be taken into account there.
+  with them, while the outline stencils get their own bridges in parallel.
+- Manual bridges only strengthen a stencil (author's choice): in every layer they are cut **after
+  the merges** (`layer_job`, outline and line stencils), so what a layer paints once its bridges are
+  retouched (its opening after the merges, `bridge_cut` = everything the bridges cut) never depends
+  on them. The outline stencils are searched on that render (`_retouched`), the exclusive stacking
+  and the primer use it too: a manual bridge changes only its own layer. That lets `pl.rebridge`
+  (called by `compute` when only `manual_bridges` changed) redo just the layers whose manual bridges
+  changed, from what `build(keep=...)` kept (`sess["rebridge"]`, never saved in a snapshot); it
+  returns None (full build) only in the halftone style when lighter lines go back under the bridges
+  of a changed darker layer (`halftone_under_bridges`). A new build step that depends on the
+  bridges must be taken into account there.
 - Primer stencil (`primer_layer`, kind "primer", index 0, first in `res.layers`): made last, in
   `build` and in `rebridge`, from what the final layers paint once retouched. It is never numbered
   with the colour layers (`layer_colors`, effects and `L<n>` destinations skip it; its colour is
