@@ -701,9 +701,12 @@ def compute(sess, data):
                         f"(onglet Masques) ; limites tracées sur toute l'image")
     # Only the paints changed (and they do not change the cut): same geometry, new colours
     # (nor do the cutting limits, pl.CUT_KEYS: used only by resolve_layout, nor pl.OUTPUT_KEYS: drawn
-    # on the views and written into the exports from the result)
+    # on the views and written into the exports from the result, nor the spray when the stencils are
+    # not searched against the render: pl.render_shapes)
+    render_free = () if pl.render_shapes(p) else ("spray_mm",)
     geom = ({f.name: getattr(p, f.name) for f in fields(p)
-             if f.name not in ("layer_colors", "primer_color", "px_per_mm_auto", *pl.OUTPUT_KEYS, *pl.CUT_KEYS)},
+             if f.name not in ("layer_colors", "primer_color", "px_per_mm_auto", *pl.OUTPUT_KEYS, *pl.CUT_KEYS,
+                               *render_free)},
             (sess["prep"], sess.get("mask"), sess.get("silmask"), sess.get("fg"),
              *[m for _, m in sorted((sess.get("zmasks") or {}).items())]))
     old = sess.get("geom")
@@ -813,12 +816,12 @@ def compute(sess, data):
         hexc = pl.bgr_hex(L.color)
         mask = L.opening.astype(np.float32) / 255.0
         flat = cached((L.index, "flat"), lambda: to_preview(mask))
-        soft = cached((L.index, "soft"), lambda: to_preview(cv2.GaussianBlur(mask, (0, 0), sig) * 0.97))
+        soft = cached((L.index, "soft", sig), lambda: to_preview(cv2.GaussianBlur(mask, (0, 0), sig) * 0.97))
         # same without the bridges (painted over, as after retouching), for the preview option
         if L.bridges:
             nb = pl.opening_without_bridges(res, L).astype(np.float32) / 255.0
             flat_nb = cached((L.index, "flat_nb"), lambda: to_preview(nb))
-            soft_nb = cached((L.index, "soft_nb"), lambda: to_preview(cv2.GaussianBlur(nb, (0, 0), sig) * 0.97))
+            soft_nb = cached((L.index, "soft_nb", sig), lambda: to_preview(cv2.GaussianBlur(nb, (0, 0), sig) * 0.97))
         return {
             "index": L.index,
             "color": pl.bgr_hex(L.color),
@@ -848,9 +851,9 @@ def compute(sess, data):
             # (/api/support_map), unless already made for this cut
             **({"img_support": cache[(L.index, "support")]} if (L.index, "support") in cache else {}),
             "mask_flat": cached((L.index, "mflat", hexc), lambda: rgba_b64(L.color, flat)),
-            "mask_sim": cached((L.index, "msim", hexc), lambda: rgba_b64(L.color, soft)),
+            "mask_sim": cached((L.index, "msim", hexc, sig), lambda: rgba_b64(L.color, soft)),
             "mask_flat_nb": cached((L.index, "mflat_nb", hexc), lambda: rgba_b64(L.color, flat_nb)) if L.bridges else None,
-            "mask_sim_nb": cached((L.index, "msim_nb", hexc), lambda: rgba_b64(L.color, soft_nb)) if L.bridges else None,
+            "mask_sim_nb": cached((L.index, "msim_nb", hexc, sig), lambda: rgba_b64(L.color, soft_nb)) if L.bridges else None,
             **pl.layer_stats(L),
         }
     reg_shapes, reg_warn = pl.registration_shapes(res)

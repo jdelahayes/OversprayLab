@@ -540,6 +540,13 @@ OUTPUT_KEYS = ("sheet_outline", "smooth_curves", "reg_dims", "reg_corners", "reg
                "layer_notches")
 
 
+def render_shapes(p: Params) -> bool:
+    """The simulated render (spray_mm) is used to build the stencils: key details, and the silhouette
+    limited to weak edges, are searched against it (see build, subject_silhouette). Otherwise the
+    spray only changes the render (preview, ΔE) and a change of it alone keeps the result."""
+    return bool(p.outline or (p.outline_subject and p.outline_subject_weak))
+
+
 def split_overlap(p: Params) -> float:
     """Width of the strip two neighbouring pieces share (mm): the overlap of the assembled pieces, or
     in the "pieces" mode the solid margin of each piece past the seam, on both sides of it."""
