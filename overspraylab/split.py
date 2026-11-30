@@ -19,7 +19,9 @@ Piece by piece (split_mode "pieces"): the pieces are laid and sprayed one after 
 opening belongs to one piece, the one on its side of the seam; past its seams a piece goes on in
 solid material for split_margin_mm (it masks the neighbouring part), so the strip two pieces share
 is twice that margin. The seam itself is what divides the openings: it is searched away from them
-(an opening it crosses is painted in two passes). Each piece has its own registration crosses,
+(an opening it crosses is painted in two passes). With split_whole_sheet (and a material sheet
+format), the solid margin is not cut: each piece is its whole material sheet (stock_place), in which
+only its own openings and marks are cut (whole_sheets). Each piece has its own registration crosses,
 at the same places for every layer (piece_crosses), measured from the support. A piece of a layer
 that paints nothing (no opening on its side of the seams) is neither cut nor laid.
 
@@ -708,18 +710,71 @@ def _make(res, L, plan, key, shapes, guides=()) -> LayerSplit:
 
 # ---------------------------------------------------------------- browser and export
 
-def split_json(sp: LayerSplit | None, crosses: dict | None = None) -> dict | None:
-    """Edges of the pieces (polylines, sheet mm), labels, registration holes and lost material."""
+def whole_sheets(res, sp: LayerSplit | None) -> dict:
+    """Pieces left a whole material sheet (pipeline.whole_sheet): {label: (x0, y0, x1, y1) of the
+    sheet, stencil sheet mm}, placed as stock_place puts it around the piece (it may go past the
+    stencil sheet). Empty otherwise; leaves out the pieces that are not cut (paint nothing) and a
+    piece that fits no sheet (it keeps its cut margin)."""
+    p = res.params
+    if sp is None or sp.mode != "pieces" or not pl.whole_sheet(p):
+        return {}
+    out = {}
+    for lab, x0, y0, x1, y1 in sp.pieces:
+        if lab in (sp.empty or []):
+            continue
+        r, c = ord(lab[0]) - 65, int(lab[1:]) - 1
+        st = stock_place(p, (x1 - x0, y1 - y0), r, c, sp.rows, sp.cols)
+        if st is not None:
+            sw, sh, dx, dy = st
+            out[lab] = (x0 - dx, y0 - dy, x0 - dx + sw, y0 - dy + sh)
+    return out
+
+
+def piece_edges(sp: LayerSplit, sheets: dict | None = None) -> list[tuple[str, np.ndarray]]:
+    """Edges of the pieces along the seams, each with the piece it bounds: (label, (N, 2) sheet mm).
+    Past a seam, the edge half the overlap away belongs to the piece on the other side (it ends
+    there); along a horizontal seam, each piece of the row gets the stretch between its own side
+    seams (stretches of neighbours overlap where they do). Edge to edge: the seam bounds both.
+    `sheets` (whole_sheets): those pieces are bounded by their whole sheet, a closed rectangle, and
+    the pieces that are not cut have no edge."""
+    sheets = sheets or {}
+    hs, vs = _bounds(sp)
+    h = sp.half
+    lab = lambda r, c: f"{chr(65 + r)}{c + 1}"
+    out = []
+    for s in sp.seams:
+        sides = ((h, 0), (-h, 1)) if h > 0 else ((0.0, 0), (0.0, 1))
+        for off, k in sides:            # k = 0: the piece before the seam (left / above), 1: after
+            pts = s.points(off)
+            if s.axis == "v":
+                out.append((lab(s.row, s.col + k), pts))
+                continue
+            r = s.row + k
+            for c in range(sp.cols):
+                x0 = -math.inf if c == 0 else vs[(r, c - 1)].pos[0 if k else -1] - h
+                x1 = math.inf if c == sp.cols - 1 else vs[(r, c)].pos[0 if k else -1] + h
+                part = pts[(pts[:, 0] >= x0) & (pts[:, 0] <= x1)]
+                if len(part) > 1:
+                    out.append((lab(r, c), part))
+    drop = set(sheets) | set(sp.empty or []) if sheets else set()
+    out = [(l, pts) for l, pts in out if l not in drop]
+    for l, (x0, y0, x1, y1) in sheets.items():
+        out.append((l, np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)], float)))
+    return out
+
+
+def split_json(sp: LayerSplit | None, crosses: dict | None = None, sheets: dict | None = None) -> dict | None:
+    """Edges of the pieces (polylines, sheet mm, with their piece; `sheets`: whole_sheets), labels,
+    registration holes and lost material."""
     if sp is None:
         return None
     f = lambda v: round(float(v), 2)
     edges = []
-    for s in sp.seams:
-        for off in ((-sp.half, sp.half) if sp.half > 0 else (0.0,)):
-            pts = s.points(off)
-            step = max(1, int(round(2.0 / s.step)))                   # about 2 mm between points
+    for label, pts in piece_edges(sp, sheets):
+        if label not in (sheets or {}):
+            step = max(1, int(round(2.0 / CELL_MM)))                  # about 2 mm between points
             pts = np.concatenate([pts[::step], pts[-1:]])
-            edges.append([[f(x), f(y)] for x, y in pts])
+        edges.append({"piece": label, "pts": [[f(x), f(y)] for x, y in pts]})
     centres = []                        # middle lines (pieces mode: they divide the openings)
     for s in sp.seams:
         pts = s.points()
@@ -733,7 +788,7 @@ def split_json(sp: LayerSplit | None, crosses: dict | None = None) -> dict | Non
             "pieces": [[lab, f(x0), f(y0), f(x1), f(y1)] for lab, x0, y0, x1, y1 in sp.pieces],
             "holes": [[f(x), f(y), f(r)] for x, y, r in sp.holes],
             "lost": [[[f(x), f(y)] for x, y in a] for a in (sp.lost_shapes or [])],
-            "rows": sp.rows, "cols": sp.cols}
+            "rows": sp.rows, "cols": sp.cols, "whole": sorted(sheets or {})}
 
 
 @dataclass
@@ -743,10 +798,40 @@ class PieceCut:
     paths: list          # closed outlines, piece mm: its edge (with the openings it cuts into) and the openings
     holes: list          # registration holes (x, y, r), piece mm
     shapes: list         # registration marks wholly inside the piece, piece mm (as registration_shapes)
+    # material sheet it is cut from (stock_place): (width, height, x, y of the piece in it) mm;
+    # None without a sheet format (the piece is then placed at the origin of its files)
+    stock: tuple | None = None
+    # the piece is its whole material sheet (whole_sheets): `box` is the sheet, whose edge is not
+    # cut (`paths` holds only the openings)
+    whole: bool = False
 
     @property
     def size(self) -> tuple:
         return (self.box[2] - self.box[0], self.box[3] - self.box[1])
+
+    @property
+    def page(self) -> tuple:
+        """(width, height, x, y) of the cut file: the material sheet with the piece in its place,
+        or the box of the piece."""
+        return self.stock if self.stock is not None else (*self.size, 0.0, 0.0)
+
+
+def stock_place(p, size: tuple, r: int, c: int, rows: int, cols: int, keep: bool = False) -> tuple | None:
+    """Material sheet a piece of `size` (w, h mm) at row r / column c is cut from: turned so that the
+    piece fits (long side along the long side when it fits both ways, as laid when `keep`), the piece
+    against the corner of the sheet on the outside of the stencil (what is left is one L-shaped
+    offcut). (sheet width, height, x, y of the piece in the sheet) or None (no sheet format, or the
+    piece fits neither way). Same rule as stockPlace in static/index.html."""
+    if not (p.stock_w_mm > 0 and p.stock_h_mm > 0):
+        return None
+    w, h = size
+    laid, turned = (p.stock_w_mm, p.stock_h_mm), (p.stock_h_mm, p.stock_w_mm)
+    ok = [s for s in (laid, turned) if w <= s[0] + pl.FIT_TOL_MM and h <= s[1] + pl.FIT_TOL_MM]
+    if not ok:
+        return None
+    sw, sh = (laid if keep or (w >= h) == (laid[0] >= laid[1]) else turned) if len(ok) == 2 else ok[0]
+    return (sw, sh, max(0.0, sw - w) if cols > 1 and c == cols - 1 else 0.0,
+            max(0.0, sh - h) if rows > 1 and r == rows - 1 else 0.0)
 
 
 def _inside(m: np.ndarray, box: tuple, ppm: float, pts) -> bool:
@@ -770,10 +855,14 @@ def piece_cuts(res, L) -> list[PieceCut]:
     shapes = _shapes(res, L)
     alone = sp.mode == "pieces"
     crosses = piece_crosses(res) if alone else {}
+    sheets = whole_sheets(res, sp)
     out = []
     for label, (x0, y0, x1, y1), m, own in piece_masks(sp, ppm, L.opening.shape, own=True):
         check_cancel()
         if alone and label in (sp.empty or []):
+            continue
+        if label in sheets:
+            out.append(_whole_cut(res, L, sp, label, sheets[label], shapes, crosses.get(label, [])))
             continue
         ys, xs = np.nonzero(m)
         if not len(ys):
@@ -801,8 +890,44 @@ def piece_cuts(res, L) -> list[PieceCut]:
                 mine.append({"type": "poly", "pts": [(x - box[0], y - box[1]) for x, y in s["pts"]]}
                             if s["type"] == "poly" else
                             {"type": "circle", "cx": s["cx"] - box[0], "cy": s["cy"] - box[1], "r": s["r"]})
-        out.append(PieceCut(label, box, paths, holes, mine))
+        r, c = ord(label[0]) - 65, int(label[1:]) - 1
+        out.append(PieceCut(label, box, paths, holes, mine,
+                            stock_place(p, (box[2] - box[0], box[3] - box[1]), r, c, sp.rows, sp.cols)))
     return out
+
+
+def _whole_cut(res, L, sp: LayerSplit, label: str, sheet: tuple, shapes: list, crosses: list) -> PieceCut:
+    """A piece left a whole material sheet: its own openings (between its seams), the marks and
+    crosses within the sheet; the edge of the sheet is not cut."""
+    p = res.params
+    ppm = p.px_per_mm
+    sx0, sy0, sx1, sy1 = sheet
+    Hp, Wp = L.opening.shape
+    x0, y0 = int(math.floor(sx0 * ppm)), int(math.floor(sy0 * ppm))
+    x1, y1 = int(math.ceil(sx1 * ppm)), int(math.ceil(sy1 * ppm))
+    pad = 2
+    mat = np.zeros((y1 - y0 + 2 * pad, x1 - x0 + 2 * pad), np.uint8)
+    ix0, iy0, ix1, iy1 = max(0, x0), max(0, y0), min(Wp, x1), min(Hp, y1)
+    if ix1 > ix0 and iy1 > iy0:
+        hs, vs = _bounds(sp)
+        r, c = ord(label[0]) - 65, int(label[1:]) - 1
+        xs = (np.arange(ix0, ix1) + 0.5) / ppm
+        ys = (np.arange(iy0, iy1) + 0.5) / ppm
+        own = _between(sp, hs, vs, r, c, xs, ys, 0.0)
+        mat[iy0 - y0 + pad:iy1 - y0 + pad, ix0 - x0 + pad:ix1 - x0 + pad] = np.where(
+            own & (L.opening[iy0:iy1, ix0:ix1] > 0), 255, 0)
+    # the openings as they are cut (their outlines, islands included), sheet origin at (0, 0)
+    off = np.array([x0 / ppm - sx0 - pad / ppm, y0 / ppm - sy0 - pad / ppm])
+    paths = [pts + off for pts in pl.vectorize(mat, p)] if mat.any() else []
+    inside = lambda pts: all(sx0 <= x <= sx1 and sy0 <= y <= sy1 for x, y in pts)
+    mine = []
+    for s in shapes + [cross_shape(x, y, p.reg_size_mm) for x, y, _painted in crosses]:
+        if s["type"] == "poly":
+            if inside(s["pts"]):
+                mine.append({"type": "poly", "pts": [(x - sx0, y - sy0) for x, y in s["pts"]]})
+        elif inside([(s["cx"] - s["r"], s["cy"] - s["r"]), (s["cx"] + s["r"], s["cy"] + s["r"])]):
+            mine.append({"type": "circle", "cx": s["cx"] - sx0, "cy": s["cy"] - sy0, "r": s["r"]})
+    return PieceCut(label, sheet, paths, [], mine, (sx1 - sx0, sy1 - sy0, 0.0, 0.0), whole=True)
 
 
 def sheets_needed(res, cuts_by_layer: list) -> tuple[int, int] | None:

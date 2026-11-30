@@ -667,9 +667,13 @@
   .stockedge.over { border: 2px dashed #e0703a; }
   .stockedge.over span { color: #e0703a; }
   /* pieces of a stencil cut in several pieces (their overlaps look darker) */
-  .piece { position: absolute; border: 1.5px dashed rgba(185,140,225,.95); background: rgba(185,140,225,.07); pointer-events: none; z-index: 5; }
-  .piece span { position: absolute; left: 3px; top: 2px; font-size: 10px; color: rgba(195,155,235,.95); }
-  body.no-stock .piece { display: none; }
+  .piece { position: absolute; border: 1.5px solid var(--pc); background: var(--pf); pointer-events: none; z-index: 5; }
+  .piece span { position: absolute; left: 3px; top: 2px; font-size: 10px; font-weight: 700; color: var(--pc); }
+  /* material sheet of a piece: dashed, in the colour of its piece */
+  .stockpiece { position: absolute; border: 1.5px dashed var(--pc); border-radius: 2px; pointer-events: none; z-index: 5; }
+  .stockpiece span { position: absolute; right: 3px; bottom: 2px; font-size: 9px; color: var(--pc); opacity: .9; }
+  .stockpiece.over { border: 2px dashed #e0703a; }
+  body.no-stock .piece, body.no-stock .stockpiece { display: none; }
   /* stencil cut into pieces, on the layer views: edges, names, registration holes, material that falls */
   .seamov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 5; }
   .seamov polyline { fill: none; stroke: #a21caf; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
@@ -686,7 +690,8 @@
   .sgov .sg-clipped { stroke: #ea580c; }
   .sgov .sg-seam { stroke: #6b7280; stroke-dasharray: 3 2; }
   .sgov .sg-pending, .sgov .sg-draft { opacity: .6; }
-  .seamov polyline.margin { stroke-width: 1px; stroke-dasharray: 4 3; opacity: .75; }
+  .seamov polyline.edge { stroke-width: 2px; }
+  .seamov polyline.margin { stroke-width: 1.5px; stroke-dasharray: 4 3; opacity: .9; }
   .seamov .cross { fill: rgba(255,255,255,.85); stroke: #15803d; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
   .seamov .cross.painted { stroke-dasharray: 3 2; }
   .seamov text.empty { fill: #9ca3af; }
@@ -1699,6 +1704,7 @@
       </label>
       <label class="row" id="rowSplitOverlap">Recouvrement des morceaux (mm) <input type="number" id="split_overlap_mm" value="12" min="0" max="50" step="1"></label>
       <label class="row" id="rowSplitMargin">Marge pleine au-delà des jointures (mm) <input type="number" id="split_margin_mm" value="25" min="5" max="100" step="1"></label>
+      <div class="check" id="rowSplitWhole"><input type="checkbox" id="split_whole_sheet"><label for="split_whole_sheet">Feuille entière sous les jointures</label></div>
       <div class="check" id="rowSplitMore"><input type="checkbox" id="split_more"><label for="split_more">Un morceau de plus</label></div>
       <p class="hint keep" id="splitHint"></p>
     </div>
@@ -2021,7 +2027,7 @@ let SID = null, MATS = {}, LAST = null, VIEW = "preview", SEL = null, timer = nu
 const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "bridge_spacing_mm", "sheet_color"];
 const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_mm", "primer", "primer_color", "primer_inset_mm", "primer_lines",
   "image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "margin_mm", "sheet_mode", "sheet_border_mm", "reg_dims", "machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
-  "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_guides", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
+  "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_whole_sheet", "split_guides", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
   "pre_invert", "pre_auto_levels", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_curve",
   "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg",
   "layer_colors", "layer_effects", "manual_bridges",
@@ -2148,9 +2154,13 @@ function syncMat() {
   $("mat_w_mm").disabled = $("mat_h_mm").disabled = none || !(v === "custom" || v.startsWith("user:"));
   $("matDims").hidden = none;
   // without a mat (roll): nothing to orient or to save
-  $("mat_orient").hidden = $("cutMatBar").querySelector(".picons").hidden = none;
+  $("cutMatBar").querySelector(".picons").hidden = none;
   if (none) $("cutMatBar").querySelector(".nameform").hidden = true;
   const sr = sheetRectMM(), sw = sr.x1 - sr.x0, sh = sr.y1 - sr.y0, plan = piecePlan(sw, sh);
+  // stencil cut into pieces: each piece is laid on the mat on its own, turned as it fits, so the
+  // mat is neither oriented nor drawn under the stencil sheet
+  $("mat_orient").hidden = none || inPieces(plan);
+  $("optMat").hidden = inPieces(plan);
   const pieces = inPieces(plan) ? `découpé en ${plan.rows * plan.cols} morceaux` : null;
   if (none) {
     const len = val("machine_max_len_mm"), ok = Math.min(sw, sh) <= mmax + 1e-6 && !(len > 0 && Math.max(sw, sh) > len + 1e-6);
@@ -2278,15 +2288,43 @@ function sheetPlan() {            // plan of the current stencil sheet
   return piecePlan(sr.x1 - sr.x0, sr.y1 - sr.y0);
 }
 const inPieces = plan => !!(plan && plan.rows);
-// Outlines of the pieces (sheet laid at sr), labelled row letter + column number
-function piecesHTML(sr, box) {
+// Material sheet a piece is cut from (piece box x0..x1, y0..y1 mm, row r / column c of rows × cols):
+// turned so that the piece fits (long side along the long side when it fits both ways, the sheet
+// as laid when `keep`), laid against the corner of the piece on the outside of the stencil, so that
+// what is left of the sheet is one L-shaped offcut. Same rule as split.stock_place.
+function stockPlace(st, x0, y0, x1, y1, r = 0, c = 0, rows = 1, cols = 1, keep = false) {
+  const w = x1 - x0, h = y1 - y0, fits = ([a, b]) => w <= a + FIT_TOL && h <= b + FIT_TOL;
+  const laid = [st.w, st.h], turned = [st.h, st.w], ok = [laid, turned].filter(fits);
+  const [sw, sh] = ok.length === 2 ? (keep || (w >= h) === (st.w >= st.h) ? laid : turned) : ok[0] || laid;
+  return { x: cols > 1 && c === cols - 1 ? x1 - sw : x0, y: rows > 1 && r === rows - 1 ? y1 - sh : y0, w: sw, h: sh, fits: ok.length > 0 };
+}
+// Colour of a piece and of its material sheet: distinct from one piece to the next (neighbours in a
+// row or a column never share one), readable on a light or a dark support
+const PIECE_RGB = ["147,51,234", "37,99,235", "234,88,12", "22,163,74", "219,39,119", "13,148,136",
+                   "202,138,4", "79,70,229", "220,38,38", "8,145,178", "101,163,13", "161,98,7"];
+const pieceCol = (r, c, cols, a = 1) => `rgba(${PIECE_RGB[(r * cols + c) % PIECE_RGB.length]}, ${a})`;
+// Pieces (sheet laid at sr), labelled row letter + column number, and with the material sheet button
+// on, the material sheet of each piece in the same colour (dashed). `boxes`: the actual pieces of a
+// computed layer ([label, x0, y0, x1, y1], stencil sheet mm), whose seams its view shows: only their
+// material sheets are drawn, except those of the pieces left a whole sheet (`whole`), which its view
+// shows as their edges
+function piecesHTML(sr, box, boxes = null, whole = []) {
   const plan = piecePlan(sr.x1 - sr.x0, sr.y1 - sr.y0);
   if (!inPieces(plan)) return "";
+  const st = showStockAll() && stockSheet();
   let html = "";
   for (let r = 0; r < plan.rows; r++)
     for (let c = 0; c < plan.cols; c++) {
-      const x = sr.x0 + c * (plan.pw - plan.ov), y = sr.y0 + r * (plan.ph - plan.ov), lab = String.fromCharCode(65 + r) + (c + 1);
-      html += `<div class="piece" title="Morceau ${lab}" style="${box(x, y, plan.pw, plan.ph)}"><span data-noi18n>${lab}</span></div>`;
+      const lab = String.fromCharCode(65 + r) + (c + 1), b = boxes && boxes.find(p => p[0] === lab);
+      const x0 = b ? sr.x0 + b[1] : sr.x0 + c * (plan.pw - plan.ov), y0 = b ? sr.y0 + b[2] : sr.y0 + r * (plan.ph - plan.ov);
+      const x1 = b ? sr.x0 + b[3] : x0 + plan.pw, y1 = b ? sr.y0 + b[4] : y0 + plan.ph;
+      if (st && !whole.includes(lab)) {
+        const s = stockPlace(st, x0, y0, x1, y1, r, c, plan.rows, plan.cols);
+        html += `<div class="stockpiece${s.fits ? "" : " over"}" title="Feuille de matière du morceau ${lab}" ` +
+          `style="${box(s.x, s.y, s.w, s.h)};--pc:${pieceCol(r, c, plan.cols)}"><span data-noi18n>${lab}</span></div>`;
+      }
+      if (!boxes)
+        html += `<div class="piece" title="Morceau ${lab}" style="${box(x0, y0, x1 - x0, y1 - y0)};--pc:${pieceCol(r, c, plan.cols)};--pf:${pieceCol(r, c, plan.cols, .07)}"><span data-noi18n>${lab}</span></div>`;
     }
   return html;
 }
@@ -2294,7 +2332,7 @@ function piecesHTML(sr, box) {
 function syncSplit() {
   const sr = sheetRectMM(), sw = sr.x1 - sr.x0, sh = sr.y1 - sr.y0, mode = $("split_mode").value;
   $("rowSplitOverlap").hidden = mode !== "assembled";
-  $("rowSplitMargin").hidden = mode !== "pieces";
+  $("rowSplitMargin").hidden = $("rowSplitWhole").hidden = mode !== "pieces";
   $("rowSplitMore").hidden = mode === "none";
   const lim = pieceLimits(), plan = piecePlan(sw, sh), dims = `Pochoir ${Math.round(sw)} × ${Math.round(sh)} mm`;
   let t;
@@ -2309,14 +2347,18 @@ function syncSplit() {
     t = `${dims} : ${plan.rows * plan.cols} morceaux de ${Math.round(plan.pw)} × ${Math.round(plan.ph)} mm ` +
       `(${plan.rows} × ${plan.cols}), limités par ${plan.by.map(k => names[k]).join(" et ")}.`;
   }
+  if (plan && plan.rows && mode === "pieces" && $("split_whole_sheet").checked && !stockSheet())
+    t += " Feuille entière : choisissez un format de feuille de matière.";
   $("splitHint").textContent = t;
 }
 function syncStock() {
   const none = $("stock_preset").value === "none";
   // no sheet format: nothing to size or save (the list itself stays)
-  $("stockDims").hidden = $("stock_orient").hidden = $("stockBar").querySelector(".picons").hidden = none;
+  $("stockDims").hidden = $("stockBar").querySelector(".picons").hidden = none;
   if (none) $("stockBar").querySelector(".nameform").hidden = true;
   const f = stockFit();
+  // stencil cut into pieces: the material sheet of each piece is turned as it fits (stockPlace)
+  $("stock_orient").hidden = none || !!(f && inPieces(f.plan));
   if (!f) {
     $("stockHint").textContent = none ? "Indiquez le format de la feuille de matière pour vérifier que le pochoir peut y être découpé en entier." : "";
     updateWarnings();
@@ -2458,7 +2500,8 @@ function frameRegSVG(px, py, k, W, H) {
   if (!IMG) return "";
   return regSVG(regShapes(regLayout()), [-px(0) / k, -py(0) / k, W / k, H / k], 0, 0, `width:${W}px;height:${H}px`);
 }
-function showMatAll() { return $("show_mat").checked && !!cutMat(); }
+// the mat is drawn under the stencil sheet only when it is cut in one piece
+function showMatAll() { return $("show_mat").checked && !!cutMat() && !inPieces(sheetPlan()); }
 function showStockAll() { return $("show_stock").checked && !!stockSheet(); }
 // Editors whose display depends on crop / layout / support
 function editorFollowsLayout() { return VIEW === "layout" || (showSup() && (VIEW === "crop" || VIEW === "mask")); }
@@ -2517,8 +2560,12 @@ function supportFrame(st, tight = false, area = null) {
         `<span>${mat.label}${over ? " — la feuille dépasse !" : ""}</span></div>`;
     }
     if (showStockAll()) html += stockEdgeHTML(sr, box);
-    // the selected layer shows its own seams (layer view): not the boxes of the plan
-    if (!(SEL !== null && LAST && LAST.layers[SEL] && LAST.layers[SEL].split)) html += piecesHTML(sr, box);
+    // the selected layer shows its own seams (layer view): not the boxes of the plan, but the material
+    // sheets of its actual pieces
+    const split = SEL !== null && LAST && LAST.layers[SEL] && LAST.layers[SEL].split;
+    // pieces left whole sheets: drawn by the layer view, and none for the pieces that are not cut
+    const whole = split && split.whole && split.whole.length ? split.whole.concat(split.empty || []) : [];
+    html += piecesHTML(sr, box, split ? split.pieces : null, whole);
     if (SEL === null) html += frameRegSVG(w.px, w.py, k, w.W, w.H);
     live.innerHTML = html;
   };
@@ -2551,12 +2598,13 @@ function sheetOverHTML(sr, L, box) {
   if (right) strips.push([L.SW, y0, sr.x1 - L.SW, y1 - y0]);
   return strips.map(r => `<div class="sheetover" style="${box(...r)}"></div>`).join("");
 }
-// Material sheet outline (laid in the stencil sheet's corner), dashed orange when the stencil overflows
+// Material sheet outline (laid in the stencil sheet's corner, turned when the stencil fits only that
+// way), dashed orange when the stencil overflows; in pieces, one sheet per piece (piecesHTML)
 function stockEdgeHTML(sr, box) {
   const f = stockFit();
-  if (!f) return "";
-  const over = !f.fits && !inPieces(f.plan);   // in pieces: each one fits
-  return `<div class="stockedge${over ? " over" : ""}" title="${f.st.label}" style="${box(sr.x0, sr.y0, f.st.w, f.st.h)}">` +
+  if (!f || inPieces(f.plan)) return "";
+  const s = stockPlace(f.st, sr.x0, sr.y0, sr.x1, sr.y1, 0, 0, 1, 1, true), over = !s.fits;
+  return `<div class="stockedge${over ? " over" : ""}" title="${f.st.label}" style="${box(s.x, s.y, s.w, s.h)}">` +
     `<span>${f.st.label}${over ? " — le pochoir dépasse !" : ""}</span></div>`;
 }
 // "Crop" and "Mask" editors: whole source image laid on the support
@@ -2875,8 +2923,8 @@ function cropEditor(st) {
 
 function layoutEditor(st) {
   const L0 = layoutCalc();
-  // mat drawn only when the "Mat" button is on (as in the other views)
-  const mat = $("show_mat").checked ? cutMat() : null, sr = sheetRectMM(L0);
+  // mat drawn only when the "Mat" button is on (as in the other views), the stencil in one piece
+  const mat = showMatAll() ? cutMat() : null, sr = sheetRectMM(L0);
   let totW, totH, k, ox, oy;
   if (showSup()) {   // same frame and same scale as the other views
     st.style.minHeight = ""; st.style.alignItems = "";
@@ -3478,6 +3526,7 @@ const TIPS = {
   split_mode: "Pochoir plus grand que ce qui se découpe d'un coup (feuille de matière, tapis, largeur ou longueur de coupe). Morceaux assemblés : chaque couche est découpée en morceaux qui se recouvrent, à scotcher ensemble avant de peindre (le calage sur le support ne change pas). Morceau par morceau : chaque couche est peinte en plusieurs fois, un morceau après l'autre, chacun calé par ses propres croix (très grands formats, matière rigide) ; un morceau qui ne peint rien n'est pas découpé. Un seul morceau : un avertissement seulement.",
   split_margin_mm: "Morceau par morceau : largeur de matière pleine que chaque morceau garde au-delà de ses jointures, en mm. Elle masque la partie voisine pendant qu'on pulvérise ; plus large = moins de risque de brouillard sur le voisin, mais des morceaux plus nombreux.",
   split_overlap_mm: "Largeur de la bande commune à deux morceaux voisins, en mm : elle porte les mêmes ouvertures dans les deux, qu'on superpose pour les aligner. 0 = morceaux bord à bord.",
+  split_whole_sheet: "Morceau par morceau : la marge pleine n'est pas découpée, chaque morceau reste une feuille de matière entière où seules ses ouvertures et ses croix sont découpées. Il masque davantage les voisins et il n'y a rien à découper autour. Demande un format de feuille de matière.",
   split_more: "Une rangée ou une colonne de morceaux de plus (là où les morceaux sont le plus à l'étroit) : les jointures ont plus de place pour contourner les ouvertures, et moins de matière risque de tomber.",
   mat_preset: "Tapis de découpe utilisé : vérifie que la feuille tient dessus et l'affiche dans la mise en page.",
   mat_w_mm: "Largeur du tapis, en mm (sens d'entrée dans la machine).",
@@ -4390,6 +4439,7 @@ async function init() {
   $("split_mode").addEventListener("change", cutChanged);
   $("split_overlap_mm").addEventListener("input", cutChanged);
   $("split_more").addEventListener("change", cutChanged);
+  $("split_whole_sheet").addEventListener("change", cutChanged);
   $("split_margin_mm").addEventListener("input", cutChanged);
   ["mat_w_mm", "mat_h_mm"].forEach(k => $(k).addEventListener("input", () => {
     const s = matSize($("mat_preset").value);
@@ -7772,9 +7822,13 @@ function setupSeamGuides() {
 function seamSVG(sp) {
   const f = v => Math.round(v * 100) / 100, [w, h] = LAST.sheet_mm, fs = f(Math.max(4, Math.min(w, h) / 22));
   const pts = a => a.map(([x, y]) => `${x},${y}`).join(" ");
+  // a whole material sheet: drawn inside the view, so that an edge on (or past) the edge of the
+  // stencil sheet is not clipped by the frame
+  const d = Math.max(w, h) / 300, inside = a => a.map(([x, y]) => [f(Math.min(Math.max(x, d), w - d)), f(Math.min(Math.max(y, d), h - d))]);
   return `<svg class="seamov" viewBox="0 0 ${f(w)} ${f(h)}" preserveAspectRatio="none" aria-hidden="true">` +
     sp.lost.map(a => `<polygon class="lost" points="${pts(a)}"/>`).join("") +
-    sp.edges.map(e => `<polyline${sp.mode === "pieces" ? ' class="margin"' : ""} points="${pts(e)}"/>`).join("") +
+    // edges of the pieces, each in the colour of its piece and of its material sheet
+    sp.edges.map(e => `<polyline class="edge${sp.mode === "pieces" && !(sp.whole || []).includes(e.piece) ? " margin" : ""}" style="stroke:${pieceCol(e.piece.charCodeAt(0) - 65, +e.piece.slice(1) - 1, sp.cols)}" points="${pts((sp.whole || []).includes(e.piece) ? inside(e.pts) : e.pts)}"/>`).join("") +
     // middle lines: the seams themselves piece by piece; assembled, shown while moving them
     (sp.seams || []).map(s => `<polyline class="${sp.mode === "pieces" ? "seam" : "centre"}" points="${pts(s.pts)}"/>`).join("") +
     sp.holes.map(([x, y, r]) => `<circle class="hole" cx="${x}" cy="${y}" r="${r}"/>`).join("") +
@@ -7783,7 +7837,7 @@ function seamSVG(sp) {
       const c = [[-t, -a], [t, -a], [t, -t], [a, -t], [a, t], [t, t], [t, a], [-t, a], [-t, t], [-a, t], [-a, -t], [-t, -t]];
       return `<polygon class="cross${painted ? " painted" : ""}" points="${c.map(([u, v]) => `${f(x + u)},${f(y + v)}`).join(" ")}"/>`;
     }).join("") +
-    sp.pieces.map(([l, x0, y0, x1, y1]) => `<text${(sp.empty || []).includes(l) ? ' class="empty"' : ""} x="${f((x0 + x1) / 2)}" y="${f((y0 + y1) / 2)}" font-size="${fs}">${l}</text>`).join("") +
+    sp.pieces.map(([l, x0, y0, x1, y1]) => `<text${(sp.empty || []).includes(l) ? ' class="empty"' : ` style="fill:${pieceCol(l.charCodeAt(0) - 65, +l.slice(1) - 1, sp.cols)}"`} x="${f((x0 + x1) / 2)}" y="${f((y0 + y1) / 2)}" font-size="${fs}">${l}</text>`).join("") +
     `</svg>`;
 }
 function weakSVG(pts) {

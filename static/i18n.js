@@ -747,6 +747,9 @@ try {
       "Stencil larger than what can be cut in one go (material sheet, mat, cutting width or length). Assembled pieces: each layer is cut into overlapping pieces, to tape together before spraying (registration on the support is unchanged). Piece by piece: each layer is sprayed in several passes, one piece after the other, each registered by its own crosses (very large formats, rigid material); a piece that paints nothing is not cut. One piece: a warning only.",
     "Morceau par morceau": "Piece by piece",
     "Marge pleine au-delà des jointures (mm)": "Solid margin past the seams (mm)",
+    "Feuille entière sous les jointures": "Whole sheet under the seams",
+    "Morceau par morceau : la marge pleine n'est pas découpée, chaque morceau reste une feuille de matière entière où seules ses ouvertures et ses croix sont découpées. Il masque davantage les voisins et il n'y a rien à découper autour. Demande un format de feuille de matière.":
+      "Piece by piece: the solid margin is not cut, each piece stays a whole material sheet in which only its openings and its crosses are cut. It masks the neighbours more and there is nothing to cut around it. Needs a material sheet format.",
     "Morceau par morceau : largeur de matière pleine que chaque morceau garde au-delà de ses jointures, en mm. Elle masque la partie voisine pendant qu'on pulvérise ; plus large = moins de risque de brouillard sur le voisin, mais des morceaux plus nombreux.":
       "Piece by piece: width of solid material each piece keeps past its seams, in mm. It masks the neighbouring part while spraying; wider = less overspray on the neighbour, but more pieces.",
     "Largeur de la bande commune à deux morceaux voisins, en mm : elle porte les mêmes ouvertures dans les deux, qu'on superpose pour les aligner. 0 = morceaux bord à bord.":
@@ -1672,6 +1675,8 @@ try {
     [/^(⚠ Tapis plus large que la machine \((\d+) mm\)\. )?Feuille (\d+) × (\d+) mm : (.+)$/,
       (m, w, mm, a, b, r) => `${w ? `⚠ Mat wider than the machine (${mm} mm). ` : ""}Sheet ${a} × ${b} mm: ${trAny(r)}`],
     [/^Feuille de matière (.+?)( — le pochoir dépasse !)?$/, (m, n, o) => `Material sheet ${decEN(n)}${o ? " — the stencil overflows!" : ""}`],
+    [/^(Pochoir \d+ × \d+ mm : .+?) Feuille entière : choisissez un format de feuille de matière\.$/,
+      (m, a) => `${trAny(a) || a} Whole sheet: choose a material sheet format.`],
     [/^Pochoir (\d+) × (\d+) mm : (.+?)(\. La feuille est plus grande que le tapis : recoupez-la\.)?$/,
       (m, a, b, r, t) => `Stencil ${a} × ${b} mm: ${trAny(r) || r}${t ? ". The sheet is larger than the mat: trim it." : ""}`],
     [/^tient avec la feuille en (portrait|paysage)$/, (m, o) => `fits with the sheet in ${o === "portrait" ? "portrait" : "landscape"}`],
@@ -1750,6 +1755,8 @@ try {
       (m, a, b, c, d, l, f) => `The sheet (${a} × ${b} mm) exceeds the ${c} × ${d} mm mat${l ? " (landscape)" : ""}: ${f === "réduisez la bordure ou la taille du motif" ? "reduce the border or the design size" : "reduce the margin around the support, switch to “sheet inside the support”"}, choose a larger mat or cut it into assembled pieces (Material & cutting section).`],
     [/^Le pochoir \((\d+) × (\d+) mm\) est plus grand que (.+?) : chaque couche sera découpée en (\d+) morceaux \((\d+) × (\d+)\) de (\d+) × (\d+) mm, qui se recouvrent de ([\d,]+) mm\.$/,
       (m, a, b, by, n, r, c, pw, ph, o) => `The stencil (${a} × ${b} mm) is larger than ${limitsEN(by)}: each layer will be cut into ${n} pieces (${r} × ${c}) of ${pw} × ${ph} mm, overlapping by ${decEN(o)} mm.`],
+    [/^Le pochoir \((\d+) × (\d+) mm\) est plus grand que (.+?) : chaque couche sera peinte en (\d+) morceaux \((\d+) × (\d+)\) de (\d+) × (\d+) mm, posés l'un après l'autre, chacun une feuille de matière entière \(au moins ([\d,]+) mm de matière pleine au-delà de chaque jointure\)\.$/,
+      (m, a, b, by, n, r, c, pw, ph, o) => `The stencil (${a} × ${b} mm) is larger than ${limitsEN(by)}: each layer will be sprayed in ${n} pieces (${r} × ${c}) of ${pw} × ${ph} mm, laid one after the other, each a whole material sheet (at least ${decEN(o)} mm of solid material past each seam).`],
     [/^Le pochoir \((\d+) × (\d+) mm\) est plus grand que (.+?) : chaque couche sera peinte en (\d+) morceaux \((\d+) × (\d+)\) de (\d+) × (\d+) mm, posés l'un après l'autre, avec ([\d,]+) mm de matière pleine au-delà de chaque jointure\.$/,
       (m, a, b, by, n, r, c, pw, ph, o) => `The stencil (${a} × ${b} mm) is larger than ${limitsEN(by)}: each layer will be sprayed in ${n} pieces (${r} × ${c}) of ${pw} × ${ph} mm, laid one after the other, with ${decEN(o)} mm of solid material past each seam.`],
     [/^Le pochoir \((\d+) × (\d+) mm\) est plus grand que (.+?) : les morceaux seraient trop petits pour ([\d,]+) mm de matière pleine au-delà des jointures ; réduisez la marge ou choisissez une feuille plus grande\.$/,

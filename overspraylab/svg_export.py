@@ -16,7 +16,7 @@ import numpy as np
 
 from . import split as splitmod
 from .pdf_sheet import Pdf, text_width, wrap
-from .pipeline import (Result, bgr_hex, layer_stats, layer_view, positioning, registration_shapes, simulate,
+from .pipeline import (Result, bgr_hex, layer_stats, layer_view, positioning, registration_shapes, simulate, whole_sheet,
                        simulate_sheet, support_overlap)
 
 CUT = 'fill="none" stroke="#ff0000" stroke-width="0.1"'
@@ -76,8 +76,14 @@ _FR = {
     "piece": "morceau", "Piece": "Morceau", "pieces": "morceaux",
     "OversprayLab - one piece of a stencil, placed at the origin: one compound path (edge, openings, registration holes and marks)":
         "OversprayLab - un morceau de pochoir, placé à l'origine : un tracé composé (bord, ouvertures, trous de calage et repères)",
+    "OversprayLab - one piece of a stencil, in its place on its material sheet (the page): one compound path (edge, openings, registration holes and marks)":
+        "OversprayLab - un morceau de pochoir, à sa place sur sa feuille de matière (la page) : un tracé composé (bord, ouvertures, trous de calage et repères)",
     "OversprayLab - Silhouette Studio file: one compound path per piece of stencil (edge, openings, registration holes and marks), each piece at the origin":
         "OversprayLab - fichier Silhouette Studio : un tracé composé par morceau de pochoir (bord, ouvertures, trous de calage et repères), chaque morceau à l'origine",
+    "OversprayLab - one piece of a stencil, left a whole material sheet (the page, whose edge is not cut): one compound path (openings, registration marks)":
+        "OversprayLab - un morceau de pochoir, laissé en feuille de matière entière (la page, dont le bord n'est pas découpé) : un tracé composé (ouvertures, repères de calage)",
+    "Each stencil is painted in {n} pieces ({rows} x {cols}), laid one after the other; each piece is a whole material sheet, solid at least {m} mm past its seams, which masks its neighbours.":
+        "Chaque pochoir est peint en {n} morceaux ({rows} x {cols}), posés l'un après l'autre ; chaque morceau est une feuille de matière entière, pleine sur au moins {m} mm au-delà de ses jointures, ce qui masque ses voisins.",
     "Assembly of the pieces": "Assemblage des morceaux",
     "Each stencil is cut into {n} pieces ({rows} x {cols}) that overlap by {ov} mm.":
         "Chaque pochoir est découpé en {n} morceaux ({rows} x {cols}) qui se recouvrent de {ov} mm.",
@@ -440,14 +446,16 @@ def _circle_d(cx: float, cy: float, r: float) -> str:
 
 
 def _piece_d(res: Result, cut) -> str:
-    """Everything cut in one piece of a stencil (piece mm) as the data of one compound path: its
-    edge with the openings, registration holes, registration marks."""
+    """Everything cut in one piece of a stencil as the data of one compound path: its edge with the
+    openings, registration holes, registration marks; placed where it goes on its material sheet
+    (PieceCut.page), else at the origin."""
     p = res.params
-    parts = [path_d(pts, p.smooth_curves, p.tolerance_mm) for pts in cut.paths]
-    parts += [_circle_d(x, y, r) for x, y, r in cut.holes]
+    _w, _h, dx, dy = cut.page
+    parts = [path_d(np.asarray(pts) + (dx, dy), p.smooth_curves, p.tolerance_mm) for pts in cut.paths]
+    parts += [_circle_d(x + dx, y + dy, r) for x, y, r in cut.holes]
     for sh in cut.shapes:
-        parts.append("M" + " L".join(f"{_f(x)},{_f(y)}" for x, y in sh["pts"]) + " Z" if sh["type"] == "poly"
-                     else _circle_d(sh["cx"], sh["cy"], sh["r"]))
+        parts.append("M" + " L".join(f"{_f(x + dx)},{_f(y + dy)}" for x, y in sh["pts"]) + " Z" if sh["type"] == "poly"
+                     else _circle_d(sh["cx"] + dx, sh["cy"] + dy, sh["r"]))
     return " ".join(parts)
 
 
@@ -462,10 +470,16 @@ def _piece_name(res: Result, L, cut) -> str:
 
 
 def piece_svg(res: Result, L, cut, material: dict | None = None) -> str:
-    """Cut file of one piece of a stencil, placed at the origin (top-left corner of its box): a
-    single compound path (Silhouette Studio cuts all of it)."""
-    W, H = cut.size
-    comment = (f"{T('OversprayLab - one piece of a stencil, placed at the origin: one compound path (edge, openings, registration holes and marks)')}"
+    """Cut file of one piece of a stencil: as large as its material sheet, the piece in its place on
+    it (or the box of the piece without a sheet format); a single compound path (Silhouette Studio
+    cuts all of it)."""
+    W, H = cut.page[:2]
+    head = ("OversprayLab - one piece of a stencil, left a whole material sheet (the page, whose edge is not cut): "
+            "one compound path (openings, registration marks)" if cut.whole else
+            "OversprayLab - one piece of a stencil, in its place on its material sheet (the page): one compound path "
+            "(edge, openings, registration holes and marks)" if cut.stock is not None else
+            "OversprayLab - one piece of a stencil, placed at the origin: one compound path (edge, openings, registration holes and marks)")
+    comment = (f"{T(head)}"
                f" - {T('layer')} {L.index}/{_count(res)}{_kind(L)} - {T('piece')} {cut.label} - {T('colour')} {bgr_hex(L.color)}"
                f" - {T('material')}: {(material or {}).get('label', T('custom'))}")
     title = f"{T('Stencil layer')} {L.index}{_kind(L)} - {T('Piece')} {cut.label} ({bgr_hex(L.color)})"
@@ -485,8 +499,8 @@ def silhouette_svg(res: Result, material: dict | None = None, cuts: dict | None 
     W, H = res.sheet_mm
     cuts = cuts if cuts is not None else piece_cuts(res)
     if any(cuts.values()):          # stencil cut into pieces: one layer per piece, at the origin
-        W = max(c.size[0] for cs in cuts.values() for c in cs)
-        H = max(c.size[1] for cs in cuts.values() for c in cs)
+        W = max(c.page[0] for cs in cuts.values() for c in cs)
+        H = max(c.page[1] for cs in cuts.values() for c in cs)
     head = ("OversprayLab - Silhouette Studio file: one compound path per piece of stencil (edge, openings, "
             "registration holes and marks), each piece at the origin" if any(cuts.values()) else
             "OversprayLab - Silhouette Studio file: one compound path per stencil (openings, sheet outline and marks)")
@@ -684,6 +698,17 @@ def sheet_pdf(res: Result, name: str, cuts: dict | None = None) -> bytes:
     return pdf.output()
 
 
+# colours of the pieces, as in the interface (pieceCol in static/index.html): neighbours in a row or
+# a column never share one
+PIECE_RGB = [(147, 51, 234), (37, 99, 235), (234, 88, 12), (22, 163, 74), (219, 39, 119), (13, 148, 136),
+             (202, 138, 4), (79, 70, 229), (220, 38, 38), (8, 145, 178), (101, 163, 13), (161, 98, 7)]
+
+
+def _piece_bgr(label: str, cols: int) -> tuple:
+    r, g, b = PIECE_RGB[((ord(label[0]) - 65) * cols + int(label[1:]) - 1) % len(PIECE_RGB)]
+    return (b, g, r)
+
+
 def _assembly_view(res: Result, L, sp, max_px: int = 900, crosses: dict | None = None) -> tuple[bytes, int, int]:
     """JPEG of a stencil with the edges of its pieces, their names (grey: not cut), the
     registration holes or crosses and the material that falls."""
@@ -698,11 +723,16 @@ def _assembly_view(res: Result, L, sp, max_px: int = 900, crosses: dict | None =
         cv2.fillPoly(img, [np.round(a * s).astype(np.int32)], (60, 60, 225))
     alone = sp.mode == "pieces"
     for seam in sp.seams:
-        if alone:                   # the seam divides the openings; the edges of the solid margins, thin
+        if alone:                   # the seam divides the openings
             cv2.polylines(img, [np.round(seam.points() * s).astype(np.int32)], False, (160, 30, 150), 3, cv2.LINE_AA)
-        for off in ((-sp.half, sp.half) if sp.half > 0 else (0.0,)):
-            cv2.polylines(img, [np.round(seam.points(off) * s).astype(np.int32)], False, (200, 150, 200) if alone
-                          else (160, 30, 150), 1 if alone else 2, cv2.LINE_AA)
+    # edges of the pieces, each in the colour of its piece (and of its material sheet on screen); a
+    # piece left a whole material sheet: the sheet
+    sheets = splitmod.whole_sheets(res, sp)
+    for lab, pts in splitmod.piece_edges(sp, sheets):
+        q = np.round(pts * s).astype(np.int32)
+        if lab in sheets:           # inside the image: an edge on (or past) the edge of the sheet stays visible
+            q = np.clip(q, 1, (img.shape[1] - 2, img.shape[0] - 2))
+        cv2.polylines(img, [q], False, _piece_bgr(lab, sp.cols), 1 if alone and lab not in sheets else 2, cv2.LINE_AA)
     for x, y, r in sp.holes:
         cv2.circle(img, (round(x * s), round(y * s)), max(2, round(r * s)), (40, 140, 30), 2, cv2.LINE_AA)
     for lab, pts in (crosses or {}).items():
@@ -715,7 +745,7 @@ def _assembly_view(res: Result, L, sp, max_px: int = 900, crosses: dict | None =
         (tw, th), _ = cv2.getTextSize(lab, cv2.FONT_HERSHEY_SIMPLEX, 1.0, 2)
         org = (round(cx - tw / 2), round(cy + th / 2))
         cv2.putText(img, lab, org, cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 6, cv2.LINE_AA)
-        cv2.putText(img, lab, org, cv2.FONT_HERSHEY_SIMPLEX, 1.0, (170, 170, 170) if lab in empty else (160, 30, 150),
+        cv2.putText(img, lab, org, cv2.FONT_HERSHEY_SIMPLEX, 1.0, (170, 170, 170) if lab in empty else _piece_bgr(lab, sp.cols),
                     2, cv2.LINE_AA)
     ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
     return jpg.tobytes(), img.shape[1], img.shape[0]
@@ -739,7 +769,10 @@ def _assembly_pages(pdf: Pdf, res: Result, cuts: dict | None = None) -> None:
     pdf.text(L0, y, T("Pieces, one after the other") if alone else T("Assembly of the pieces"), 14, bold=True)
     ov = _num(plan.overlap)
     if alone:
-        lines = [T("Each stencil is painted in {n} pieces ({rows} x {cols}), laid one after the other; past its "
+        lines = [T("Each stencil is painted in {n} pieces ({rows} x {cols}), laid one after the other; each piece is "
+                   "a whole material sheet, solid at least {m} mm past its seams, which masks its neighbours.")
+                 if whole_sheet(p) else
+                 T("Each stencil is painted in {n} pieces ({rows} x {cols}), laid one after the other; past its "
                    "seams each piece is solid for {m} mm, which masks its neighbours."),
                  T("Pencil the crosses of each piece on the support with the ruler (table below, from the support's "
                    "top-left corner). For each layer, lay each piece with its cross windows on its crosses, spray, "
@@ -913,16 +946,18 @@ def _piece_shapes(res: Result, cut) -> list[tuple[tuple, bytes]]:
     return out
 
 
-def _draw_piece(pdf: Pdf, size: tuple, shapes: list, origin: tuple, clip: tuple, view: tuple):
+def _draw_piece(pdf: Pdf, size: tuple, shapes: list, origin: tuple, clip: tuple, view: tuple,
+                whole: bool = False):
     """One piece, (0, 0) of its box at `origin` (page mm), clipped to `clip`: what is cut out in
-    grey (around the piece and its openings: even-odd fill with the box), its cut lines in black,
-    the box dotted."""
+    grey (around the piece and its openings: even-odd fill with the box; `whole`: the box is the
+    material sheet, only the openings), its cut lines in black, the box dotted."""
     W, H = size
     x0, y0, x1, y1 = view
     pdf.begin_mm(origin, clip)
     sel = [o for (a, b, c, d), o in shapes if c >= x0 - 1 and a <= x1 + 1 and d >= y0 - 1 and b <= y1 + 1]
     box = f"0 0 {_f(W)} {_f(H)} re".encode()
-    pdf.path(b"\n".join([box] + sel), fill=OPENING_FILL)
+    if sel or not whole:
+        pdf.path(b"\n".join(([] if whole else [box]) + sel), fill=OPENING_FILL)
     if sel:
         pdf.path(b"\n".join(sel), stroke="#000000", line_w=0.15)
     pdf.path(box, stroke="#000000", line_w=0.15, dash=True)
@@ -971,7 +1006,7 @@ def layer_pdf(res: Result, L, name: str, mode: str, cut=None) -> bytes:
     else:
         W, H = cut.size
         shapes = _piece_shapes(res, cut)
-        draw = lambda pdf, origin, clip, view: _draw_piece(pdf, (W, H), shapes, origin, clip, view)
+        draw = lambda pdf, origin, clip, view: _draw_piece(pdf, (W, H), shapes, origin, clip, view, cut.whole)
         sheet_cut, piece = True, f"{T('Piece')} {cut.label}"
     if mode == "full":
         ml, mt, mr, mb = 10.0, 16.0, 10.0, 10.0
@@ -1090,6 +1125,8 @@ def project_files(res: Result, material: dict | None, name: str = "stencil",
         # stencil cut into pieces (None: one piece)
         "morceaux": ({"mode": res.params.split_mode, "rangees": plan.rows, "colonnes": plan.cols,
                       "recouvrement_mm": plan.overlap, "format_morceau_mm": [round(v, 1) for v in plan.piece_mm],
+                      # piece by piece: each piece left a whole material sheet (margin not cut)
+                      "feuille_entiere": whole_sheet(res.params),
                       # piece by piece: crosses of each piece from the support's top-left corner
                       "croix_mm": {lab: [[round(x - res.sup_off_mm[0], 1), round(y - res.sup_off_mm[1], 1)]
                                          for x, y, _t in pts]

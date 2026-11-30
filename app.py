@@ -830,7 +830,8 @@ def compute(sess, data):
             "weak_points": [list(w) for w in getattr(L, "weak_points", ())],
             # stencil cut into pieces: edges of the pieces, their names, registration holes and the
             # material that falls (sheet mm), drawn by the browser
-            "split": splitmod.split_json(L.split, crosses) if plan is not None else None,
+            "split": (splitmod.split_json(L.split, crosses, splitmod.whole_sheets(res, L.split))
+                      if plan is not None else None),
             "auto_bridges": [[round(v / p.px_per_mm, 2) for v in b[:4]]
                              for b in L.bridges[getattr(L, "manual_bridges", 0):]],
             # layer view without highlights + bridges and removed details as separate overlays

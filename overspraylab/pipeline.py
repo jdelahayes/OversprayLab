@@ -310,6 +310,9 @@ class Params:
     split_overlap_mm: float = 12.0
     split_margin_mm: float = 25.0  # "pieces": solid material past each seam (masks the neighbouring part)
     split_more: bool = False       # one more row or column of pieces: more room to move the seams
+    # "pieces" with a material sheet format: each piece is its whole material sheet, not cut along
+    # its solid margin (which is then the least solid material past its seams)
+    split_whole_sheet: bool = False
     # points the seams of a layer must go through, moved by hand (JSON list, see split.parse_guides)
     split_guides: str = ""
     # Registration
@@ -519,7 +522,8 @@ def sheet_rect(p: Params, vis_mm: tuple) -> tuple[float, float, float, float]:
 # Settings used only to check / plan the cut (resolve_layout): never by `build`, so that changing
 # them reuses the computed geometry (app.compute)
 CUT_KEYS = ("machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
-            "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_guides")
+            "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_guides",
+            "split_whole_sheet")
 PIECE_MIN_MM = 20.0   # a piece must exceed the overlap by this much (else: no plan)
 FIT_TOL_MM = 0.05     # rounding of the scale (0.01 %) and of the crop, nothing physical
 
@@ -528,6 +532,11 @@ def split_overlap(p: Params) -> float:
     """Width of the strip two neighbouring pieces share (mm): the overlap of the assembled pieces, or
     in the "pieces" mode the solid margin of each piece past the seam, on both sides of it."""
     return 2 * p.split_margin_mm if p.split_mode == "pieces" else p.split_overlap_mm
+
+
+def whole_sheet(p: Params) -> bool:
+    """Piece by piece, each piece left a whole material sheet (needs a sheet format)."""
+    return p.split_mode == "pieces" and p.split_whole_sheet and p.stock_w_mm > 0 and p.stock_h_mm > 0
 
 
 def piece_limits(p: Params) -> tuple[float, float, str, str] | None:
@@ -689,7 +698,9 @@ def resolve_layout(p: Params, img_shape) -> tuple[Layout, list[str]]:
         size = f"{plan.count} morceaux ({plan.rows} × {plan.cols}) de {plan.piece_mm[0]:.0f} × {plan.piece_mm[1]:.0f} mm"
         if plan.count and p.split_mode == "pieces":
             warnings.append(f"{dims} : chaque couche sera peinte en {size}, posés l'un après l'autre, "
-                            f"avec {g(p.split_margin_mm)} mm de matière pleine au-delà de chaque jointure.")
+                            + (f"chacun une feuille de matière entière (au moins {g(p.split_margin_mm)} mm de "
+                               f"matière pleine au-delà de chaque jointure)." if whole_sheet(p) else
+                               f"avec {g(p.split_margin_mm)} mm de matière pleine au-delà de chaque jointure."))
         elif plan.count:
             warnings.append(f"{dims} : chaque couche sera découpée en {size}, qui se recouvrent de {g(plan.overlap)} mm.")
         elif p.split_mode == "pieces":

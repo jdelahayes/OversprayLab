@@ -108,7 +108,13 @@ registration on the support does not change.
   the layer, with a warning: hold it with a manual bridge, or tick **One more piece** (one more row
   or column where the pieces are most cramped, which gives the seams more room).
 - The layer views show the edges of the pieces and their names (A1, A2…: row letter, column
-  number). The export holds one SVG (and PDF) per piece, placed at the origin, and `silhouette.svg`
+  number). With the **Sheet** button, each piece shows the material sheet it is cut from, in its
+  colour (piece solid, sheet dashed): turned so that the piece fits, laid against the corner of the
+  piece on the outside of the stencil, so that what is left of the sheet is one L-shaped offcut.
+  Since each piece is turned as it fits, the orientation of the mat and of the material sheet is not
+  offered while the stencil is in pieces, and the mat is not drawn under the stencil sheet.
+  The export holds one SVG per piece, as large as that material sheet with the piece in the same
+  place (at the origin without a sheet format), one PDF per piece, and `silhouette.svg`
   one layer per piece; the spraying sheet adds an assembly page with the pieces of each layer and
   the number of material sheets needed.
 
@@ -119,7 +125,9 @@ spraying. The seams keep away from the openings (an opening a seam cuts is paint
 and reported). Each piece has two registration crosses of its own, at the same places for every
 layer and measured from the support's top-left corner (a table on the spraying sheet), preferably
 where no layer paints so that the pencil marks stay visible. A piece that paints nothing in a
-layer is not cut.
+layer is not cut. With a material sheet format, **Whole sheet under the seams** leaves the solid
+margin uncut: each piece stays its whole material sheet, in which only its own openings, marks and
+crosses are cut (the margin is then the least solid material past the seams).
 
 In both modes the seams can be **moved by hand**: on a layer view, the **Seams** tool (J) lets you
 drag a seam, which then goes through the point where you drop it (within the room it has, so that
