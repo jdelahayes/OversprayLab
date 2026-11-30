@@ -140,9 +140,10 @@ crop and the layout, like the manual bridges; Delete removes the selected one, *
 those of the layer.
 
 While composing, the **pieces pause** (header button, next to the bridges pause) skips the cut into
-pieces (no seam search, no crosses), which saves its time on every computation. A snapshot, an
-export or the Seams tool compute the pieces anyway, without leaving the pause; a result computed
-during the pause is never exported or saved.
+pieces (no seam search, no crosses), which saves its time on every computation. On both pause
+buttons, a double click turns the pause on or off, and a single click computes the bridges or the
+pieces once without leaving the pause. A snapshot, an export or the Seams tool compute the pieces
+anyway; a result computed during the pause is never exported or saved.
 
 ![Layout view with the cutting mat](docs/screenshots/layout.jpg)
 

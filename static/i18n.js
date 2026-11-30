@@ -48,22 +48,24 @@ try {
     "Chaque calcul ajoute le temps passé dans chaque fonction au fichier timings.jsonl du dossier du projet (gardé en mémoire jusqu'à la première snapshot).":
       "Each computation adds the time spent in each function to the timings.jsonl file of the project folder (kept in memory until the first snapshot).",
     "Ponts automatiques désactivés dans les réglages": "Automatic bridges turned off in the settings",
-    "Ponts en pause : le calcul se fait sans les ponts automatiques. Cliquer pour les recalculer":
-      "Bridges paused: the computation skips the automatic bridges. Click to compute them again",
-    "Mettre les ponts en pause pendant la composition : le calcul se fait sans les ponts automatiques (plus rapide) ; la carte des appuis et l'outil Ponts manuels sont fermés. Une snapshot, un export, la carte des appuis ou l'outil Ponts manuels rouverts les calculent quand même, sans quitter la pause":
-      "Pause the bridges while composing: the computation skips the automatic bridges (faster); the support map and the Manual bridges tool are closed. A snapshot, an export, or the support map or Manual bridges tool shown again still compute them, without leaving the pause",
-    "Ponts en pause, mais le résultat affiché a ses ponts : le dernier calcul les a faits pour une snapshot, un export, la carte des appuis ou l'outil Ponts manuels. Les calculs suivants se font sans eux, sauf tant que la carte des appuis ou l'outil Ponts manuels est affiché. Cliquer pour quitter la pause":
-      "Bridges paused, but the result shown has its bridges: the last computation made them for a snapshot, an export, the support map or the Manual bridges tool. The next computations skip them, except while the support map or the Manual bridges tool is shown. Click to leave the pause",
+    "Ponts en pause : le calcul se fait sans les ponts automatiques. Cliquer pour les calculer une fois (la pause reste), double-cliquer pour quitter la pause":
+      "Bridges paused: the computation skips the automatic bridges. Click to compute them once (the pause stays), double-click to leave the pause",
+    "Double-cliquer pour mettre les ponts en pause pendant la composition : le calcul se fait sans les ponts automatiques (plus rapide) ; la carte des appuis et l'outil Ponts manuels sont fermés. Un clic, une snapshot, un export, la carte des appuis ou l'outil Ponts manuels rouverts les calculent quand même, sans quitter la pause":
+      "Double-click to pause the bridges while composing: the computation skips the automatic bridges (faster); the support map and the Manual bridges tool are closed. A click, a snapshot, an export, or the support map or Manual bridges tool shown again still compute them, without leaving the pause",
+    "Ponts en pause, mais le résultat affiché a ses ponts : le dernier calcul les a faits (clic, snapshot, export, carte des appuis ou outil Ponts manuels). Les calculs suivants se font sans eux, sauf tant que la carte des appuis ou l'outil Ponts manuels est affiché. Double-cliquer pour quitter la pause":
+      "Bridges paused, but the result shown has its bridges: the last computation made them (click, snapshot, export, support map or Manual bridges tool). The next computations skip them, except while the support map or the Manual bridges tool is shown. Double-click to leave the pause",
     "Ponts automatiques en pause": "Automatic bridges paused",
     "Morceaux en pause (jointures non calculées)": "Pieces paused (seams not computed)", "Morceaux en pause": "Pieces paused",
     "Morceaux en pause : recalculez avec les morceaux avant d'enregistrer": "Pieces paused: compute again with the pieces before saving",
     "Morceaux en pause : recalculez avec les morceaux avant d'exporter": "Pieces paused: compute again with the pieces before exporting",
-    "Morceaux en pause, mais le résultat affiché a ses jointures : le dernier calcul les a faites pour une snapshot, un export ou l'outil Jointures. Les calculs suivants se font sans elles, sauf tant que l'outil Jointures est actif. Cliquer pour quitter la pause":
-      "Pieces paused, but the result shown has its seams: the last computation made them for a snapshot, an export or the Seams tool. The next computations are made without them, except while the Seams tool is on. Click to leave the pause",
-    "Morceaux en pause : le calcul se fait sans découper le pochoir en morceaux (ni jointures, ni croix). Cliquer pour les recalculer":
-      "Pieces paused: the computation does not cut the stencil into pieces (no seams, no crosses). Click to compute them again",
-    "Mettre les morceaux en pause pendant la composition : le calcul se fait sans chercher les jointures (plus rapide). Une snapshot, un export ou l'outil Jointures les calculent quand même, sans quitter la pause":
-      "Pause the pieces while composing: the computation does not search the seams (faster). A snapshot, an export or the Seams tool compute them anyway, without leaving the pause",
+    "Morceaux en pause, mais le résultat affiché a ses jointures : le dernier calcul les a faites (clic, snapshot, export ou outil Jointures). Les calculs suivants se font sans elles, sauf tant que l'outil Jointures est actif. Double-cliquer pour quitter la pause":
+      "Pieces paused, but the result shown has its seams: the last computation made them (click, snapshot, export or Seams tool). The next computations are made without them, except while the Seams tool is on. Double-click to leave the pause",
+    "Morceaux en pause : le calcul se fait sans découper le pochoir en morceaux (ni jointures, ni croix). Cliquer pour les calculer une fois (la pause reste), double-cliquer pour quitter la pause":
+      "Pieces paused: the computation does not cut the stencil into pieces (no seams, no crosses). Click to compute them once (the pause stays), double-click to leave the pause",
+    "Double-cliquer pour mettre les morceaux en pause pendant la composition : le calcul se fait sans chercher les jointures (plus rapide). Un clic, une snapshot, un export ou l'outil Jointures les calculent quand même, sans quitter la pause":
+      "Double-click to pause the pieces while composing: the computation does not search the seams (faster). A click, a snapshot, an export or the Seams tool compute them anyway, without leaving the pause",
+    "Double-cliquer pour mettre les ponts en pause": "Double-click to pause the bridges", "Double-cliquer pour mettre les morceaux en pause": "Double-click to pause the pieces",
+    "Le résultat affiché a déjà ses ponts": "The result shown already has its bridges", "Le résultat affiché a déjà ses jointures": "The result shown already has its seams",
     "(automatiques en pause)": "(automatic ones paused)",
     "Export impossible : le calcul n'a pas abouti": "Export impossible: the computation did not complete",
     "Ponts en pause : recalculez avec les ponts avant d'enregistrer": "Bridges paused: compute again with the bridges before saving",

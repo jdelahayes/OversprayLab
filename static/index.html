@@ -4373,7 +4373,13 @@ async function init() {
   ["margin_mm", ...MAT_FIELDS].forEach(k => $(k).addEventListener("input", schedule));
   $("n_layers").addEventListener("input", renderReco);
   $("calcBtn").onclick = () => process();
-  $("brPause").onclick = () => {
+  // pause buttons: a click computes once with the bridges / pieces (the pause stays), a double click
+  // turns the pause on or off
+  pauseClicks($("brPause"), () => {
+    if (!BR_PAUSE) return status("Double-cliquer pour mettre les ponts en pause");
+    if (LAST && LAST.bridges_paused) computeOnce("bridges");
+    else status("Le résultat affiché a déjà ses ponts");
+  }, () => {
     BR_PAUSE = !BR_PAUSE; savePref("bridges_paused", BR_PAUSE);
     if (BR_PAUSE) {          // what keeps the bridges computed is closed (they can be shown again)
       if ($("lgSupport").getAttribute("aria-pressed") === "true") $("lgSupport").click();
@@ -4382,15 +4388,19 @@ async function init() {
     syncBridgePause();
     // pausing keeps the result shown (it has its bridges): the next change computes without them
     if (!BR_PAUSE && LAST && LAST.bridges_paused) schedule();
-  };
+  });
   $("bridges").addEventListener("change", syncBridgePause);
-  $("spPause").onclick = () => {
+  pauseClicks($("spPause"), () => {
+    if (!SP_PAUSE) return status("Double-cliquer pour mettre les morceaux en pause");
+    if (LAST && LAST.split_paused) computeOnce("split");
+    else status("Le résultat affiché a déjà ses jointures");
+  }, () => {
     SP_PAUSE = !SP_PAUSE; savePref("split_paused", SP_PAUSE);
     if (SP_PAUSE && SG.on) setSeamTool(false);      // what keeps the seams computed is closed
     syncSplitPause();
     // pausing keeps the result shown (it has its seams): the next change computes without them
     if (!SP_PAUSE && LAST && LAST.split_paused) schedule();
-  };
+  });
   $("auto_calc").addEventListener("change", () => {
     if (autoCalc() && DIRTY) process();            // back to auto mode: catch up with the changes
     updateCalcBtn(); rememberSettings();
@@ -5778,8 +5788,9 @@ function historyGo(step) {
 // save a paused result. Button: orange = paused, result without bridges; green = paused, but the
 // result shown has its bridges (last computation made them for one of these needs).
 let BR_PAUSE = prefs().bridges_paused === true, BR_FORCE = false;   // the pause is remembered by the browser
+let BR_ONCE = false;      // click on the pause button: one computation with the bridges
 // what makes a computation keep the bridges during the pause (also written in the timings log)
-const bridgesKeptBy = () => [BR_FORCE && "snapshot_or_export", !document.body.classList.contains("no-support") && "support_map",
+const bridgesKeptBy = () => [BR_FORCE && "snapshot_or_export", BR_ONCE && "button", !document.body.classList.contains("no-support") && "support_map",
                              bridgeTool() && "bridge_tool"].filter(Boolean);
 const bridgesWanted = () => bridgesKeptBy().length > 0;
 // automatic bridges on: the structural ones, or the screen bridges of the halftone lines (also paused)
@@ -5794,9 +5805,9 @@ function syncBridgePause() {
   b.setAttribute("aria-pressed", String(BR_PAUSE && !off));
   b.classList.toggle("held", held);
   b.title = off ? "Ponts automatiques désactivés dans les réglages"
-    : held ? "Ponts en pause, mais le résultat affiché a ses ponts : le dernier calcul les a faits pour une snapshot, un export, la carte des appuis ou l'outil Ponts manuels. Les calculs suivants se font sans eux, sauf tant que la carte des appuis ou l'outil Ponts manuels est affiché. Cliquer pour quitter la pause"
-    : BR_PAUSE ? "Ponts en pause : le calcul se fait sans les ponts automatiques. Cliquer pour les recalculer"
-    : "Mettre les ponts en pause pendant la composition : le calcul se fait sans les ponts automatiques (plus rapide) ; la carte des appuis et l'outil Ponts manuels sont fermés. Une snapshot, un export, la carte des appuis ou l'outil Ponts manuels rouverts les calculent quand même, sans quitter la pause";
+    : held ? "Ponts en pause, mais le résultat affiché a ses ponts : le dernier calcul les a faits (clic, snapshot, export, carte des appuis ou outil Ponts manuels). Les calculs suivants se font sans eux, sauf tant que la carte des appuis ou l'outil Ponts manuels est affiché. Double-cliquer pour quitter la pause"
+    : BR_PAUSE ? "Ponts en pause : le calcul se fait sans les ponts automatiques. Cliquer pour les calculer une fois (la pause reste), double-cliquer pour quitter la pause"
+    : "Double-cliquer pour mettre les ponts en pause pendant la composition : le calcul se fait sans les ponts automatiques (plus rapide) ; la carte des appuis et l'outil Ponts manuels sont fermés. Un clic, une snapshot, un export, la carte des appuis ou l'outil Ponts manuels rouverts les calculent quand même, sans quitter la pause";
 }
 // ---------------- Pieces paused ----------------
 // Header button, as the bridges pause: while composing, the computations do not cut the stencil
@@ -5805,7 +5816,8 @@ function syncBridgePause() {
 // refuses to export or save a paused result. Orange = paused, result without seams; green = paused,
 // but the result shown has its seams. Shown only when the stencil is cut into pieces.
 let SP_PAUSE = prefs().split_paused === true, SP_FORCE = false;   // remembered by the browser
-const splitKeptBy = () => [SP_FORCE && "snapshot_or_export", SG.on && "seam_tool"].filter(Boolean);
+let SP_ONCE = false;      // click on the pause button: one computation with the pieces
+const splitKeptBy = () => [SP_FORCE && "snapshot_or_export", SP_ONCE && "button", SG.on && "seam_tool"].filter(Boolean);
 const splitOn = () => $("split_mode").value !== "none" && inPieces(sheetPlan());
 const splitPaused = () => SP_PAUSE && splitOn() && splitKeptBy().length === 0;   // sent with a computation
 function syncSplitPause() {
@@ -5813,9 +5825,26 @@ function syncSplitPause() {
   b.hidden = !on;
   b.setAttribute("aria-pressed", String(SP_PAUSE && on));
   b.classList.toggle("held", held);
-  b.title = held ? "Morceaux en pause, mais le résultat affiché a ses jointures : le dernier calcul les a faites pour une snapshot, un export ou l'outil Jointures. Les calculs suivants se font sans elles, sauf tant que l'outil Jointures est actif. Cliquer pour quitter la pause"
-    : SP_PAUSE ? "Morceaux en pause : le calcul se fait sans découper le pochoir en morceaux (ni jointures, ni croix). Cliquer pour les recalculer"
-    : "Mettre les morceaux en pause pendant la composition : le calcul se fait sans chercher les jointures (plus rapide). Une snapshot, un export ou l'outil Jointures les calculent quand même, sans quitter la pause";
+  b.title = held ? "Morceaux en pause, mais le résultat affiché a ses jointures : le dernier calcul les a faites (clic, snapshot, export ou outil Jointures). Les calculs suivants se font sans elles, sauf tant que l'outil Jointures est actif. Double-cliquer pour quitter la pause"
+    : SP_PAUSE ? "Morceaux en pause : le calcul se fait sans découper le pochoir en morceaux (ni jointures, ni croix). Cliquer pour les calculer une fois (la pause reste), double-cliquer pour quitter la pause"
+    : "Double-cliquer pour mettre les morceaux en pause pendant la composition : le calcul se fait sans chercher les jointures (plus rapide). Un clic, une snapshot, un export ou l'outil Jointures les calculent quand même, sans quitter la pause";
+}
+// Click / double click on a pause button: `once` after a short delay unless a double click comes
+function pauseClicks(b, once, toggle) {
+  let t = null;
+  b.onclick = () => { clearTimeout(t); t = setTimeout(() => { t = null; once(); }, 260); };
+  b.ondblclick = () => { clearTimeout(t); t = null; toggle(); };
+}
+// One computation with what a pause leaves out ("bridges" or "split"), the pause staying. What the
+// result shown already has is kept too: the cut into pieces depends on the bridges (it is made on the
+// openings they leave), so a click on one pause button must not take away what the other one made
+async function computeOnce(what) {
+  const wait = async () => { while (busy) await new Promise(ok => setTimeout(ok, 100)); };
+  await wait();
+  BR_ONCE = what === "bridges" || (!!LAST && !LAST.bridges_paused);
+  SP_ONCE = what === "split" || (!!LAST && !LAST.split_paused);
+  try { clearTimeout(timer); await process(); await wait(); }
+  finally { BR_ONCE = SP_ONCE = false; syncBridgePause(); syncSplitPause(); }
 }
 // the seam tool was just turned on: a result without seams is recomputed
 function needSplit() {
