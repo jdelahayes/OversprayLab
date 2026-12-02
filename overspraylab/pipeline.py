@@ -1847,6 +1847,29 @@ def merge_area_mm2(amount: float) -> float:
     return 0.3 * 300.0 ** (min(amount, 150.0) / 100.0)
 
 
+def fill_specks(opening: np.ndarray, p: Params) -> int:
+    """Paints the material islands smaller than the minimum area (`min_area_mm2`): specks the
+    exclusive stacking and the lines cut into a layer leave where they take pixels back (trim_taken
+    removes the thin bits of opening around them, which can leave material touching the rest only
+    diagonally, from a pixel up to a few mm²). The cleaning removes such holes (clean_mask), no
+    merge may paint them when they touch another layer, and each would get a bridge of its own.
+    Modifies `opening` in place; returns their number."""
+    ppm = p.px_per_mm
+    amax = p.min_area_mm2 * ppm * ppm
+    if amax < 1:
+        return 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats((opening == 0).astype(np.uint8), connectivity=4)
+    if n <= 2:
+        return 0
+    small = st[:, cv2.CC_STAT_AREA] < amax
+    small[0] = False                     # the opening itself
+    small[int(lab[0, 0])] = False        # the material around the sheet
+    if not small.any():
+        return 0
+    opening[small[lab]] = 255
+    return int(small.sum())
+
+
 def merge_zones(opening: np.ndarray, p: Params, hidden: np.ndarray | None = None,
                 weight: float = 1.0, protect: np.ndarray | None = None,
                 others: np.ndarray | None = None) -> tuple[np.ndarray, int]:
@@ -3293,6 +3316,8 @@ def layer_job(job):
     opening, hidden, p, weight, protect, manual, others, *more = job
     screen = more[0] if more else None
     share = more[1] if len(more) > 1 else None
+    if p.stencil_style != "halftone":       # (a screen keeps its small islands of material on purpose)
+        fill_specks(opening, p)             # specks left by the stacking: painted, never bridged
     merged, n_merged = merge_zones(opening, p, hidden, weight, protect, others)
     s = opening.copy()                      # what the layer paints once its bridges are retouched
     if share:

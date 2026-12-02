@@ -82,6 +82,10 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   returns None (full build) only in the halftone style when lighter lines go back under the bridges
   of a changed darker layer (`halftone_under_bridges`). A new build step that depends on the
   bridges must be taken into account there.
+- `layer_job` paints the material islands smaller than `min_area_mm2` before the merges
+  (`fill_specks`): the exclusive stacking and the lines cut into a layer (`trim_taken`) leave specks
+  of a pixel or more touching another layer, which no merge may paint and each got a micro-bridge.
+  Not in the halftone style (its screen keeps small islands of material on purpose).
 - Primer stencil (`primer_layer`, kind "primer", index 0, first in `res.layers`): made last, in
   `build` and in `rebridge`, from what the final layers paint once retouched. It is never numbered
   with the colour layers (`layer_colors`, effects and `L<n>` destinations skip it; its colour is
