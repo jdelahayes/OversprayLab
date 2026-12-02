@@ -1003,6 +1003,9 @@ try {
     "Un seul morceau d'ouverture : la couche reste un seul pochoir": "A single piece of opening: the layer stays one stencil",
     "Nombre de pochoirs pour cette couche : ses ouvertures sont réparties entre eux, pulvérisés l'un après l'autre avec la même peinture. Chaque pochoir tient sa matière par les zones que peignent les autres : beaucoup moins de ponts, et plus aucun visible aux coutures.":
       "Number of stencils for this layer: its openings are shared between them, sprayed one after the other with the same paint. Each stencil holds its material by the areas the others paint: far fewer bridges, and none visible at the seams.",
+    "Détails fins": "Finer details",
+    "Détails fins : garde les bandes de matière plus fines que la bande mini du matériau (jusqu'à 0,5 mm) quand leurs deux côtés tombent dans des pochoirs différents (chaque pochoir n'en voit qu'un côté ouvert) ; les autres sont repeintes comme avec un seul pochoir. Plus de coutures ; la largeur de ces bandes dépend du calage entre les pochoirs.":
+      "Finer details: keeps the material strips narrower than the material's minimum strip (down to 0.5 mm) when their two sides fall in different stencils (each stencil sees only one side opened); the others are painted over as with a single stencil. More seams; the width of these strips depends on the registration between the stencils.",
     "Largeur de couture : là où un pochoir s'arrête, il garde une bande de matière de cette largeur à travers l'ouverture, peinte par un autre pochoir de la couche. Plus large = plus solide.":
       "Seam width: where a stencil stops, it keeps a strip of material this wide across the opening, painted by another stencil of the layer. Wider = stronger.",
     "Recouvrement : chaque pochoir dépasse de cette distance dans les ouvertures des autres (peint deux fois), pour qu'un petit décalage au calage ne laisse pas de manque.":

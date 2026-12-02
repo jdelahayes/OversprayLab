@@ -252,8 +252,9 @@ class Params:
     layer_colors: str = ""
     # Effects stacks of the colour layers (JSON, see overspraylab/effects.py); "" = none
     layer_effects: str = ""
-    # Colour layers cut into several stencils (see overspraylab/parts.py): "3=2:3:0.5" (layer number
-    # -> stencils : seam width mm : overlap mm); layers not listed are cut as one stencil
+    # Colour layers cut into several stencils (see overspraylab/parts.py): "3=2:3:0.5:1" (layer number
+    # -> stencils : seam width mm : overlap mm : finer details, 1 = cleaned relaxed, see clean_mask);
+    # layers not listed are cut as one stencil
     layer_parts: str = ""
     # Primer stencil (layer 0, sprayed first): what the layers paint, e.g. in white so that the
     # colours stay bright on a dark support (see primer_opening). Shrunk by `primer_inset_mm` (an edge
@@ -1607,17 +1608,24 @@ def flatten_zones(labels: np.ndarray, k: int, lab: np.ndarray, zones: np.ndarray
 # 3-4. Layers + cutting constraints
 # --------------------------------------------------------------------------
 
+RELAX_STRIP_MM = 0.5       # relaxed cleaning: narrowest material strip kept (see clean_mask)
+
+
 def clean_mask(mask: np.ndarray, p: Params, extra_area_mm2: float = 0.0,
-               exempt: tuple | None = None) -> np.ndarray:
+               exempt: tuple | None = None, relaxed: bool = False) -> np.ndarray:
     """Material limits of a layer. `exempt`: (pieces, holes) bool masks or None (see `area_exempt`):
-    the pieces, resp. holes, that overlap them only need `min_area_mm2`, without `extra_area_mm2`."""
+    the pieces, resp. holes, that overlap them only need `min_area_mm2`, without `extra_area_mm2`.
+    `relaxed`: a layer cut into several stencils (parts.py) with "finer details" on keeps the material strips down to
+    RELAX_STRIP_MM and the holes down to `min_area_mm2`: shared between its stencils, a strip with
+    its sides in different stencils is held by what the other one paints; the others are closed
+    per stencil (parts.split_layer), or the layer cleaned again (strict_again)."""
     check_cancel()
     ppm = p.px_per_mm
     m = mask
     r_open = p.min_opening_mm * ppm / 2
     if r_open >= 0.5:
         m = cv2.morphologyEx(m, cv2.MORPH_OPEN, disk(r_open))
-    r_close = p.min_strip_mm * ppm / 2
+    r_close = (min(RELAX_STRIP_MM, p.min_strip_mm) if relaxed else p.min_strip_mm) * ppm / 2
     if r_close >= 0.5:
         m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, disk(r_close))
     check_cancel()
@@ -1626,7 +1634,21 @@ def clean_mask(mask: np.ndarray, p: Params, extra_area_mm2: float = 0.0,
         a0 = int(p.min_area_mm2 * ppm * ppm)
         pieces, holes = exempt if exempt is not None else (None, None)
         m = remove_small(m, amin, exempt=pieces, exempt_px=a0)
-        m = 255 - remove_small(255 - m, amin, keep_border=True, exempt=holes, exempt_px=a0)
+        m = 255 - remove_small(255 - m, a0 if relaxed else amin, keep_border=True, exempt=holes, exempt_px=a0)
+    return m
+
+
+def strict_again(opening: np.ndarray, p: Params, extra_area_mm2: float = 0.0) -> np.ndarray:
+    """A layer cleaned `relaxed` (clean_mask) that stays one stencil: the strips narrower than the
+    minimum and the holes smaller than the minimum area closed (what clean_mask does otherwise)."""
+    ppm = p.px_per_mm
+    m = opening
+    r_close = p.min_strip_mm * ppm / 2
+    if r_close >= 0.5:
+        m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, disk(r_close))
+    amin = int((p.min_area_mm2 + extra_area_mm2) * ppm * ppm)
+    if amin > 1:
+        m = 255 - remove_small(255 - m, amin, keep_border=True)
     return m
 
 
@@ -3275,9 +3297,13 @@ def layer_job(job):
     s = opening.copy()                      # what the layer paints once its bridges are retouched
     if share:
         from . import parts as partsmod
-        split = partsmod.split_layer(opening, p, *share)
+        n, seam, ov, relaxed, extra = (*share, False, 0.0)[:5]
+        split = partsmod.split_layer(opening, p, n, seam, ov, relaxed=relaxed)
         if split is not None:
             return _parts_job(s, split, hidden, p, manual, merged, n_merged)
+        if relaxed:                         # stays one stencil: its material limits after all
+            opening[:] = strict_again(opening, p, extra)
+            s = opening.copy()
     manual = [sg[:6] for sg in manual]      # the stencil a bridge was drawn on: one stencil here
     m_drawn, m_states, forbid = apply_manual_bridges(opening, manual, p)
     pre = opening.copy() if needs_pre(manual) else None
@@ -3333,7 +3359,7 @@ def _parts_job(s: np.ndarray, split: tuple, hidden: np.ndarray | None, p: Params
 
 
 def layer_shares(p: Params) -> dict:
-    """{layer number: (stencils, seam mm, overlap mm)} of the colour layers cut into several stencils
+    """{layer number: (stencils, seam mm, overlap mm, relaxed)} of the colour layers cut into several stencils
     (Params.layer_parts); only in the flat-colour style."""
     if p.stencil_style != "fill" or not p.layer_parts:
         return {}
@@ -4191,10 +4217,13 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
         if prep.fg is not None:            # removed background: left as bare support
             t &= prep.fg
         targets.append(np.where(t, 255, 0).astype(np.uint8))
+    # layers cut into several stencils: cleaned relaxed (strips their stencils can hold)
+    shares = layer_shares(p)
+    relax = {li for li in range(len(color_ids)) if shares.get(li + 1, (0, 0, 0, False))[3]} if not halftone else set()
     if not halftone:
         # the layers are cleaned independently of each other: in parallel
-        cleaned_all = run_threads([(lambda t=t, e=e: clean_mask(t, p, extra_area, e))
-                                   for t, e in zip(targets, exempts)])
+        cleaned_all = run_threads([(lambda t=t, e=e, r=li in relax: clean_mask(t, p, extra_area, e, r))
+                                   for li, (t, e) in enumerate(zip(targets, exempts))])
     if p.fill_gaps and not cumulative(p) and cleaned_all:   # cumulative: the layer below shows
         cleaned_all, targets = fill_gaps(cleaned_all, targets, labels, prep.palette, color_ids, p)
 
@@ -4270,7 +4299,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
             line = clean_mask(stroke, p)
             targets[li] = targets[li] | stroke
             before = cleaned_all[li]
-            cleaned_all[li] = clean_mask(cleaned_all[li] | line, p)
+            cleaned_all[li] = clean_mask(cleaned_all[li] | line, p, relaxed=li in relax)
             if li + 1 in fx:
                 pre_fx[li] = pre_fx[li] | line
             if excl:
@@ -4292,7 +4321,6 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
 
     # Each layer (bridges + vectorisation) is independent of the others: computed in parallel
     by_layer = manual.assign("color", [(li + 1, prep.palette[ci]) for li, ci in enumerate(color_ids)])
-    shares = layer_shares(p)
 
     def layer_job_of(li, ci, forbid_extra=None):
         check_cancel()
@@ -4320,10 +4348,13 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
             others = forbid_extra if others is None else (others | forbid_extra)
         screen = [(x1 + X0, y1 + Y0, x2 + X0, y2 + Y0, w)
                   for x1, y1, x2, y2, w in ht_bridges.get(li, [])] if halftone else []
-        share = shares.get(li + 1)        # layer cut into several stencils
+        # layer cut into several stencils: (stencils, seam, overlap, relaxed, detail supplement)
+        share = (*shares[li + 1][:3], li in relax, extra_area) if li + 1 in shares else None
         more = [screen or None, share] if share else ([screen] if screen else [])
         return (place(cleaned), hidden, pj, float(np.clip(de / 40.0, 0.15, 1.0)), protect,
                 manual.segments(by_layer.get(li + 1, [])), others, *more)
+
+    place_off = (X0, Y0)
 
     def color_layer(li, ci, result, mb=manual):
         (opening, (bridges, n_isl, n_short, n_struct, n_weak), paths, merged, n_merged,
@@ -4338,6 +4369,12 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
                   bridge_cut=cut)
         if split:
             L.parts, L.part_report = part_layers(L, split[0][0], p), split[0][1]
+            # what its stencils paint (strips closed in a stencil included) against the target
+            X0_, Y0_ = place_off
+            done = _retouched_opening(opening, cut)[Y0_:Y0_ + H, X0_:X0_ + W]
+            L.lost = cv2.bitwise_xor(done, target)
+            for P in L.parts:
+                P.lost = L.lost
         return L
 
     # Outline stencils, painted last, above all layers: one per outline layer (A, B...), made of

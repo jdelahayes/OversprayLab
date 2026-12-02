@@ -221,7 +221,10 @@ island, and where a part is held from one side only), the pieces of opening they
 over the stencils so that two pieces separated by thin material go to different stencils, and where
 a stencil stops at a seam it keeps a tab of material (the seam width) that another stencil paints.
 The stencils overlap slightly (painted twice) so that a small registration error leaves no gap, and
-need far fewer bridges, none of them visible at the seams. They are numbered **3.1, 3.2…**: each has
+need far fewer bridges, none of them visible at the seams. With **Finer details** (on the card),
+such a layer also keeps material strips narrower than the minimum strip (down to 0.5 mm) when their
+two sides fall in different stencils (seams are added at the tips of those strips), instead of
+painting them over. They are numbered **3.1, 3.2…**: each has
 its own view, bridges (a manual bridge drawn on one stays on it), export files and notches (the
 layer's notches, an empty slot, then one notch per stencil number).
 

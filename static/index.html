@@ -7509,8 +7509,9 @@ function render() {
   $("layers").querySelectorAll(".lpartsrow").forEach(row => row.onchange = () => {
     const num = (sel, d) => { const e = row.querySelector(sel), v = e ? parseFloat(e.value) : NaN; return isFinite(v) ? v : d; };
     const cur = layerParts()[+row.dataset.idx] || PART_DEF;
+    const fine = row.querySelector(".lpfine");
     setLayerParts(+row.dataset.idx, { n: +row.querySelector(".lpn").value,
-      seam: clamp(num(".lpseam", cur.seam), 0.5, 20), ov: clamp(num(".lpov", cur.ov), 0, 5) });
+      seam: clamp(num(".lpseam", cur.seam), 0.5, 20), ov: clamp(num(".lpov", cur.ov), 0, 5), fine: fine ? fine.checked : cur.fine });
   });
   hideLayerInfo();                                                 // its card was just replaced
   $("layers").querySelectorAll(".linfo").forEach(b => {
@@ -9461,23 +9462,24 @@ async function paSave() {
 }
 
 // ---------------- Layers cut into several stencils ----------------
-// Field layer_parts: "3=2:3:0.5;4=3:3:0.5" (layer number -> stencils : seam width mm : overlap mm,
-// see overspraylab/parts.py), set from the card of each colour layer (flat-colour style)
-const PART_DEF = { n: 1, seam: 3, ov: 0.5 };
+// Field layer_parts: "3=2:3:0.5:1;4=3:3:0.5" (layer number -> stencils : seam width mm : overlap mm :
+// finer details 1 = on, see overspraylab/parts.py), set from the card of each colour layer (flat-colour style)
+const PART_DEF = { n: 1, seam: 3, ov: 0.5, fine: false };
 function layerParts() {
   const m = {};
   String($("layer_parts").value || "").split(";").forEach(e => {
     const [k, v] = e.split("=");
     if (!k || !v) return;
-    const [n, seam, ov] = v.split(":").map(parseFloat);
-    if (n >= 2) m[+k] = { n, seam: isFinite(seam) ? seam : PART_DEF.seam, ov: isFinite(ov) ? ov : PART_DEF.ov };
+    const [n, seam, ov, fine] = v.split(":").map(parseFloat);
+    if (n >= 2) m[+k] = { n, seam: isFinite(seam) ? seam : PART_DEF.seam, ov: isFinite(ov) ? ov : PART_DEF.ov, fine: fine === 1 };
   });
   return m;
 }
 function setLayerParts(idx, conf) {
   const m = layerParts();
   if (conf && conf.n >= 2) m[idx] = conf; else delete m[idx];
-  $("layer_parts").value = Object.keys(m).sort((a, b) => a - b).map(k => `${k}=${m[k].n}:${m[k].seam}:${m[k].ov}`).join(";");
+  $("layer_parts").value = Object.keys(m).sort((a, b) => a - b)
+    .map(k => `${k}=${m[k].n}:${m[k].seam}:${m[k].ov}${m[k].fine ? ":1" : ""}`).join(";");
   if (SEL !== null && LAST && LAST.layers[SEL] && LAST.layers[SEL].index === idx) PART = 1;
   status(conf && conf.n >= 2 ? `Couche ${idx} : ${conf.n} pochoirs` : `Couche ${idx} : un seul pochoir`);
   schedule();
@@ -9489,7 +9491,8 @@ function partsRow(L) {
   return `<div class="lpartsrow" data-idx="${L.index}">
     <label title="Nombre de pochoirs pour cette couche : ses ouvertures sont réparties entre eux, pulvérisés l'un après l'autre avec la même peinture. Chaque pochoir tient sa matière par les zones que peignent les autres : beaucoup moins de ponts, et plus aucun visible aux coutures.">Pochoirs <select class="lpn">${[1, 2, 3].map(n => `<option value="${n}"${n === c.n ? " selected" : ""}>${n}</option>`).join("")}</select></label>
     ${c.n > 1 ? `<label title="Largeur de couture : là où un pochoir s'arrête, il garde une bande de matière de cette largeur à travers l'ouverture, peinte par un autre pochoir de la couche. Plus large = plus solide.">Couture <input class="lpseam" type="number" min="0.5" max="20" step="0.5" value="${c.seam}"> mm</label>
-    <label title="Recouvrement : chaque pochoir dépasse de cette distance dans les ouvertures des autres (peint deux fois), pour qu'un petit décalage au calage ne laisse pas de manque.">Recouvrement <input class="lpov" type="number" min="0" max="5" step="0.1" value="${c.ov}"> mm</label>` : ""}
+    <label title="Recouvrement : chaque pochoir dépasse de cette distance dans les ouvertures des autres (peint deux fois), pour qu'un petit décalage au calage ne laisse pas de manque.">Recouvrement <input class="lpov" type="number" min="0" max="5" step="0.1" value="${c.ov}"> mm</label>
+    <label title="Détails fins : garde les bandes de matière plus fines que la bande mini du matériau (jusqu'à 0,5 mm) quand leurs deux côtés tombent dans des pochoirs différents (chaque pochoir n'en voit qu'un côté ouvert) ; les autres sont repeintes comme avec un seul pochoir. Plus de coutures ; la largeur de ces bandes dépend du calage entre les pochoirs."><input class="lpfine" type="checkbox"${c.fine ? " checked" : ""}> Détails fins</label>` : ""}
   </div>`;
 }
 

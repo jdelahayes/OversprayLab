@@ -1715,7 +1715,7 @@ timings.instrument(vars(pl), (
     "build", "recolor", "rebridge", "clean_mask", "exclusive_layers", "trim_taken", "fill_gaps", "outline_entries",
     "lines_into_layers", "merge_line_islands", "subject_silhouette", "detect_key_details", "_line_candidates",
     "_compute_candidates", "_image_grad", "_line_response", "_along_contours", "_crest", "_fdog_strength",
-    "run_layer_jobs", "layer_job", "_parts_job", "apply_manual_bridges", "merge_zones", "hold_material", "add_bridges",
+    "run_layer_jobs", "layer_job", "_parts_job", "strict_again", "apply_manual_bridges", "merge_zones", "hold_material", "add_bridges",
     "add_struct_bridges", "late_manual", "vectorize", "image_sim", "simulate_sheet", "delta_e",
     "layer_view", "layer_overlays", "opening_without_bridges", "registration_shapes", "positioning"))
 # stencil pieces: a layer's split (_make: seam search, lost material, crossings, holes), the crosses
@@ -1723,7 +1723,7 @@ timings.instrument(vars(pl), (
 timings.instrument(vars(splitmod), ("layer_split", "_make", "_search", "_lost", "_crossings", "_holes",
                                      "piece_crosses", "split_json", "piece_cuts"))
 # layers cut into several stencils: the share (seams, graph of the pieces, their colouring)
-timings.instrument(vars(partsmod), ("split_layer", "_split", "_seams", "_graph", "colour_pieces"))
+timings.instrument(vars(partsmod), ("split_layer", "_split", "_seams", "_tip_seams", "_graph", "colour_pieces"))
 timings.instrument(globals(), ("compute", "pre_view", "png_b64", "rgba_b64", "zone_regions", "subject_area"))
 
 

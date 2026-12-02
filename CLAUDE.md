@@ -92,6 +92,18 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   smoothed logits (a skeleton gave the same lines 5x slower). Uses `outline_follow_mm`
   (advised 8 mm); the zone's channel setting is ignored (hidden in the UI).
 
+## Layers cut into several stencils
+
+- `overspraylab/parts.py`, setting `layer_parts` ("3=2:3:0.5:1", set on the layer cards, flat-colour
+  style only). `res.layers` stays one Layer per paint (what it paints = union of its stencils, used by
+  the render, stacking, lines, primer); its stencils are `Layer.parts` (part 1, 2...: "3.1", "3.2").
+  Code that cuts, shows or exports stencils goes through `pl.stencils(res)` / `pl.stencil_name`.
+- With "finer details" (4th value 1) such a layer is cleaned `relaxed` (`clean_mask`: strips down to
+  RELAX_STRIP_MM, small holes kept);
+  its stencils hold or close those strips; if it cannot be shared, `layer_job` cleans it again
+  strictly (`strict_again`). Manual bridges with "part" apply to that stencil only.
+- Notches of a stencil: the layer's, an empty slot, then the stencil number (`registration_shapes`).
+
 ## Projects folder and snapshots
 
 - `overspraylab/projects.py`: one folder per project in `projets/` (git-ignored; `OVERSPRAYLAB_PROJECTS`
