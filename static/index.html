@@ -537,9 +537,14 @@
                 border: 1px solid var(--line); border-radius: 5px; font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
   .card .linfo.lwarn { color: #d97706; cursor: pointer; }
   /* layer cut into several stencils: its settings, and one view per stencil (3.1, 3.2...) */
-  .lpartsrow { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin: 4px 0 2px; color: var(--ink); }
-  .lpartsrow label { display: inline-flex; gap: 4px; align-items: center; cursor: default; }
-  .lpartsrow input[type=number] { width: 4.2em; }
+  .card .lpartsbtn { padding: 2px 5px; line-height: 0; border-radius: 999px; color: var(--muted); display: inline-flex;
+                     align-items: center; gap: 2px; }
+  .card .lpartsbtn.on { color: var(--accent); }
+  .card .lpartsbtn .lpcount { font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums; }
+  .partspop .prow { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+  .partspop .prow input[type=number], .partspop .prow select { width: 5em; flex: none; }
+  .partspop .prow.fine { justify-content: flex-start; }
+  .partspop .prow:has(:disabled) { opacity: .5; }
   .lparts { display: grid; gap: 3px; background: var(--line); }
   .lpart { position: relative; cursor: pointer; }
   .lpart.sel::after { content: ""; position: absolute; inset: 0; z-index: 7; pointer-events: none;
@@ -916,6 +921,7 @@
   </div>
 </div>
 <div class="colorpop" id="colorPop" role="dialog" aria-label="Couleur de la couche" hidden></div>
+<div class="colorpop partspop" id="partsPop" role="dialog" aria-label="Pochoirs de la couche" hidden></div>
 <div class="paledit" id="palEdit" role="dialog" aria-label="Éditeur de palette" hidden></div>
 <div class="modalback" id="projAll" hidden><div class="pa" role="dialog" aria-modal="true" aria-labelledby="pjTitle">
   <div class="pa-head pj-head"><h3 id="pjTitle">Tous les projets</h3><p class="hint" id="pjInfo"></p>
@@ -4535,7 +4541,7 @@ async function init() {
     setOrder(on); savePref("palette_order", on);
     status(on ? "Autres couleurs : ordre clair → foncé conservé" : "Autres couleurs : toutes les combinaisons");
   };
-  setupColorPop();
+  setupColorPop(); setupPartsPop();
   setupPickPop();
   setupCurve(); setupHisto(); drawHisto();
   const PRE_SLIDERS = ["pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_saturation", "pre_sharpen"];
@@ -7480,6 +7486,7 @@ function render() {
             ? "Couleur verrouillée : les palettes, « Autres couleurs », Auto et l'assistant de palette n'y touchent pas — cliquer pour déverrouiller"
             : "Verrouiller la couleur : les palettes, « Autres couleurs », Auto et l'assistant de palette n'y toucheront plus"}">${ICO_LOCK(on)}</button>`)(isLocked(L)) : ""}
           ${fxBadge(L)}
+          ${partsBtn(L)}
           ${L.kind !== "outline" && L.tone != null ? `<button type="button" class="lflat${FLAT_COVS["t" + L.tone] > 0 ? " on" : ""}" data-tone="${L.tone}" title="Peindre un aplat dans cette couche : les zones peintes (ou objets sélectionnés) prennent la couleur de cette couche, les détails francs restent (onglet Masques, masque Aplats)" aria-label="Peindre un aplat dans cette couche">${ICO_FLAT}</button>` : ""}
           <button type="button" class="linfo${L.weak_spots ? " lwarn" : ""}" aria-label="Informations sur la couche">${ICO_INFO}<span class="linfo-body" hidden>
             ${L.weak_spots ? `<span class="tipwarn">⚠ ${L.weak_spots} partie(s) fragile(s)</span><br>
@@ -7491,7 +7498,6 @@ function render() {
             Coupe : ${L.cut_length_m} m · détails supprimés : ${L.lost_pct} %
             ${L.part_report ? `<br>${L.parts.length} pochoirs : ${L.part_report.seams} coutures, ${L.part_report.windows} peinte(s) par un autre pochoir` : ""}</span></button>
           <button type="button" class="eye" aria-pressed="${!HIDDEN.has(L.index)}" title="Afficher / masquer dans la prévisualisation" aria-label="Afficher / masquer dans la prévisualisation">${eyeIcon(!HIDDEN.has(L.index))}</button></div>
-        ${partsRow(L)}
         ${LAST.bridges_paused ? `<span style="color:#d97706">Ponts automatiques en pause</span><br>` : ""}
         ${LAST.split_paused ? `<span style="color:#d97706">Morceaux en pause (jointures non calculées)</span><br>` : ""}
         ${L.short_islands ? `<span style="color:#d97706">⚠ ${L.short_islands} îlot(s) sans place pour ${val("min_bridges")} ponts</span><br>` : ""}
@@ -7506,13 +7512,7 @@ function render() {
         `<span class="lpname" data-noi18n>${P.name}</span>${layerStack(P)}</div>`).join("")}</div>` : layerStack(L)}
     </div>`).join("");
   $("layers").querySelectorAll(".lcolor").forEach(b => b.onclick = () => openColorPop(b));
-  $("layers").querySelectorAll(".lpartsrow").forEach(row => row.onchange = () => {
-    const num = (sel, d) => { const e = row.querySelector(sel), v = e ? parseFloat(e.value) : NaN; return isFinite(v) ? v : d; };
-    const cur = layerParts()[+row.dataset.idx] || PART_DEF;
-    const fine = row.querySelector(".lpfine");
-    setLayerParts(+row.dataset.idx, { n: +row.querySelector(".lpn").value,
-      seam: clamp(num(".lpseam", cur.seam), 0.5, 20), ov: clamp(num(".lpov", cur.ov), 0, 5), fine: fine ? fine.checked : cur.fine });
-  });
+  $("layers").querySelectorAll(".lpartsbtn").forEach(b => b.onclick = () => openPartsPop(b));
   hideLayerInfo();                                                 // its card was just replaced
   $("layers").querySelectorAll(".linfo").forEach(b => {
     b.onmouseenter = b.onfocus = () => showLayerInfo(b);
@@ -7526,7 +7526,7 @@ function render() {
     if (e.target.closest(".fxbadge")) { showFxLayer(+e.target.closest(".fxbadge").dataset.idx); return; }
     if (e.target.closest(".lflat")) { flatOpen("t" + e.target.closest(".lflat").dataset.tone); return; }
     if (e.target.closest(".lcolor")) return;                       // colour picker: no selection
-    if (e.target.closest(".lpartsrow")) return;                    // stencils of the layer: no selection
+    if (e.target.closest(".lpartsbtn")) return;                    // stencils of the layer: no selection
     const pe = e.target.closest(".lpart");                         // one stencil of a layer cut into several
     if (pe) {
       const i = +c.dataset.i, k = +pe.dataset.part;
@@ -9484,16 +9484,55 @@ function setLayerParts(idx, conf) {
   status(conf && conf.n >= 2 ? `Couche ${idx} : ${conf.n} pochoirs` : `Couche ${idx} : un seul pochoir`);
   schedule();
 }
-// Settings of the stencils of a colour layer, in its card
-function partsRow(L) {
+// Stencils of a colour layer: a button in its card (the number of stencils when more than one)
+// opening a small window with the settings (applied as they change)
+const ICO_PARTS = `<svg class="ico" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="12" height="14" rx="1.5"/><path d="M8 3h11.5A1.5 1.5 0 0 1 21 4.5V17"/></svg>`;
+function partsBtn(L) {
   if (L.kind !== "color" || val("stencil_style") !== "fill") return "";
-  const c = layerParts()[L.index] || PART_DEF;
-  return `<div class="lpartsrow" data-idx="${L.index}">
-    <label title="Nombre de pochoirs pour cette couche : ses ouvertures sont réparties entre eux, pulvérisés l'un après l'autre avec la même peinture. Chaque pochoir tient sa matière par les zones que peignent les autres : beaucoup moins de ponts, et plus aucun visible aux coutures.">Pochoirs <select class="lpn">${[1, 2, 3].map(n => `<option value="${n}"${n === c.n ? " selected" : ""}>${n}</option>`).join("")}</select></label>
-    ${c.n > 1 ? `<label title="Largeur de couture : là où un pochoir s'arrête, il garde une bande de matière de cette largeur à travers l'ouverture, peinte par un autre pochoir de la couche. Plus large = plus solide.">Couture <input class="lpseam" type="number" min="0.5" max="20" step="0.5" value="${c.seam}"> mm</label>
-    <label title="Recouvrement : chaque pochoir dépasse de cette distance dans les ouvertures des autres (peint deux fois), pour qu'un petit décalage au calage ne laisse pas de manque.">Recouvrement <input class="lpov" type="number" min="0" max="5" step="0.1" value="${c.ov}"> mm</label>
-    <label title="Détails fins : garde les bandes de matière plus fines que la bande mini du matériau (jusqu'à 0,5 mm) quand leurs deux côtés tombent dans des pochoirs différents (chaque pochoir n'en voit qu'un côté ouvert) ; les autres sont repeintes comme avec un seul pochoir. Plus de coutures ; la largeur de ces bandes dépend du calage entre les pochoirs."><input class="lpfine" type="checkbox"${c.fine ? " checked" : ""}> Détails fins</label>` : ""}
-  </div>`;
+  const c = layerParts()[L.index];
+  return `<button type="button" class="lpartsbtn${c ? " on" : ""}" data-idx="${L.index}" aria-haspopup="dialog" ` +
+    `title="${c ? `Couche ${L.index} en ${c.n} pochoirs — cliquer pour régler` : `Découper la couche ${L.index} en plusieurs pochoirs`}" ` +
+    `aria-label="Pochoirs de la couche">${ICO_PARTS}${c ? `<span class="lpcount" data-noi18n>${c.n}</span>` : ""}</button>`;
+}
+let PARTS_IDX = null;                    // layer whose stencils window is open
+function closePartsPop() { $("partsPop").hidden = true; PARTS_IDX = null; }
+function openPartsPop(btn) {
+  const idx = +btn.dataset.idx, pop = $("partsPop");
+  if (!pop.hidden && PARTS_IDX === idx) return closePartsPop();
+  PARTS_IDX = idx;
+  fillPartsPop();
+  const r = btn.getBoundingClientRect(), w = 236;
+  pop.hidden = false;
+  const h = pop.getBoundingClientRect().height;
+  Object.assign(pop.style, { left: Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + "px",
+    top: (r.bottom + 6 + h < innerHeight ? r.bottom + 6 : Math.max(8, r.top - h - 6)) + "px" });
+  pop.querySelector(".lpn").focus();
+}
+function fillPartsPop() {
+  const c = layerParts()[PARTS_IDX] || PART_DEF, off = c.n > 1 ? "" : " disabled";
+  $("partsPop").innerHTML = `<strong>Couche ${PARTS_IDX} : pochoirs</strong>
+    <label class="prow" title="Nombre de pochoirs pour cette couche : ses ouvertures sont réparties entre eux, pulvérisés l'un après l'autre avec la même peinture. Chaque pochoir tient sa matière par les zones que peignent les autres : beaucoup moins de ponts, et plus aucun visible aux coutures."><span>Pochoirs</span><select class="lpn">${[1, 2, 3].map(n => `<option value="${n}"${n === c.n ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+    <label class="prow" title="Largeur de couture : là où un pochoir s'arrête, il garde une bande de matière de cette largeur à travers l'ouverture, peinte par un autre pochoir de la couche. Plus large = plus solide."><span>Couture (mm)</span><input class="lpseam" type="number" min="0.5" max="20" step="0.5" value="${c.seam}"${off}></label>
+    <label class="prow" title="Recouvrement : chaque pochoir dépasse de cette distance dans les ouvertures des autres (peint deux fois), pour qu'un petit décalage au calage ne laisse pas de manque."><span>Recouvrement (mm)</span><input class="lpov" type="number" min="0" max="5" step="0.1" value="${c.ov}"${off}></label>
+    <label class="prow fine" title="Détails fins : garde les bandes de matière plus fines que la bande mini du matériau (jusqu'à 0,5 mm) quand leurs deux côtés tombent dans des pochoirs différents (chaque pochoir n'en voit qu'un côté ouvert) ; les autres sont repeintes comme avec un seul pochoir. Plus de coutures ; la largeur de ces bandes dépend du calage entre les pochoirs."><input class="lpfine" type="checkbox"${c.fine ? " checked" : ""}${off}><span>Détails fins</span></label>
+    <p class="cphint">${c.n > 1 ? "Chaque pochoir tient sa matière par ce que peignent les autres." : "Un seul pochoir : choisissez 2 ou 3 pour répartir les ouvertures."}</p>`;
+}
+function setupPartsPop() {
+  const pop = $("partsPop");
+  pop.onchange = () => {
+    if (PARTS_IDX === null) return;
+    const q = s => pop.querySelector(s), num = (s, d) => { const v = parseFloat(q(s).value); return isFinite(v) ? v : d; };
+    const cur = layerParts()[PARTS_IDX] || PART_DEF;
+    setLayerParts(PARTS_IDX, { n: +q(".lpn").value, seam: clamp(num(".lpseam", cur.seam), 0.5, 20),
+      ov: clamp(num(".lpov", cur.ov), 0, 5), fine: q(".lpfine").checked });
+    const focus = document.activeElement && document.activeElement.className;
+    fillPartsPop();                      // fields enabled / disabled with the number of stencils
+    if (focus && q("." + focus)) q("." + focus).focus();
+  };
+  pop.onkeydown = e => { if (e.key === "Escape") closePartsPop(); };
+  document.addEventListener("pointerdown", e => { if (!pop.hidden && !e.target.closest("#partsPop, .lpartsbtn")) closePartsPop(); });
+  window.addEventListener("resize", closePartsPop);
+  document.querySelector(".layercol").addEventListener("scroll", closePartsPop);
 }
 
 // ---------------- Layer paint colours ----------------

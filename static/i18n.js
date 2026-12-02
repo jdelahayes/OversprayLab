@@ -1004,6 +1004,10 @@ try {
     "Nombre de pochoirs pour cette couche : ses ouvertures sont réparties entre eux, pulvérisés l'un après l'autre avec la même peinture. Chaque pochoir tient sa matière par les zones que peignent les autres : beaucoup moins de ponts, et plus aucun visible aux coutures.":
       "Number of stencils for this layer: its openings are shared between them, sprayed one after the other with the same paint. Each stencil holds its material by the areas the others paint: far fewer bridges, and none visible at the seams.",
     "Détails fins": "Finer details",
+    "Couture (mm)": "Seam (mm)", "Recouvrement (mm)": "Overlap (mm)",
+    "Chaque pochoir tient sa matière par ce que peignent les autres.": "Each stencil holds its material by what the others paint.",
+    "Un seul pochoir : choisissez 2 ou 3 pour répartir les ouvertures.": "A single stencil: choose 2 or 3 to share the openings.",
+    "Pochoirs de la couche": "Stencils of the layer",
     "Détails fins : garde les bandes de matière plus fines que la bande mini du matériau (jusqu'à 0,5 mm) quand leurs deux côtés tombent dans des pochoirs différents (chaque pochoir n'en voit qu'un côté ouvert) ; les autres sont repeintes comme avec un seul pochoir. Plus de coutures ; la largeur de ces bandes dépend du calage entre les pochoirs.":
       "Finer details: keeps the material strips narrower than the material's minimum strip (down to 0.5 mm) when their two sides fall in different stencils (each stencil sees only one side opened); the others are painted over as with a single stencil. More seams; the width of these strips depends on the registration between the stencils.",
     "Largeur de couture : là où un pochoir s'arrête, il garde une bande de matière de cette largeur à travers l'ouverture, peinte par un autre pochoir de la couche. Plus large = plus solide.":
@@ -1575,6 +1579,9 @@ try {
       (m, a, b, c) => `${a} stencils: ${b} seams, ${c} painted by another stencil`],
     [/^Couche (\d+) : (\d+) pochoirs$/, (m, a, b) => `Layer ${a}: ${b} stencils`],
     [/^Couche (\d+) : un seul pochoir$/, (m, a) => `Layer ${a}: a single stencil`],
+    [/^Couche (\d+) : pochoirs$/, (m, a) => `Layer ${a}: stencils`],
+    [/^Couche (\d+) en (\d+) pochoirs — cliquer pour régler$/, (m, a, b) => `Layer ${a} in ${b} stencils — click to adjust`],
+    [/^Découper la couche (\d+) en plusieurs pochoirs$/, (m, a) => `Cut layer ${a} into several stencils`],
     [/^Pont manuel ajouté au pochoir (\d+\.\d+)$/, (m, a) => `Manual bridge added to stencil ${a}`],
     [/^(★ .+) \(perso\)$/, (m, n) => `${n} (custom)`],
     [/^Pochoir (\d+) \(traits\) : peinture (#[0-9a-f]{6})$/i, (m, n, c) => `Stencil ${n} (lines): paint ${c}`],
