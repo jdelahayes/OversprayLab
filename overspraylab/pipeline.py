@@ -252,6 +252,9 @@ class Params:
     layer_colors: str = ""
     # Effects stacks of the colour layers (JSON, see overspraylab/effects.py); "" = none
     layer_effects: str = ""
+    # Colour layers cut into several stencils (see overspraylab/parts.py): "3=2:3:0.5" (layer number
+    # -> stencils : seam width mm : overlap mm); layers not listed are cut as one stencil
+    layer_parts: str = ""
     # Primer stencil (layer 0, sprayed first): what the layers paint, e.g. in white so that the
     # colours stay bright on a dark support (see primer_opening). Shrunk by `primer_inset_mm` (an edge
     # of the primer showing past a colour is far more visible than a colour edge on the support);
@@ -2758,6 +2761,8 @@ def hold_material(opening: np.ndarray, p: Params, hidden: np.ndarray | None = No
 #   void     - obsolete: an end has no material of the layer within the snap tolerance
 #              (drawing it would leave a tab hanging in the opening).
 # Obsolete bridges are ignored but kept, so undoing the change makes them active again.
+# A colour bridge with "part": k was drawn on stencil k of a layer cut into several (parts.py): it
+# is cut in that stencil only (a bridge without it, in each stencil it crosses).
 # An entry with "type": "block" is an automatic bridge removed by hand: its segment, widened by a
 # margin (BLOCK_MARGIN_MM, at least twice the bridge width), is a zone no automatic bridge of the
 # layer may touch (state ok, layer or outside only).
@@ -2810,6 +2815,9 @@ def parse_manual_bridges(txt: str) -> list[dict]:
                 continue
         seen.add(bid)
         extra = ({"type": "block"} if typ == "block" else {}) | ({"after": True} if b.get("after") is True else {})
+        part = b.get("part")
+        if kind == "color" and isinstance(part, int) and not isinstance(part, bool) and 1 <= part <= 9:
+            extra["part"] = part           # drawn on that stencil of a layer cut into several
         out.append({"id": bid, **extra, "layer": layer, "kind": kind,
                     "ref": ref, "pts": [round(float(np.clip(v, -2.0, 3.0)), 6) for v in pts]})
     return out
@@ -2837,7 +2845,8 @@ def assign_manual(bridges: list[dict], refs: list[tuple]) -> dict[int, list[dict
 
 
 def manual_segments(bridges: list[dict], src_map, img_off: tuple, img_size: tuple) -> list[tuple]:
-    """[(id, type, x1, y1, x2, y2)] in sheet pixels (floats). `src_map`: ((x0, y0, x1, y1) part of the
+    """[(id, type, x1, y1, x2, y2)] in sheet pixels (floats), followed by the stencil of the layer
+    for a bridge drawn on one stencil of a layer cut into several (see _parts_job). `src_map`: ((x0, y0, x1, y1) part of the
     source used for the computed image area, (width, height) of the source); `img_off`, `img_size`:
     that area in the sheet (pixels)."""
     (sx0, sy0, sx1, sy1), (sw, sh) = src_map
@@ -2851,7 +2860,7 @@ def manual_segments(bridges: list[dict], src_map, img_off: tuple, img_size: tupl
         if b.get("after"):
             typ = "lateblock" if typ == "block" else "late"
         out.append((b["id"], typ, X0 + (u1 * sw - sx0) * fx, Y0 + (v1 * sh - sy0) * fy,
-                    X0 + (u2 * sw - sx0) * fx, Y0 + (v2 * sh - sy0) * fy))
+                    X0 + (u2 * sw - sx0) * fx, Y0 + (v2 * sh - sy0) * fy, *([b["part"]] if b.get("part") else [])))
     return out
 
 
@@ -3166,6 +3175,12 @@ class Layer:
     # stencil cut into pieces (split.LayerSplit): seams of this layer, made for one plan and one
     # opening (kept while both stay the same); None = not computed
     split: object = None
+    # Layer cut into several stencils (Params.layer_parts, see parts.py): one Layer per stencil
+    # (`part` 1, 2...: stencil "3.1", "3.2"...), None = a single stencil. The layer itself then
+    # stands for the paint: its opening is their union, its bridges and paths theirs (see `stencils`)
+    parts: list | None = None
+    part: int = 0            # stencil of its layer (1..), 0 = the layer itself
+    part_report: dict | None = None   # how the layer was shared (parts.split_layer)
 
 
 @dataclass
@@ -3227,9 +3242,12 @@ def recolor(res: "Result", p: Params) -> "Result":
     """Previous result with the paints of `p.layer_colors` and `p.primer_color` (same openings, bridges and paths):
     only valid when `colors_only(p)` and nothing but `layer_colors` changed."""
     paints = parse_layer_colors(p.layer_colors)
-    layers = [replace(L, color=hex_to_bgr(p.primer_color)) if L.kind == "primer"
+
+    def paint(L, color):             # a layer cut into several stencils: theirs too
+        return replace(L, color=color, parts=[replace(P, color=color) for P in L.parts] if L.parts else None)
+    layers = [paint(L, hex_to_bgr(p.primer_color)) if L.kind == "primer"
               else L if L.kind == "outline" or L.tone is None
-              else replace(L, color=paints.get(L.index, res.prepared.palette[L.tone]))
+              else paint(L, paints.get(L.index, res.prepared.palette[L.tone]))
               for L in res.layers]
     return replace(res, params=p, layers=layers)
 
@@ -3245,14 +3263,22 @@ def layer_job(job):
     run in another process). `protect`: areas no merge may change (lines added to the layer);
     `weight`: see merge_zones; `manual`: manual bridges of the layer (see apply_manual_bridges);
     an eighth item, the screen bridges of a halftone layer (see cut_screen_bridges), first of
-    its automatic bridges.
+    its automatic bridges; a ninth, (stencils, seam mm, overlap mm) of a layer cut into several
+    stencils (see _parts_job), its result then has a ninth item.
     The manual bridges come after the merges: they only strengthen the stencil (retouched like the
     automatic ones), so what the layer paints once its bridges are retouched (its opening after the
     merges) never depends on them, nor do the outline stencils, the primer or the other layers."""
     opening, hidden, p, weight, protect, manual, others, *more = job
     screen = more[0] if more else None
+    share = more[1] if len(more) > 1 else None
     merged, n_merged = merge_zones(opening, p, hidden, weight, protect, others)
     s = opening.copy()                      # what the layer paints once its bridges are retouched
+    if share:
+        from . import parts as partsmod
+        split = partsmod.split_layer(opening, p, *share)
+        if split is not None:
+            return _parts_job(s, split, hidden, p, manual, merged, n_merged)
+    manual = [sg[:6] for sg in manual]      # the stencil a bridge was drawn on: one stencil here
     m_drawn, m_states, forbid = apply_manual_bridges(opening, manual, p)
     pre = opening.copy() if needs_pre(manual) else None
     sc = cut_screen_bridges(opening, screen, p, forbid)
@@ -3262,6 +3288,84 @@ def layer_job(job):
     held, l_drawn, l_states = late_manual(opening, pre, held, manual, p)   # automatic bridges kept
     return (opening, held, vectorize(opening, p), merged, n_merged, (m_drawn + l_drawn, m_states + l_states),
             _bridge_cut(s, opening))
+
+
+_STATE_RANK = {"ok": 0, "useless": 1, "void": 2, "outside": 3}
+
+
+def _parts_job(s: np.ndarray, split: tuple, hidden: np.ndarray | None, p: Params, manual: list,
+               merged, n_merged: int) -> tuple:
+    """layer_job of a layer cut into several stencils: each stencil (`split`, see
+    parts.split_layer) gets its manual bridges (those drawn on it, and those drawn on the whole layer),
+    bridges (preferably where another stencil of the layer paints: invisible there) and paths. The
+    layer's own result is their union (opening, bridges, paths; the opening pixels no stencil paints
+    any more are its `bridge_cut`), with a ninth item: ([(opening, held, paths, (manual bridges
+    drawn, states), bridge_cut)] of each stencil, report of the split)."""
+    shares, report = split
+    paints = [m > 0 for m in shares]
+    out = []
+    for k, m in enumerate(shares):
+        check_cancel()
+        others = np.logical_or.reduce([x for j, x in enumerate(paints) if j != k])
+        hid = others if hidden is None else (hidden | others)
+        segs = [sg[:6] for sg in manual if len(sg) < 7 or sg[6] == k + 1]
+        o = m.copy()
+        m_drawn, m_states, forbid = apply_manual_bridges(o, segs, p)
+        pre = o.copy() if needs_pre(segs) else None
+        held = hold_material(o, p, hid, forbid, m_drawn)
+        held, l_drawn, l_states = late_manual(o, pre, held, segs, p)
+        out.append((o, held, vectorize(o, p), (m_drawn + l_drawn, m_states + l_states), _bridge_cut(m, o)))
+    union = np.zeros_like(s)
+    for o, *_ in out:
+        union |= o
+    held = ([b for _, h, *_r in out for b in h[0]], sum(h[1] for _, h, *_r in out),
+            sum(h[2] for _, h, *_r in out), sum(h[3] for _, h, *_r in out),
+            [w for _, h, *_r in out for w in h[4]])
+    drawn = [b for *_a, (d, _st), _c in out for b in d]
+    states: dict = {}                       # a bridge applied to several stencils: its best state
+    for *_a, (_d, st), _c in out:
+        for t in st:
+            if t[0] not in states or _STATE_RANK.get(t[1], 9) < _STATE_RANK.get(states[t[0]][1], 9):
+                states[t[0]] = t
+    paths = [pts for _o, _h, pa, *_r in out for pts in pa]
+    return (union, held, paths, merged, n_merged, (drawn, list(states.values())), _bridge_cut(s, union),
+            (out, report))
+
+
+def layer_shares(p: Params) -> dict:
+    """{layer number: (stencils, seam mm, overlap mm)} of the colour layers cut into several stencils
+    (Params.layer_parts); only in the flat-colour style."""
+    if p.stencil_style != "fill" or not p.layer_parts:
+        return {}
+    from . import parts as partsmod
+    return partsmod.parse_layer_parts(p.layer_parts)
+
+
+def part_layers(L: "Layer", out: list, p: Params) -> list:
+    """The stencils of the layer `L` cut into several (results of _parts_job): one Layer each, its
+    paint, tone, target and lost details those of the layer (its merges shown on the layer only)."""
+    parts = []
+    for k, (o, (bridges, n_isl, n_short, n_struct, n_weak), paths, (drawn, _st), cut) in enumerate(out):
+        parts.append(replace(L, opening=o, bridges=list(drawn) + bridges, paths=paths, islands=n_isl,
+                             short_islands=n_short, struct_bridges=n_struct, weak_spots=len(n_weak),
+                             weak_points=_weak_mm(n_weak, p), n_merged=0, manual_bridges=len(drawn),
+                             bridge_cut=cut, split=None, parts=None, part=k + 1, part_report=None))
+    return parts
+
+
+def stencils(res: "Result") -> list:
+    """The stencils to cut, in spraying order: the layers, a layer cut into several stencils
+    replaced by them (Layer.parts). What a layer paints stays with `res.layers`."""
+    out = []
+    for L in res.layers:
+        out.extend(L.parts if getattr(L, "parts", None) else [L])
+    return out
+
+
+def stencil_name(L: "Layer") -> str:
+    """Number of a stencil: "3", or "3.1" for the first stencil of layer 3 cut into several."""
+    part = getattr(L, "part", 0)
+    return f"{L.index}.{part}" if part else str(L.index)
 
 
 def _bridge_cut(before: np.ndarray, opening: np.ndarray) -> np.ndarray | None:
@@ -3967,7 +4071,7 @@ def run_threads(funcs: list) -> list:
 _JOB_CACHE: dict = {}
 _JOB_CACHE_MAX = 24
 # fields with no influence on layer_job (or already reflected in its masks)
-_JOB_KEY_SKIP = {"layer_colors", "layer_effects", "spray_mm", "manual_bridges",
+_JOB_KEY_SKIP = {"layer_colors", "layer_effects", "layer_parts", "spray_mm", "manual_bridges",
                  "primer", "primer_color", "primer_inset_mm", "primer_lines"}
 
 
@@ -4188,6 +4292,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
 
     # Each layer (bridges + vectorisation) is independent of the others: computed in parallel
     by_layer = manual.assign("color", [(li + 1, prep.palette[ci]) for li, ci in enumerate(color_ids)])
+    shares = layer_shares(p)
 
     def layer_job_of(li, ci, forbid_extra=None):
         check_cancel()
@@ -4215,20 +4320,25 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
             others = forbid_extra if others is None else (others | forbid_extra)
         screen = [(x1 + X0, y1 + Y0, x2 + X0, y2 + Y0, w)
                   for x1, y1, x2, y2, w in ht_bridges.get(li, [])] if halftone else []
+        share = shares.get(li + 1)        # layer cut into several stencils
+        more = [screen or None, share] if share else ([screen] if screen else [])
         return (place(cleaned), hidden, pj, float(np.clip(de / 40.0, 0.15, 1.0)), protect,
-                manual.segments(by_layer.get(li + 1, [])), others, *([screen] if screen else []))
+                manual.segments(by_layer.get(li + 1, [])), others, *more)
 
     def color_layer(li, ci, result, mb=manual):
         (opening, (bridges, n_isl, n_short, n_struct, n_weak), paths, merged, n_merged,
-         (m_drawn, m_states), cut) = result
+         (m_drawn, m_states), cut, *split) = result
         mb.record(li + 1, m_states)
         target, cleaned = targets[li], cleaned_all[li]
-        return Layer(index=li + 1, color=colors[li], target=target,
-                     opening=opening, lost=cv2.bitwise_xor(pre_fx[li] if li + 1 in fx else cleaned, target),
-                     bridges=list(m_drawn) + bridges, paths=paths,
-                     islands=n_isl, short_islands=n_short, struct_bridges=n_struct, weak_spots=len(n_weak), weak_points=_weak_mm(n_weak, p),
-                     merged=merged, n_merged=n_merged, tone=ci, manual_bridges=len(m_drawn),
-                     bridge_cut=cut)
+        lost = cv2.bitwise_xor(pre_fx[li] if li + 1 in fx else cleaned, target)
+        L = Layer(index=li + 1, color=colors[li], target=target, opening=opening, lost=lost,
+                  bridges=list(m_drawn) + bridges, paths=paths,
+                  islands=n_isl, short_islands=n_short, struct_bridges=n_struct, weak_spots=len(n_weak), weak_points=_weak_mm(n_weak, p),
+                  merged=merged, n_merged=n_merged, tone=ci, manual_bridges=len(m_drawn),
+                  bridge_cut=cut)
+        if split:
+            L.parts, L.part_report = part_layers(L, split[0][0], p), split[0][1]
+        return L
 
     # Outline stencils, painted last, above all layers: one per outline layer (A, B...), made of
     # the zones (and silhouette) sent to it
@@ -5982,8 +6092,9 @@ def _reg_layout(res: Result) -> tuple[str, list[tuple], float, list[str]]:
     return shape, pts, band, warns
 
 
-def registration_shapes(res: Result, layer_index: int | None = None) -> tuple[list[dict], list[str]]:
-    """Shapes to cut for registration.
+def registration_shapes(res: Result, layer_index: int | None = None, part: int = 0) -> tuple[list[dict], list[str]]:
+    """Shapes to cut for registration. Layer notches: one per layer number, then for a stencil of a
+    layer cut into several (`part`, see parts.py) an empty slot and one notch per stencil number.
 
     - equerre (L-bracket): L-shaped slot outside each support corner. The stencil is
       in place when the support corner exactly meets the inner corner of the L.
@@ -6011,10 +6122,11 @@ def registration_shapes(res: Result, layer_index: int | None = None) -> tuple[li
     if p.layer_notches and layer_index and band >= 5:
         s = min(2.0, band / 6)
         gap = s * 0.8
-        total = layer_index * s + (layer_index - 1) * gap
+        slots = [True] * layer_index + ([False] + [True] * part if part else [])
+        total = len(slots) * s + (len(slots) - 1) * gap
         xs = res.sheet_mm[0] / 2 - total / 2
         cy = band / 2
-        for k in range(layer_index):
+        for k in (k for k, on in enumerate(slots) if on):
             x = xs + k * (s + gap)
             shapes.append({"type": "poly", "pts": [(x, cy - s / 2), (x + s, cy - s / 2),
                                                    (x + s, cy + s / 2), (x, cy + s / 2)]})
@@ -6199,7 +6311,7 @@ def layer_view(res: Result, L: Layer, sheet_bgr=(200, 211, 220), bridges: bool =
         img[sel] = (img[sel] * (1 - LOST_ALPHA) + np.array(LOST_BGR) * LOST_ALPHA).astype(np.uint8)
     if bridges:
         _draw_bridges(img, res, L, BRIDGE_BGR)
-    shapes, _ = registration_shapes(res, L.index) if marks else ([], [])
+    shapes, _ = registration_shapes(res, L.index, getattr(L, "part", 0)) if marks else ([], [])
     for s in shapes:
         if s["type"] == "poly":
             pts = (np.array(s["pts"]) * ppm).round().astype(np.int32)

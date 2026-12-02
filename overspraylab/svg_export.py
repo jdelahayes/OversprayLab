@@ -17,7 +17,7 @@ import numpy as np
 from . import split as splitmod
 from .pdf_sheet import Pdf, text_width, wrap
 from .pipeline import (Result, bgr_hex, layer_stats, layer_view, pieces_alone, positioning, registration_shapes,
-                       simulate, simulate_sheet, support_overlap, whole_sheet)
+                       simulate, simulate_sheet, stencil_name, stencils, support_overlap, whole_sheet)
 
 CUT = 'fill="none" stroke="#ff0000" stroke-width="0.1"'
 
@@ -51,6 +51,7 @@ _FR = {
     "Spraying sheet": "Fiche de pulvérisation", "Stencil sheet": "Feuille du pochoir", "Image": "Image",
     "Layer colours (spraying order)": "Couleurs des couches (ordre de pulvérisation)",
     "RGB": "RVB", "cut": "découpe", "bridges": "ponts",
+    "{n} stencils sprayed one after the other: {names}": "{n} pochoirs pulvérisés l'un après l'autre : {names}",
     "Support (no paint)": "Support (pas de peinture)",
     "Tone left to the bare support": "Teinte laissée au support nu",
     "Ruler registration, from the support's top-left corner": "Calage à la règle, depuis le coin haut-gauche du support",
@@ -131,10 +132,21 @@ def _kind(L, sep: str = " - ") -> str:
 
 
 def _name(L) -> str:
-    """Short name of a stencil: "Layer 2", "Layer 4 (outline)", "Primer"."""
+    """Short name of a stencil: "Layer 2", "Layer 3.1" (a layer cut into several stencils),
+    "Layer 4 (outline)", "Primer"."""
     if L.kind == "primer":
         return T("Primer")
-    return f"{T('Layer')} {L.index}" + (f" ({T('outline')})" if L.kind == "outline" else "")
+    return f"{T('Layer')} {stencil_name(L)}" + (f" ({T('outline')})" if L.kind == "outline" else "")
+
+
+def _num2(L) -> str:
+    """Number of a stencil in file and layer names: "03", "03.1" (layer cut into several stencils)."""
+    return f"{L.index:02d}" + (f".{L.part}" if getattr(L, "part", 0) else "")
+
+
+def _lid(L) -> str:
+    """id of a stencil's layer or path: "03", "03_1"."""
+    return _num2(L).replace(".", "_")
 
 
 def _count(res) -> int:
@@ -200,14 +212,14 @@ def path_segs(pts: np.ndarray, smooth: bool, tol_mm: float = 0.12) -> list[tuple
     return parts
 
 
-def _marks(res: Result, layer_index: int) -> list[str]:
-    """Sheet outline, registration marks and layer-number notches."""
+def _marks(res: Result, layer_index: int, part: int = 0) -> list[str]:
+    """Sheet outline, registration marks and layer-number notches (`part`: see registration_shapes)."""
     p = res.params
     W, H = res.sheet_mm
     out = []
     if p.sheet_outline:
         out.append(f'<rect x="0" y="0" width="{_f(W)}" height="{_f(H)}" {CUT}/>')
-    shapes, _ = registration_shapes(res, layer_index)
+    shapes, _ = registration_shapes(res, layer_index, part)
     for s in shapes:
         if s["type"] == "poly":
             d = "M" + " L".join(f"{_f(x)},{_f(y)}" for x, y in s["pts"]) + " Z"
@@ -269,18 +281,18 @@ def layer_svg(res: Result, L, material: dict | None = None) -> str:
     p = res.params
     W, H = res.sheet_mm
     outline = f" ({T(L.kind)})" if L.kind in ("outline", "primer") else ""
-    comment = (f"OversprayLab - {T('Layer').lower()} {L.index}/{_count(res)}{outline} - {T('colour')} {bgr_hex(L.color)} - "
+    comment = (f"OversprayLab - {T('Layer').lower()} {stencil_name(L)}/{_count(res)}{outline} - {T('colour')} {bgr_hex(L.color)} - "
                f"{T('material')}: {(material or {}).get('label', T('custom'))}")
     cal = positioning_text(res)
     if cal:
         comment += " - " + cal
-    title = f"{T('Stencil layer')} {L.index}{_kind(L)} ({bgr_hex(L.color)})"
+    title = f"{T('Stencil layer')} {stencil_name(L)}{_kind(L)} ({bgr_hex(L.color)})"
     s = [_header(W, H, title, comment)]
     s.append('<g id="cut">')
     if L.paths:
         d = " ".join(path_d(pts, p.smooth_curves, p.tolerance_mm) for pts in L.paths)
         s.append(f'<path fill-rule="evenodd" {CUT} d="{d}"/>')
-    s.extend(_marks(res, L.index))
+    s.extend(_marks(res, L.index, L.part))
     s.append("</g>\n</svg>\n")
     return "\n".join(s)
 
@@ -296,7 +308,8 @@ def overview_svg(res: Result) -> str:
     sw, sh = res.support_mm
     s.append(f'<rect x="{_f(mx)}" y="{_f(my)}" width="{_f(sw)}" height="{_f(sh)}" fill="{bg}" '
              f'stroke="#999" stroke-width="0.2"/>')
-    for L in res.layers:     # openings always lie on the support: no clip-path needed
+    for L in stencils(res):  # openings always lie on the support: no clip-path needed
+        # (one path per stencil: those of a layer cut into several overlap)
         d = " ".join(path_d(pts, p.smooth_curves, p.tolerance_mm) for pts in L.paths)
         s.append(f'<path fill-rule="evenodd" fill="{bgr_hex(L.color)}" '
                  f'd="{d}"><title>{_name(L)}</title></path>')
@@ -361,7 +374,7 @@ def inkscape_svg(res: Result, material: dict | None = None) -> str:
         f'width="{_f(W)}mm" height="{_f(H)}mm" viewBox="0 0 {_f(W)} {_f(H)}">',
         f"<title>{T('OversprayLab stencils')}</title>",
         f'<sodipodi:namedview id="namedview" inkscape:document-units="mm" pagecolor="#ffffff" '
-        f'inkscape:current-layer="layer{len(res.layers):02d}"/>',
+        f'inkscape:current-layer="layer{_lid(stencils(res)[-1]) if res.layers else "00"}"/>',
     ]
     # 1. Support
     out.append(_layer(T("Support"), [
@@ -377,7 +390,7 @@ def inkscape_svg(res: Result, material: dict | None = None) -> str:
     ], "layer_image", locked=True))
     # 3. Flat preview: stencil openings as filled vector shapes, in spraying order
     body = []
-    for L in res.layers:
+    for L in stencils(res):         # one path per stencil (those of a layer overlap)
         d = " ".join(path_d(pts, p.smooth_curves, p.tolerance_mm) for pts in L.paths)
         if d:
             body.append(f'<path fill-rule="evenodd" fill="{bgr_hex(L.color)}" '
@@ -398,29 +411,29 @@ def inkscape_svg(res: Result, material: dict | None = None) -> str:
         out.append(_layer(T("Registration dimensions (do not cut)"), _dims_body(res), "layer_dimensions", locked=True))
     # 6. One layer per stencil (cut lines + registration marks), last one on top
     n = _count(res)
-    for L in res.layers:
+    for L in stencils(res):
         kind = _kind(L)
         body = []
         if L.paths:
             d = " ".join(path_d(pts, p.smooth_curves, p.tolerance_mm) for pts in L.paths)
             body.append(f'<path fill-rule="evenodd" {CUT} d="{d}"/>')
-        body.extend(_marks(res, L.index))
-        out.append(_layer(f"{T('Layer')} {L.index:02d}/{n:02d}{kind} ({bgr_hex(L.color)})", body,
-                          f"layer{L.index:02d}"))
+        body.extend(_marks(res, L.index, L.part))
+        out.append(_layer(f"{T('Layer')} {_num2(L)}/{n:02d}{kind} ({bgr_hex(L.color)})", body,
+                          f"layer{_lid(L)}"))
     # 7. Swatches: one square per layer (≈ 50 × 50 px) in a column left of the sheet, with its code
     out.append(_layer(T("Layer colours (do not cut)"), _swatch_body(res), "layer_colours", locked=True))
     out.append("</svg>\n")
     return "\n".join(out)
 
 
-def _marks_d(res: Result, layer_index: int) -> list[str]:
+def _marks_d(res: Result, layer_index: int, part: int = 0) -> list[str]:
     """Sheet outline and registration marks as path data, one closed subpath each (circles as
     4 cubic Béziers), to merge them with the openings into a single compound path."""
     W, H = res.sheet_mm
     out = []
     if res.params.sheet_outline:
         out.append(f"M0,0 L{_f(W)},0 L{_f(W)},{_f(H)} L0,{_f(H)} Z")
-    shapes, _ = registration_shapes(res, layer_index)
+    shapes, _ = registration_shapes(res, layer_index, part)
     k = 0.5522847498                              # Bézier approximation of a quarter circle
     for sh in shapes:
         if sh["type"] == "poly":
@@ -461,13 +474,14 @@ def _piece_d(res: Result, cut) -> str:
 
 
 def piece_cuts(res: Result) -> dict:
-    """{layer index: its pieces (split.PieceCut), empty when the stencil is cut in one piece}."""
-    return {L.index: splitmod.piece_cuts(res, L) for L in res.layers}
+    """{stencil name (stencil_name): its pieces (split.PieceCut), empty when the stencil is cut in
+    one piece}."""
+    return {stencil_name(L): splitmod.piece_cuts(res, L) for L in stencils(res)}
 
 
 def _piece_name(res: Result, L, cut) -> str:
     """Layer label of a piece: "Layer 02/04 - A1 (#hex)"."""
-    return f"{T('Layer')} {L.index:02d}/{_count(res):02d}{_kind(L)} - {cut.label} ({bgr_hex(L.color)})"
+    return f"{T('Layer')} {_num2(L)}/{_count(res):02d}{_kind(L)} - {cut.label} ({bgr_hex(L.color)})"
 
 
 def piece_svg(res: Result, L, cut, material: dict | None = None) -> str:
@@ -481,9 +495,9 @@ def piece_svg(res: Result, L, cut, material: dict | None = None) -> str:
             "(edge, openings, registration holes and marks)" if cut.stock is not None else
             "OversprayLab - one piece of a stencil, placed at the origin: one compound path (edge, openings, registration holes and marks)")
     comment = (f"{T(head)}"
-               f" - {T('layer')} {L.index}/{_count(res)}{_kind(L)} - {T('piece')} {cut.label} - {T('colour')} {bgr_hex(L.color)}"
+               f" - {T('layer')} {stencil_name(L)}/{_count(res)}{_kind(L)} - {T('piece')} {cut.label} - {T('colour')} {bgr_hex(L.color)}"
                f" - {T('material')}: {(material or {}).get('label', T('custom'))}")
-    title = f"{T('Stencil layer')} {L.index}{_kind(L)} - {T('Piece')} {cut.label} ({bgr_hex(L.color)})"
+    title = f"{T('Stencil layer')} {stencil_name(L)}{_kind(L)} - {T('Piece')} {cut.label} ({bgr_hex(L.color)})"
     return "\n".join([_header(W, H, title, comment), '<g id="cut">',
                       f'<path fill-rule="evenodd" {CUT} d="{_piece_d(res, cut)}"/>', "</g>\n</svg>\n"])
 
@@ -514,19 +528,19 @@ def silhouette_svg(res: Result, material: dict | None = None, cuts: dict | None 
         f"<title>{T('Stencils for Silhouette Studio')}</title>",
     ]
     n = _count(res)
-    for L in res.layers:
-        if cuts[L.index]:
-            for c in cuts[L.index]:
+    for L in stencils(res):
+        if cuts[stencil_name(L)]:
+            for c in cuts[stencil_name(L)]:
                 out.append(_layer(_piece_name(res, L, c),
-                                  [f'<path id="cut{L.index:02d}{c.label}" {CUT} d="{_piece_d(res, c)}"/>'],
-                                  f"layer{L.index:02d}{c.label}"))
+                                  [f'<path id="cut{_lid(L)}{c.label}" {CUT} d="{_piece_d(res, c)}"/>'],
+                                  f"layer{_lid(L)}{c.label}"))
             continue
         kind = _kind(L)
         parts = [path_d(pts, p.smooth_curves, p.tolerance_mm) for pts in L.paths]
-        parts += _marks_d(res, L.index)
-        label = f"{T('Layer')} {L.index:02d}/{n:02d}{kind} ({bgr_hex(L.color)})"
-        out.append(_layer(label, [f'<path id="cut{L.index:02d}" {CUT} d="{" ".join(parts)}"/>'],
-                          f"layer{L.index:02d}"))
+        parts += _marks_d(res, L.index, L.part)
+        label = f"{T('Layer')} {_num2(L)}/{n:02d}{kind} ({bgr_hex(L.color)})"
+        out.append(_layer(label, [f'<path id="cut{_lid(L)}" {CUT} d="{" ".join(parts)}"/>'],
+                          f"layer{_lid(L)}"))
     out.append("</svg>\n")
     return "\n".join(out)
 
@@ -634,8 +648,11 @@ def sheet_pdf(res: Result, name: str, cuts: dict | None = None) -> bytes:
             y = 20.0
         title = _name(L)
         st = layer_stats(L)
-        swatch_row(y, bgr_hex(L.color), title,
-                   f"{T('cut')} {_num(st['cut_length_m'])} m, {st['bridges']} {T('bridges')}")
+        sub = f"{T('cut')} {_num(st['cut_length_m'])} m, {st['bridges']} {T('bridges')}"
+        if L.parts:                 # sprayed once with each of its stencils, in their order
+            sub = (T("{n} stencils sprayed one after the other: {names}").format(
+                n=len(L.parts), names=", ".join(stencil_name(P) for P in L.parts)) + " - " + sub)
+        swatch_row(y, bgr_hex(L.color), title, sub)
         y += row
     swatch_row(y, bgr_hex(res.support_color), T("Support (no paint)"), "", dash=True)
     y += sq + 4
@@ -788,9 +805,9 @@ def _assembly_pages(pdf: Pdf, res: Result, cuts: dict | None = None) -> None:
     plan = splitmod.plan_of(res)
     if plan is None:
         return
-    splits = [(L, splitmod.layer_split(res, L, plan)) for L in res.layers]
+    splits = [(L, splitmod.layer_split(res, L, plan)) for L in stencils(res)]
     cuts = cuts if cuts is not None else piece_cuts(res)
-    cuts = [cuts[L.index] for L, _ in splits]
+    cuts = [cuts[stencil_name(L)] for L, _ in splits]
     L0, R0 = 15.0, 195.0
     p = res.params
     alone = p.split_mode == "pieces"
@@ -919,7 +936,7 @@ def _cut_shapes(res: Result, L) -> list[tuple[tuple, bytes]]:
         if len(a) >= 3:
             out.append(((a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max()),
                         _pdf_ops(path_segs(a, p.smooth_curves, p.tolerance_mm))))
-    shapes, _ = registration_shapes(res, L.index)
+    shapes, _ = registration_shapes(res, L.index, L.part)
     k = 0.5522847498                              # Bézier approximation of a quarter circle
     for sh in shapes:
         if sh["type"] == "poly":
@@ -1010,7 +1027,7 @@ def _scale_bar(pdf: Pdf, x: float, y: float, sheet_cut: bool, piece: bool = Fals
 def _layer_title(res: Result, L) -> str:
     if L.kind == "primer":
         return T("Primer")
-    return f"{T('Layer')} {L.index}/{_count(res)}" + (f" ({T('outline')})" if L.kind == "outline" else "")
+    return f"{T('Layer')} {stencil_name(L)}/{_count(res)}" + (f" ({T('outline')})" if L.kind == "outline" else "")
 
 
 def _pdf_header(pdf: Pdf, page_w: float, ml: float, mr: float, res: Result, L, name: str, where: str,
@@ -1151,7 +1168,10 @@ def project_files(res: Result, material: dict | None, name: str = "stencil",
         "calage": {"coins": res.params.reg_corners, "forme": res.params.reg_shape,
                    "taille_mm": res.params.reg_size_mm},
         "ordre_de_pulverisation": [
-            {"couche": L.index, "couleur": bgr_hex(L.color), **layer_stats(L)} for L in res.layers
+            {"couche": L.index, "couleur": bgr_hex(L.color), **layer_stats(L),
+             # layer cut into several stencils, sprayed one after the other (see parts.py)
+             **({"pochoirs": [{"pochoir": stencil_name(P), **layer_stats(P)} for P in L.parts]} if L.parts else {})}
+            for L in res.layers
         ],
         "materiau": material,
         # stencil cut into pieces (None: one piece)
@@ -1189,11 +1209,11 @@ def export_zip(res: Result, material: dict | None, name: str = "stencil", lang: 
                 z.writestr(f, data)
             n = _count(res)
             cuts = piece_cuts(res)
-            for L in res.layers:
+            for L in stencils(res):
                 kind = T("_" + L.kind) if L.kind in ("outline", "primer") else ""
-                base = f"{T('layer')}{L.index:02d}_{T('of')}{n:02d}{kind}_{bgr_hex(L.color)[1:]}"
-                if cuts[L.index]:            # cut into pieces: one file per piece, placed at the origin
-                    for c in cuts[L.index]:
+                base = f"{T('layer')}{_num2(L)}_{T('of')}{n:02d}{kind}_{bgr_hex(L.color)[1:]}"
+                if cuts[stencil_name(L)]:    # cut into pieces: one file per piece, placed at the origin
+                    for c in cuts[stencil_name(L)]:
                         z.writestr(f"{base}_{c.label}.svg", piece_svg(res, L, c, material))
                         for mode in PDF_MODES.get(pdf, ()):
                             z.writestr(f"pdf/{base}_{c.label}_{'A4' if mode == 'a4' else T('actual_size')}.pdf",

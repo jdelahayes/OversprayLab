@@ -23,6 +23,7 @@ from overspraylab import teed
 from overspraylab import projects
 from overspraylab import timings
 from overspraylab import split as splitmod
+from overspraylab import parts as partsmod
 from overspraylab.svg_export import _LANG, export_zip, project_files
 
 ROOT = Path(__file__).parent
@@ -759,11 +760,12 @@ def compute(sess, data):
     if split_paused:
         plan = None
     if plan is not None:
-        pl.run_threads([(lambda L=L: splitmod.layer_split(res, L, plan)) for L in res.layers])
+        pl.run_threads([(lambda L=L: splitmod.layer_split(res, L, plan)) for L in pl.stencils(res)])
         # piece by piece: the registration crosses of each piece, the same for every layer
         crosses = splitmod.piece_crosses(res, plan)
-        for L in res.layers:
+        for L in pl.stencils(res):
             name = ("Sous-couche" if L.kind == "primer"
+                    else f"Pochoir {pl.stencil_name(L)}" if L.part
                     else f"Couche {L.index}" + (" (contours)" if L.kind == "outline" else ""))
             if L.split.lost:
                 warnings.append(f"{name} : {len(L.split.lost)} partie(s) de matière ne tiennent plus une fois le "
@@ -812,6 +814,7 @@ def compute(sess, data):
     old_cache = sess.get("png_cache", {}) if recolored else {}
     if rebridged is not None:
         kept = {L.index for L, O in zip(res.layers, sess["result"].layers) if L is O}
+        kept |= {pl.stencil_name(P) for L in res.layers if L.index in kept for P in (L.parts or [])}
         old_cache = {k: v for k, v in sess.get("png_cache", {}).items() if k[0] in kept}
     # support maps: made on demand (/api/support_map), they depend on the cut only
     cache = {k: v for k, v in old_cache.items() if k[1] == "support"}
@@ -821,19 +824,34 @@ def compute(sess, data):
         cache[key] = old_cache[key] if key in old_cache else make()
         return cache[key]
 
-    def layer_out(L):
-        """Answer of one layer (the layers are made in parallel)."""
+    def layer_out(L, paint=True):
+        """Answer of one layer (the layers are made in parallel). A layer cut into several stencils
+        carries theirs (`parts`, same entries without the preview masks: the preview paints the
+        layer); `paint` = False for such a stencil."""
+        kid = pl.stencil_name(L) if L.part else L.index      # cache key of the stencil
         hexc = pl.bgr_hex(L.color)
-        mask = L.opening.astype(np.float32) / 255.0
-        flat = cached((L.index, "flat"), lambda: to_preview(mask))
-        soft = cached((L.index, "soft", sig), lambda: to_preview(cv2.GaussianBlur(mask, (0, 0), sig) * 0.97))
+        if paint:
+            mask = L.opening.astype(np.float32) / 255.0
+            flat = cached((kid, "flat"), lambda: to_preview(mask))
+            soft = cached((kid, "soft", sig), lambda: to_preview(cv2.GaussianBlur(mask, (0, 0), sig) * 0.97))
         # same without the bridges (painted over, as after retouching), for the preview option
-        if L.bridges:
+        if paint and L.bridges:
             nb = pl.opening_without_bridges(res, L).astype(np.float32) / 255.0
-            flat_nb = cached((L.index, "flat_nb"), lambda: to_preview(nb))
-            soft_nb = cached((L.index, "soft_nb", sig), lambda: to_preview(cv2.GaussianBlur(nb, (0, 0), sig) * 0.97))
+            flat_nb = cached((kid, "flat_nb"), lambda: to_preview(nb))
+            soft_nb = cached((kid, "soft_nb", sig), lambda: to_preview(cv2.GaussianBlur(nb, (0, 0), sig) * 0.97))
+        masks = {} if not paint else {
+            "mask_flat": cached((kid, "mflat", hexc), lambda: rgba_b64(L.color, flat)),
+            "mask_sim": cached((kid, "msim", hexc, sig), lambda: rgba_b64(L.color, soft)),
+            "mask_flat_nb": cached((kid, "mflat_nb", hexc), lambda: rgba_b64(L.color, flat_nb)) if L.bridges else None,
+            "mask_sim_nb": cached((kid, "msim_nb", hexc, sig), lambda: rgba_b64(L.color, soft_nb)) if L.bridges else None,
+        }
         return {
             "index": L.index,
+            "part": L.part,               # stencil of a layer cut into several (1..), 0 = the layer
+            "name": pl.stencil_name(L),   # "3", or "3.1" for such a stencil
+            # stencils of a layer cut into several (pl.stencils), and how it was shared
+            "parts": [layer_out(P, False) for P in L.parts] if paint and L.parts else None,
+            "part_report": L.part_report if paint else None,
             "color": pl.bgr_hex(L.color),
             "tone": L.tone,     # tone (index in `palette`) painted by this layer; None for the outline layer
             "sources": list(L.sources),   # line style: where the lines of this stencil come from
@@ -850,20 +868,17 @@ def compute(sess, data):
                              for b in L.bridges[getattr(L, "manual_bridges", 0):]],
             # layer view without highlights + bridges and removed details as separate overlays
             # (shown / hidden in the browser)
-            "image": cached((L.index, "view", hexc, tuple(sheet), p.sheet_outline),
+            "image": cached((kid, "view", hexc, tuple(sheet), p.sheet_outline),
                             lambda: png_b64(pl.layer_view(res, L, sheet, bridges=False, lost=False, marks=False), 900)),
             # registration marks + layer-number notches (sheet coordinates, mm), drawn by the browser
-            "reg": pl.reg_shapes_json(pl.registration_shapes(res, L.index)[0]),
-            **cached((L.index, "overlays"), lambda: {
+            "reg": pl.reg_shapes_json(pl.registration_shapes(res, L.index, L.part)[0]),
+            **cached((kid, "overlays"), lambda: {
                 k: (png_b64(o, 900) if o is not None and (k != "img_merged" or L.n_merged) else None)
                 for k, o in zip(("img_bridges", "img_lost", "img_merged", "img_flat"), pl.layer_overlays(res, L))}),
             # how well the material is held (structural bridges): asked for when shown
             # (/api/support_map), unless already made for this cut
-            **({"img_support": cache[(L.index, "support")]} if (L.index, "support") in cache else {}),
-            "mask_flat": cached((L.index, "mflat", hexc), lambda: rgba_b64(L.color, flat)),
-            "mask_sim": cached((L.index, "msim", hexc, sig), lambda: rgba_b64(L.color, soft)),
-            "mask_flat_nb": cached((L.index, "mflat_nb", hexc), lambda: rgba_b64(L.color, flat_nb)) if L.bridges else None,
-            "mask_sim_nb": cached((L.index, "msim_nb", hexc, sig), lambda: rgba_b64(L.color, soft_nb)) if L.bridges else None,
+            **({"img_support": cache[(kid, "support")]} if (kid, "support") in cache else {}),
+            **masks,
             **pl.layer_stats(L),
         }
     reg_shapes, reg_warn = pl.registration_shapes(res)
@@ -955,7 +970,7 @@ def compute(sess, data):
 @app.post("/api/support_map")
 def api_support_map():
     """Support maps of layers of the last computation (made only when the map is shown):
-    {"maps": {layer number: PNG or None (no material)}}."""
+    {"maps": {layer number (or stencil name "3.1", see pl.stencil_name): PNG or None (no material)}}."""
     data = request.get_json(force=True)
     sess = SESSIONS.get(data.get("id", ""))
     if not sess:
@@ -964,11 +979,15 @@ def api_support_map():
     if res is None:
         return jsonify(maps={})
     cache = sess.setdefault("png_cache", {})
-    want = {int(i) for i in data.get("layers") or []}
-    todo = [L for L in res.layers if L.index in want and (L.index, "support") not in cache]
+    want = {str(i) for i in data.get("layers") or []}
+    every = [x for L in res.layers for x in [L, *(L.parts or [])]]
+
+    def kid(L):                      # cache key of a stencil (see compute)
+        return pl.stencil_name(L) if L.part else L.index
+    todo = [L for L in every if pl.stencil_name(L) in want and (kid(L), "support") not in cache]
     for L, png in zip(todo, pl.run_threads([(lambda L=L: support_png(res, L)) for L in todo])):
-        cache[(L.index, "support")] = png
-    return jsonify(maps={L.index: cache[(L.index, "support")] for L in res.layers if L.index in want})
+        cache[(kid(L), "support")] = png
+    return jsonify(maps={pl.stencil_name(L): cache[(kid(L), "support")] for L in every if pl.stencil_name(L) in want})
 
 
 @app.post("/api/outline_preview")
@@ -1594,7 +1613,7 @@ def snapshot_content(sess, name, label, lang):
     ok, thumb = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 85])
     h, w = sess["img"].shape[:2]
     last = sess.get("last_out") or {}
-    meta = {"libelle": label, "date": projects.now(), "delta_e": last.get("delta_e"), "pochoirs": len(res.layers),
+    meta = {"libelle": label, "date": projects.now(), "delta_e": last.get("delta_e"), "pochoirs": len(pl.stencils(res)),
             "image_reduite": bool(sess.get("reduced")), "taille_image": [w, h]}
     dump = {k: sess[k] for k in SESSION_DUMP if k in sess}
     return files, meta, thumb.tobytes() if ok else None, dump
@@ -1696,13 +1715,15 @@ timings.instrument(vars(pl), (
     "build", "recolor", "rebridge", "clean_mask", "exclusive_layers", "trim_taken", "fill_gaps", "outline_entries",
     "lines_into_layers", "merge_line_islands", "subject_silhouette", "detect_key_details", "_line_candidates",
     "_compute_candidates", "_image_grad", "_line_response", "_along_contours", "_crest", "_fdog_strength",
-    "run_layer_jobs", "layer_job", "apply_manual_bridges", "merge_zones", "hold_material", "add_bridges",
+    "run_layer_jobs", "layer_job", "_parts_job", "apply_manual_bridges", "merge_zones", "hold_material", "add_bridges",
     "add_struct_bridges", "late_manual", "vectorize", "image_sim", "simulate_sheet", "delta_e",
     "layer_view", "layer_overlays", "opening_without_bridges", "registration_shapes", "positioning"))
 # stencil pieces: a layer's split (_make: seam search, lost material, crossings, holes), the crosses
 # of the pieces (all layers), the cut of the pieces (export)
 timings.instrument(vars(splitmod), ("layer_split", "_make", "_search", "_lost", "_crossings", "_holes",
                                      "piece_crosses", "split_json", "piece_cuts"))
+# layers cut into several stencils: the share (seams, graph of the pieces, their colouring)
+timings.instrument(vars(partsmod), ("split_layer", "_split", "_seams", "_graph", "colour_pieces"))
 timings.instrument(globals(), ("compute", "pre_view", "png_b64", "rgba_b64", "zone_regions", "subject_area"))
 
 

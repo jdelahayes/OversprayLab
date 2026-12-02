@@ -536,6 +536,17 @@
   .card .lnum { min-width: 22px; height: 22px; padding: 0 5px; box-sizing: border-box; display: inline-grid; place-items: center;
                 border: 1px solid var(--line); border-radius: 5px; font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
   .card .linfo.lwarn { color: #d97706; cursor: pointer; }
+  /* layer cut into several stencils: its settings, and one view per stencil (3.1, 3.2...) */
+  .lpartsrow { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin: 4px 0 2px; color: var(--ink); }
+  .lpartsrow label { display: inline-flex; gap: 4px; align-items: center; cursor: default; }
+  .lpartsrow input[type=number] { width: 4.2em; }
+  .lparts { display: grid; gap: 3px; background: var(--line); }
+  .lpart { position: relative; cursor: pointer; }
+  .lpart.sel::after { content: ""; position: absolute; inset: 0; z-index: 7; pointer-events: none;
+                      border: 2px solid var(--accent); }   /* above the view and its overlays */
+  .lpart .lpname { position: absolute; left: 4px; top: 4px; z-index: 6; line-height: 1; padding: 2px 5px; border-radius: 5px;
+                   background: var(--panel); border: 1px solid var(--line); color: var(--ink); font-weight: 600;
+                   font-variant-numeric: tabular-nums; }
   #layerTip .tipwarn { color: #d97706; font-weight: 600; }
   #layerTip small { display: inline-block; margin-bottom: 4px; color: var(--muted); font-size: 11px; }
   body.no-bridges .lv .ov-bridges, body.no-lost .lv .ov-lost, body.no-merged .lv .ov-merged, body.no-flat .lv .ov-flat, body.no-support .lv .ov-support { display: none; }
@@ -2057,6 +2068,7 @@
     <button type="button" class="ibtn" id="colorsAuto" aria-label="Auto" title="Auto : revenir aux teintes calculées pour toutes les couches (sauf les couleurs verrouillées)"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
     <input type="hidden" id="layer_colors" value="">
     <input type="hidden" id="layer_locks" value="">
+    <input type="hidden" id="layer_parts" value="">
     <input type="hidden" id="manual_bridges" value="">
     <input type="hidden" id="split_guides" value="">
   </div>
@@ -2077,6 +2089,16 @@
 <script>
 const $ = id => document.getElementById(id);
 let SID = null, MATS = {}, LAST = null, VIEW = "preview", SEL = null, timer = null, busy = false, again = false;
+// stencil shown of the selected layer when it is cut into several (1, 2...: stencil "3.1", "3.2"...)
+let PART = 1;
+// Stencil shown on the stage: the selected layer, or its stencil PART when it is cut into several
+function selStencil() {
+  const L = LAST && SEL !== null ? LAST.layers[SEL] : null;
+  if (!L || !L.parts || !L.parts.length) return L || null;
+  return L.parts[Math.min(Math.max(PART, 1), L.parts.length) - 1];
+}
+// Every stencil of the last computation (a layer cut into several: its stencils)
+const allStencils = () => LAST ? LAST.layers.flatMap(L => L.parts && L.parts.length ? L.parts : [L]) : [];
 
 const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "bridge_spacing_mm", "sheet_color"];
 const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_mm", "primer", "primer_color", "primer_inset_mm", "primer_lines",
@@ -2084,7 +2106,7 @@ const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_m
   "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_whole_sheet", "split_align_x", "split_align_y", "split_guides", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
   "pre_invert", "pre_auto_levels", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_curve",
   "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg",
-  "layer_colors", "layer_effects", "manual_bridges",
+  "layer_colors", "layer_effects", "layer_parts", "manual_bridges",
   "n_layers", "detail", "detail_mode", "smooth_passes", "smooth_strength", "simplify_mm", "detail_area_mm2", "hue_weight", "color_vividness", "flat_auto", "flat_tolerance", "flat_tolerances", "flat_exempt", "color_mode", "layering", "skip_support", "fill_gaps", "under_darker", "protect_lines",
   "outline", "outline_target", "outline_exclusive", "outline_method", "outline_sensitivity", "outline_width_mm", "outline_min_length_mm", "outline_gap_every_mm", "outline_gap_mm", "outline_gap_jitter", "outline_subject", "outline_subject_mask", "outline_subject_pos", "outline_subject_width_mm", "outline_subject_min_length_mm", "outline_subject_weak", "outline_subject_de", "outline_subject_gap_every_mm", "outline_subject_gap_mm", "outline_subject_gap_jitter", "stencil_style", "halftone_shape", "halftone_pitch_mm", "halftone_angle", "halftone_dmin_mm", "halftone_gap_mm", "halftone_join", "halftone_hue_guard", "halftone_trim", "halftone_trim_pct", "halftone_bridges", "halftone_bridge_w_mm", "halftone_bridge_max_mm", "halftone_bridge_stagger", "halftone_flat_pct", "halftone_flat_under", "halftone_overlap", "halftone_mod", "halftone_cover_margin_mm", "halftone_under_bridges", "line_zones", "line_zones_color", "line_zones_width_mm", "line_zones_min_length_mm", "line_zones_gap_every_mm", "line_zones_gap_mm", "line_zones_gap_jitter", "line_zones_width_max_mm", "line_zones_min_de", "line_zones_min_area_mm2", "line_zones_smooth_mm", "line_zones_pos", "line_zones_mask", "line_zones_frame", "line_sil_color", "outline_auto_color", "outline_color", "outline_zones", "outline_ref", "outline_whole_lines", "outline_line_sens", "outline_close_lines", "outline_channel", "outline_follow_mm", "outline_clahe",
   ...MAT_FIELDS, "merge_amount", "merge_channel_mm", "merge_channels", "merge_islands", "merge_line_islands",
@@ -2589,7 +2611,7 @@ function frameRegSVG(px, py, k, W, H) {
 function previewSeamsSVG(px, py, k, W, H) {
   if (!LAST || !LAST.sheet_rect_mm) return "";
   const [ox, oy] = LAST.sheet_rect_mm, f = v => Math.round(v * 100) / 100;
-  const body = LAST.layers.filter(L => L.split && L.split.seams && !HIDDEN.has(L.index)).flatMap(L => L.split.seams.map(s => {
+  const body = allStencils().filter(L => L.split && L.split.seams && !HIDDEN.has(L.index)).flatMap(L => L.split.seams.map(s => {
     const p = s.pts.map(([x, y]) => `${f(ox + x)},${f(oy + y)}`).join(" ");
     return `<polyline class="under" points="${p}"/><polyline style="stroke:${L.color}" points="${p}"/>`;
   })).join("");
@@ -2600,7 +2622,7 @@ function previewSeamsSVG(px, py, k, W, H) {
 // layer), in support coordinates (mm), as shapes for regSVG; [] otherwise
 function pieceCrossShapes() {
   if (!piecesAlone() || !LAST || !LAST.sheet_rect_mm) return [];
-  const sp = (LAST.layers.find(l => l.split && l.split.crosses && Object.keys(l.split.crosses).length) || {}).split;
+  const sp = (allStencils().find(l => l.split && l.split.crosses && Object.keys(l.split.crosses).length) || {}).split;
   if (!sp) return [];
   const [ox, oy] = LAST.sheet_rect_mm, a = val("reg_size_mm") / 2, t = Math.max(1, Math.min(a * 2 / 5, 2.5)) / 2;
   const c = [[-t, -a], [t, -a], [t, -t], [a, -t], [a, t], [t, t], [t, a], [-t, a], [-t, t], [-a, t], [-a, -t], [-t, -t]];
@@ -2627,7 +2649,7 @@ function supportWorld(st, withMat = false, tight = false, area = null) {
   if (mat) { x0 = Math.min(x0, sr.x0 - 4); y0 = Math.min(y0, sr.y0 - 4); x1 = Math.max(x1, sr.x0 + mat.w + 4); y1 = Math.max(y1, sr.y0 + mat.h + 4); }
   const stock = showStockAll() && stockSheet();
   if (stock) {     // the material sheet(s) shown entirely: in pieces, those of the plan and of every computed layer
-    const boxes = [null, ...(LAST ? LAST.layers.filter(l => l.split).map(l => l.split.pieces) : [])];
+    const boxes = [null, ...allStencils().filter(l => l.split).map(l => l.split.pieces)];
     const all = boxes.flatMap(b => pieceSheets(sr, stock, b).map(p => p.s));
     for (const s of all.length ? all : [stockPlace(stock, sr.x0, sr.y0, sr.x1, sr.y1, 0, 0, 1, 1, true)]) {
       x0 = Math.min(x0, s.x - 4); y0 = Math.min(y0, s.y - 16); x1 = Math.max(x1, s.x + s.w + 4); y1 = Math.max(y1, s.y + s.h + 4);
@@ -2674,7 +2696,7 @@ function supportFrame(st, tight = false, area = null) {
     if (showStockAll()) html += stockEdgeHTML(sr, box);
     // the selected layer shows its own seams (layer view): not the boxes of the plan, but the material
     // sheets of its actual pieces
-    const split = SEL !== null && LAST && LAST.layers[SEL] && LAST.layers[SEL].split;
+    const split = SEL !== null && LAST && selStencil() && selStencil().split;
     // pieces left whole sheets: drawn by the layer view, and none for the pieces that are not cut
     const whole = split && split.whole && split.whole.length ? split.whole.concat(split.empty || []) : [];
     html += piecesHTML(sr, box, split ? split.pieces : null, whole);
@@ -7398,7 +7420,7 @@ function render() {
     applyZoom();
     return;
   } else if (SEL !== null) {
-    const L = LAST.layers[SEL];
+    const L = selStencil();
     st.innerHTML = layerStack(L, `data-mm="${LAST.sheet_mm.join(",")}" data-at="sheet"`);
     fitStage(); applyZoom(); renderManualBridges(); renderSeamGuides();
   } else if (VIEW === "reference") {
@@ -7466,18 +7488,30 @@ function render() {
             ${L.struct_bridges ? `dont ${L.struct_bridges} pont(s) structurel(s)<br>` : ""}
             ${L.manual_bridges ? `dont ${L.manual_bridges} pont(s) manuel(s)<br>` : ""}
             ${(n => n ? `${n} pont(s) automatique(s) supprimé(s) à la main<br>` : "")(manualBlocked(L))}
-            Coupe : ${L.cut_length_m} m · détails supprimés : ${L.lost_pct} %</span></button>
+            Coupe : ${L.cut_length_m} m · détails supprimés : ${L.lost_pct} %
+            ${L.part_report ? `<br>${L.parts.length} pochoirs : ${L.part_report.seams} coutures, ${L.part_report.windows} peinte(s) par un autre pochoir` : ""}</span></button>
           <button type="button" class="eye" aria-pressed="${!HIDDEN.has(L.index)}" title="Afficher / masquer dans la prévisualisation" aria-label="Afficher / masquer dans la prévisualisation">${eyeIcon(!HIDDEN.has(L.index))}</button></div>
+        ${partsRow(L)}
         ${LAST.bridges_paused ? `<span style="color:#d97706">Ponts automatiques en pause</span><br>` : ""}
         ${LAST.split_paused ? `<span style="color:#d97706">Morceaux en pause (jointures non calculées)</span><br>` : ""}
         ${L.short_islands ? `<span style="color:#d97706">⚠ ${L.short_islands} îlot(s) sans place pour ${val("min_bridges")} ponts</span><br>` : ""}
         ${L.split && L.split.lost.length ? `<span style="color:#d97706">⚠ ${L.split.lost.length} partie(s) de matière tombent une fois découpée(s) en morceaux</span><br>` : ""}
         ${L.split && L.split.empty && L.split.empty.length ? `<span>Morceaux non découpés (ne peignent rien) : ${L.split.empty.join(", ")}</span><br>` : ""}
         ${(n => n ? `<span style="color:#d97706">⚠ ${n} pont(s) manuel(s) ignoré(s) : extrémité hors de la matière ou de la feuille</span><br>` : "")(manualIgnored(L))}
+        ${layerParts()[L.index] && !(L.parts && L.parts.length) && L.kind === "color" && val("stencil_style") === "fill"
+          ? `<span>Un seul morceau d'ouverture : la couche reste un seul pochoir</span><br>` : ""}
       </div>
-      ${layerStack(L)}
+      ${L.parts && L.parts.length ? `<div class="lparts" style="grid-template-columns:repeat(${L.parts.length},1fr)">${L.parts.map(P =>
+        `<div class="lpart${SEL === i && PART === P.part ? " sel" : ""}" data-part="${P.part}" title="Pochoir ${P.name} : cliquer pour l'afficher">` +
+        `<span class="lpname" data-noi18n>${P.name}</span>${layerStack(P)}</div>`).join("")}</div>` : layerStack(L)}
     </div>`).join("");
   $("layers").querySelectorAll(".lcolor").forEach(b => b.onclick = () => openColorPop(b));
+  $("layers").querySelectorAll(".lpartsrow").forEach(row => row.onchange = () => {
+    const num = (sel, d) => { const e = row.querySelector(sel), v = e ? parseFloat(e.value) : NaN; return isFinite(v) ? v : d; };
+    const cur = layerParts()[+row.dataset.idx] || PART_DEF;
+    setLayerParts(+row.dataset.idx, { n: +row.querySelector(".lpn").value,
+      seam: clamp(num(".lpseam", cur.seam), 0.5, 20), ov: clamp(num(".lpov", cur.ov), 0, 5) });
+  });
   hideLayerInfo();                                                 // its card was just replaced
   $("layers").querySelectorAll(".linfo").forEach(b => {
     b.onmouseenter = b.onfocus = () => showLayerInfo(b);
@@ -7491,6 +7525,14 @@ function render() {
     if (e.target.closest(".fxbadge")) { showFxLayer(+e.target.closest(".fxbadge").dataset.idx); return; }
     if (e.target.closest(".lflat")) { flatOpen("t" + e.target.closest(".lflat").dataset.tone); return; }
     if (e.target.closest(".lcolor")) return;                       // colour picker: no selection
+    if (e.target.closest(".lpartsrow")) return;                    // stencils of the layer: no selection
+    const pe = e.target.closest(".lpart");                         // one stencil of a layer cut into several
+    if (pe) {
+      const i = +c.dataset.i, k = +pe.dataset.part;
+      if (SEL === i && PART === k) SEL = null; else { SEL = i; PART = k; }
+      BR.sel = null; BR.autoSeg = null; BR.draft = null; render();
+      return;
+    }
     // details tooltip: no selection, unless it warns of weak parts (shown on the layer with its support map)
     if (e.target.closest(".linfo:not(.lwarn)")) return;
     if (e.target.closest(".linfo")) {
@@ -7498,12 +7540,12 @@ function render() {
       if ($("lgSupport").getAttribute("aria-pressed") !== "true") $("lgSupport").click();   // shown (remembered)
       render();
       // result saved before the positions were kept (snapshot opened without computing): computed
-      if (!LAST.layers[SEL].weak_points) { status("Calcul en cours…"); process(); }
+      if (!selStencil().weak_points) { status("Calcul en cours…"); process(); }
       return;
     }
     if (e.target.closest(".lcreset")) { setLayerColor(+e.target.closest(".lcreset").dataset.idx, null); return; }
     if (e.target.closest(".llock")) { toggleLock(LAST.layers[+c.dataset.i]); return; }
-    const i = +c.dataset.i; SEL = (SEL === i) ? null : i; BR.sel = null; BR.autoSeg = null; BR.draft = null; render();
+    const i = +c.dataset.i; SEL = (SEL === i) ? null : i; PART = 1; BR.sel = null; BR.autoSeg = null; BR.draft = null; render();
   });
   loadSupportMaps();
 }
@@ -7512,7 +7554,7 @@ const fmtMM = v => `${(Math.round(v * 10) / 10).toString().replace(".", ",")} mm
 // Ruler dimensions: where to draw the crosses on the support (sheet laid inside the support)
 function renderCalage() {
   const box = $("calage"), pos = LAST && LAST.positioning;
-  const sp = LAST && (LAST.layers.find(l => l.split && l.split.crosses && Object.keys(l.split.crosses).length) || {}).split;
+  const sp = LAST && (allStencils().find(l => l.split && l.split.crosses && Object.keys(l.split.crosses).length) || {}).split;
   if (pos && sp) return renderPieceCrosses(box, pos, sp.crosses);
   const none = !pos || pos.mode === "around" || !val("reg_dims") || !pos.reperes.length;
   if (none !== box.hidden) { box.hidden = none; DOCK.update(); }
@@ -7545,7 +7587,7 @@ function renderPieceCrosses(box, pos, crosses) {
 }
 // Layer view: base image + bridges and removed details as overlays (shown separately)
 function layerStack(L, attrs = "") {
-  return `<div class="lv" ${attrs}><img src="${L.image}" alt="Pochoir ${L.index}">` +
+  return `<div class="lv" ${attrs}><img src="${L.image}" alt="Pochoir ${L.name || L.index}">` +
     (L.img_lost ? `<img class="ov ov-lost" src="${L.img_lost}" alt="">` : "") +
     (L.img_merged ? `<img class="ov ov-merged" src="${L.img_merged}" alt="">` : "") +
     (L.img_flat ? `<img class="ov ov-flat" src="${L.img_flat}" alt="">` : "") +
@@ -7561,7 +7603,8 @@ let SUPPORT_REQ = null;
 async function loadSupportMaps() {
   const last = LAST;
   if (!last || !SID || last.bridges_paused || document.body.classList.contains("no-support") || SUPPORT_REQ === last) return;
-  const want = last.layers.filter(L => L.img_support === undefined).map(L => L.index);
+  const every = last.layers.flatMap(L => L.parts && L.parts.length ? L.parts : [L]);
+  const want = every.filter(L => L.img_support === undefined).map(L => L.name || String(L.index));
   if (!want.length) return;
   SUPPORT_REQ = last;
   try {
@@ -7569,7 +7612,7 @@ async function loadSupportMaps() {
       body: JSON.stringify({ id: SID, layers: want }) });
     if (!r.ok) return;
     const j = await r.json();
-    for (const L of last.layers) if (want.includes(L.index)) L.img_support = (j.maps || {})[L.index] ?? null;
+    for (const L of every) if (want.includes(L.name || String(L.index))) L.img_support = (j.maps || {})[L.name || L.index] ?? null;
     if (LAST === last) render();
   } catch (e) { /* server unreachable: tried again at the next display */ }
   finally { if (SUPPORT_REQ === last) SUPPORT_REQ = null; }
@@ -7631,9 +7674,12 @@ const manualStates = () => Object.fromEntries(((LAST && LAST.manual_bridges) || 
 // to the layer it was drawn on
 function viewBridges(L) {
   const st = manualStates();
+  // a stencil of a layer cut into several: the bridges drawn on it and those of the whole layer
   return manualList().map(b => ({ b, s: st[b.id] })).filter(({ b, s }) =>
-    s ? (s.layer === L.index || s.layer === null) : b.layer === L.index);
+    (s ? (s.layer === L.index || s.layer === null) : b.layer === L.index) && (!L.part || !b.part || b.part === L.part));
 }
+// A bridge drawn on a stencil of a layer cut into several is kept for that stencil only
+const partOf = L => (L.part ? { part: L.part } : {});
 function bridgeSeg(b, s) {
   if (s && s.seg) return s.seg;
   return [...srcToMm(b.pts[0], b.pts[1]), ...srcToMm(b.pts[2], b.pts[3])];
@@ -7641,7 +7687,7 @@ function bridgeSeg(b, s) {
 function renderManualBridges() {
   const lv = $("stage").querySelector(".lv");
   if (!lv || SEL === null || !bridgeMap()) return;
-  const L = LAST.layers[SEL];
+  const L = selStencil();
   lv.querySelectorAll(".mbov").forEach(e => e.remove());
   lv.classList.toggle("brdraw", bridgeTool() || seamTool());
   const bw = Math.max(0.3, val("bridge_width_mm")), f = v => Math.round(v * 100) / 100;
@@ -7663,7 +7709,7 @@ const BR_STATE = {
   layer: "ignoré : aucune couche ne peint plus sa teinte",
 };
 function renderBridgeTools() {
-  const bar = $("bridgetools"), show = SEL !== null && !!LAST && !!LAST.layers[SEL];
+  const bar = $("bridgetools"), show = SEL !== null && !!LAST && !!selStencil();
   bar.hidden = !show;
   if (!show) return;
   if (!bridgeMap()) {                 // result saved before the manual bridges: computed on demand
@@ -7672,7 +7718,7 @@ function renderBridgeTools() {
     ["brDelete", "brAttach", "brClear", "brKeep"].forEach(id => $(id).hidden = true);
     return;
   }
-  const L = LAST.layers[SEL], mine = viewBridges(L);
+  const L = selStencil(), mine = viewBridges(L);
   if (BR.sel && !mine.some(({ b }) => b.id === BR.sel)) BR.sel = null;
   // selected automatic bridge: still one of this layer's (same segment) after a computation
   if (BR.autoSeg && !(L.auto_bridges || []).some(a => a.every((v, k) => v === BR.autoSeg[k]))) BR.autoSeg = null;
@@ -7711,10 +7757,10 @@ const nextBridgeId = list => "m" + (list.reduce((a, b) => Math.max(a, parseInt(S
 // Delete key / button: a manual bridge is deleted; an automatic bridge is removed (a "block" entry:
 // no automatic bridge there any more); a removed automatic bridge is restored
 function deleteSelectedBridge() {
-  const L = LAST && SEL !== null && LAST.layers[SEL];
+  const L = LAST && SEL !== null && selStencil();
   if (BR.autoSeg && L) {
     const list = manualList(), [x1, y1, x2, y2] = BR.autoSeg, r6 = v => Math.round(v * 1e6) / 1e6;
-    list.push({ id: nextBridgeId(list), type: "block", ...(BR.keep ? { after: true } : {}), layer: L.index, ...layerRef(L),
+    list.push({ id: nextBridgeId(list), type: "block", ...(BR.keep ? { after: true } : {}), layer: L.index, ...layerRef(L), ...partOf(L),
                 pts: [...mmToSrc(x1, y1), ...mmToSrc(x2, y2)].map(r6) });
     BR.autoSeg = null;
     setManualList(list);
@@ -7756,13 +7802,13 @@ function setupManualBridges() {
     renderBridgeTools();
   };
   $("brAttach").onclick = () => {
-    const L = LAST && SEL !== null && LAST.layers[SEL];
+    const L = LAST && SEL !== null && selStencil();
     if (!L || !BR.sel) return;
     setManualList(manualList().map(b => b.id === BR.sel ? { ...b, layer: L.index, ...layerRef(L) } : b));
     status(`Pont manuel rattaché à la couche ${L.index}`);
   };
   $("brClear").onclick = () => {
-    const L = LAST && SEL !== null && LAST.layers[SEL];
+    const L = LAST && SEL !== null && selStencil();
     if (!L) return;
     const gone = new Set(viewBridges(L).filter(({ b, s }) => b.type !== "block" && (s ? s.layer === L.index : b.layer === L.index)).map(({ b }) => b.id));
     BR.sel = null;
@@ -7778,7 +7824,7 @@ function setupManualBridges() {
   // list (manual bridge, removed automatic bridge) first, else an automatic bridge; or null
   const hit = (x, y) => {
     const lv = st.querySelector(".lv"), mmPerPx = LAST.sheet_mm[0] / lv.getBoundingClientRect().width;
-    const L = LAST.layers[SEL], tol = Math.max(8 * mmPerPx, val("bridge_width_mm"));
+    const L = selStencil(), tol = Math.max(8 * mmPerPx, val("bridge_width_mm"));
     const dist = ([x1, y1, x2, y2]) => {
       const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy;
       const t = l2 ? clamp(((x - x1) * dx + (y - y1) * dy) / l2, 0, 1) : 0;
@@ -7835,13 +7881,13 @@ function setupManualBridges() {
       BR.sel = d.h && d.h.id || null; BR.autoSeg = d.h && d.h.seg || null;   // a click: selection
       renderManualBridges(); renderBridgeTools(); return;
     }
-    const L = LAST.layers[SEL], list = manualList();
+    const L = selStencil(), list = manualList();
     const r6 = v => Math.round(v * 1e6) / 1e6;
-    list.push({ id: nextBridgeId(list), ...(BR.keep ? { after: true } : {}), layer: L.index, ...layerRef(L),
+    list.push({ id: nextBridgeId(list), ...(BR.keep ? { after: true } : {}), layer: L.index, ...layerRef(L), ...partOf(L),
                 pts: [...mmToSrc(d.x, d.y), ...mmToSrc(x, y)].map(r6) });
     BR.sel = null; BR.autoSeg = null;
     setManualList(list);
-    status(`Pont manuel ajouté à la couche ${L.index}`);
+    status(L.part ? `Pont manuel ajouté au pochoir ${L.name}` : `Pont manuel ajouté à la couche ${L.index}`);
   };
   st.addEventListener("pointerup", end); st.addEventListener("pointercancel", end);
   // no native drag of the layer image while drawing (it would cancel the pointer: pointercancel)
@@ -7874,11 +7920,11 @@ function setGuideList(list) {
   $("split_guides").value = list.length ? JSON.stringify(list) : "";
   renderSeamGuides(); renderSeamTools(); schedule();
 }
-const seamTool = () => SG.on && SEL !== null && !!LAST && !!LAST.layers[SEL] && !!LAST.layers[SEL].split && !!bridgeMap();
+const seamTool = () => SG.on && SEL !== null && !!LAST && !!selStencil() && !!selStencil().split && !!bridgeMap();
 // points shown on a layer: those the server placed on it, and those drawn on it not computed yet
 function viewGuides(L) {
   const placed = new Map(((L.split && L.split.guides) || []).map(g => [g[0], g]));
-  const anywhere = new Set(LAST.layers.flatMap(M => ((M.split && M.split.guides) || []).map(g => g[0])));
+  const anywhere = new Set(allStencils().flatMap(M => ((M.split && M.split.guides) || []).map(g => g[0])));
   return guideList().filter(g => placed.has(g.id) || (!anywhere.has(g.id) && g.layer === L.index)).map(g => {
     const s = placed.get(g.id);
     return { g, state: s ? s[1] : "pending", at: s && s[1] !== "seam" ? [s[2], s[3]] : srcToMm(g.pt[0], g.pt[1]) };
@@ -7887,7 +7933,7 @@ function viewGuides(L) {
 function renderSeamGuides() {
   const lv = $("stage").querySelector(".lv");
   if (!lv || SEL === null || !LAST || !bridgeMap()) return;
-  const L = LAST.layers[SEL];
+  const L = selStencil();
   lv.querySelectorAll(".sgov").forEach(e => e.remove());
   lv.classList.toggle("seamdraw", seamTool());
   lv.classList.toggle("brdraw", bridgeTool() || seamTool());
@@ -7905,7 +7951,7 @@ const SG_STATE = {
   seam: "ignoré : cette jointure n'existe plus",
 };
 function renderSeamTools() {
-  const L = SEL !== null && LAST && LAST.layers[SEL], show = !!(L && (L.split || LAST.split_paused) && bridgeMap());
+  const L = SEL !== null && LAST && selStencil(), show = !!(L && (L.split || LAST.split_paused) && bridgeMap());
   $("sgTool").hidden = !show;
   if (!show) { $("sgDelete").hidden = $("sgClear").hidden = true; $("sgHint").textContent = ""; return; }
   const mine = viewGuides(L);
@@ -7962,7 +8008,7 @@ function setupSeamGuides() {
   $("sgTool").onclick = () => setSeamTool(!SG.on);
   $("sgDelete").onclick = deleteSelectedGuide;
   $("sgClear").onclick = () => {
-    const L = LAST && SEL !== null && LAST.layers[SEL];
+    const L = LAST && SEL !== null && selStencil();
     if (!L) return;
     const gone = new Set(viewGuides(L).map(({ g }) => g.id));
     SG.sel = null;
@@ -7975,7 +8021,7 @@ function setupSeamGuides() {
   const tol = px => px * LAST.sheet_mm[0] / rect().width;
   // point under the pointer (within 10 screen pixels), else the seam under it (within 12), or null
   const hit = (x, y) => {
-    const L = LAST.layers[SEL];
+    const L = selStencil();
     let best = null, bd = Infinity;
     for (const { g, at } of viewGuides(L)) {
       const d = Math.hypot(x - at[0], y - at[1]);
@@ -8016,7 +8062,7 @@ function setupSeamGuides() {
       if (e.type !== "pointercancel") SG.sel = d.h.id || null;     // a click: selection
       renderSeamGuides(); renderSeamTools(); return;
     }
-    const L = LAST.layers[SEL], list = guideList(), r6 = v => Math.round(v * 1e6) / 1e6;
+    const L = selStencil(), list = guideList(), r6 = v => Math.round(v * 1e6) / 1e6;
     const pt = mmToSrc(x, y).map(r6);
     let id = d.h.id;
     if (id) list.forEach(g => { if (g.id === id) g.pt = pt; });
@@ -9412,6 +9458,39 @@ async function paSave() {
   if (PA.targets.every((T, i) => m[T.index] === p.colors[i])) { PAL_LAST = "u:" + name; showPaletteChoice("u:" + name); }
   $("paName").value = "";
   paMsg(`Palette « ${name} » enregistrée dans Mes palettes`);
+}
+
+// ---------------- Layers cut into several stencils ----------------
+// Field layer_parts: "3=2:3:0.5;4=3:3:0.5" (layer number -> stencils : seam width mm : overlap mm,
+// see overspraylab/parts.py), set from the card of each colour layer (flat-colour style)
+const PART_DEF = { n: 1, seam: 3, ov: 0.5 };
+function layerParts() {
+  const m = {};
+  String($("layer_parts").value || "").split(";").forEach(e => {
+    const [k, v] = e.split("=");
+    if (!k || !v) return;
+    const [n, seam, ov] = v.split(":").map(parseFloat);
+    if (n >= 2) m[+k] = { n, seam: isFinite(seam) ? seam : PART_DEF.seam, ov: isFinite(ov) ? ov : PART_DEF.ov };
+  });
+  return m;
+}
+function setLayerParts(idx, conf) {
+  const m = layerParts();
+  if (conf && conf.n >= 2) m[idx] = conf; else delete m[idx];
+  $("layer_parts").value = Object.keys(m).sort((a, b) => a - b).map(k => `${k}=${m[k].n}:${m[k].seam}:${m[k].ov}`).join(";");
+  if (SEL !== null && LAST && LAST.layers[SEL] && LAST.layers[SEL].index === idx) PART = 1;
+  status(conf && conf.n >= 2 ? `Couche ${idx} : ${conf.n} pochoirs` : `Couche ${idx} : un seul pochoir`);
+  schedule();
+}
+// Settings of the stencils of a colour layer, in its card
+function partsRow(L) {
+  if (L.kind !== "color" || val("stencil_style") !== "fill") return "";
+  const c = layerParts()[L.index] || PART_DEF;
+  return `<div class="lpartsrow" data-idx="${L.index}">
+    <label title="Nombre de pochoirs pour cette couche : ses ouvertures sont réparties entre eux, pulvérisés l'un après l'autre avec la même peinture. Chaque pochoir tient sa matière par les zones que peignent les autres : beaucoup moins de ponts, et plus aucun visible aux coutures.">Pochoirs <select class="lpn">${[1, 2, 3].map(n => `<option value="${n}"${n === c.n ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+    ${c.n > 1 ? `<label title="Largeur de couture : là où un pochoir s'arrête, il garde une bande de matière de cette largeur à travers l'ouverture, peinte par un autre pochoir de la couche. Plus large = plus solide.">Couture <input class="lpseam" type="number" min="0.5" max="20" step="0.5" value="${c.seam}"> mm</label>
+    <label title="Recouvrement : chaque pochoir dépasse de cette distance dans les ouvertures des autres (peint deux fois), pour qu'un petit décalage au calage ne laisse pas de manque.">Recouvrement <input class="lpov" type="number" min="0" max="5" step="0.1" value="${c.ov}"> mm</label>` : ""}
+  </div>`;
 }
 
 // ---------------- Layer paint colours ----------------

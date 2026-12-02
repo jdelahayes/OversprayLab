@@ -211,6 +211,20 @@ strips and large pieces; a **support map** on the cards shows how well each part
 also **draw bridges by hand** or remove automatic ones; a hand-drawn bridge only strengthens its
 stencil (cut after the merges): it never changes what the layers paint once the bridges are retouched.
 
+### Several stencils for one layer
+
+A busy colour layer (hair, ornaments: many islands and thin strips) can be cut into **2 or 3
+stencils** sprayed one after the other with the same paint (flat-colour style; set on the layer's
+card, with the seam width and the overlap). Its openings are shared between the stencils so that
+each one holds its material by the areas the others paint: seams are placed like bridges (two per
+island, and where a part is held from one side only), the pieces of opening they leave are spread
+over the stencils so that two pieces separated by thin material go to different stencils, and where
+a stencil stops at a seam it keeps a tab of material (the seam width) that another stencil paints.
+The stencils overlap slightly (painted twice) so that a small registration error leaves no gap, and
+need far fewer bridges, none of them visible at the seams. They are numbered **3.1, 3.2…**: each has
+its own view, bridges (a manual bridge drawn on one stays on it), export files and notches (the
+layer's notches, an empty slot, then one notch per stencil number).
+
 ### Layer effects
 
 Each layer gets its own stack of effects, applied before the bridges: smoothing, polygonal or
@@ -245,6 +259,7 @@ difference (ΔE).
 
 - one **SVG cutting file per layer** (mm, registration marks, number notches), plus the outline stencil;
   for a stencil cut into pieces, one file per piece instead (`layer01_of04_…_A1.svg`), at the origin;
+  a layer cut into several stencils has one file per stencil (`layer03.1_of04_…svg`);
 - `silhouette.svg` for Silhouette Studio (one compound path per layer, or per piece) and an `inkscape.svg` document;
 - an overview SVG, the simulated render (PNG) and the **spraying sheet** (PDF): colours in spraying
   order, ruler measurements for the registration crosses;
@@ -308,6 +323,7 @@ layer effects, then held by merges and bridges before being vectorised into Béz
 overspraylab/
 ├── pipeline.py      image → layers → bridges → paths
 ├── split.py         stencils cut into pieces (seams, registration holes and crosses)
+├── parts.py         a colour layer shared between several stencils
 ├── effects.py       layer effects
 ├── svg_export.py    SVG / Inkscape / zip export
 ├── pdf_sheet.py     spraying sheet (minimal PDF writer)

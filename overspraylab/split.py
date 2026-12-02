@@ -185,7 +185,7 @@ def layer_guides(res, L) -> list[tuple]:
 
 
 def _shapes(res, L) -> list:
-    return pl.registration_shapes(res, L.index)[0]
+    return pl.registration_shapes(res, L.index, getattr(L, "part", 0))[0]
 
 
 def _key(res, plan, shapes, guides=()) -> tuple:
@@ -572,7 +572,8 @@ def piece_crosses(res, plan=None) -> dict:
     plan = plan if plan is not None else plan_of(res)
     if plan is None or res.params.split_mode != "pieces":
         return {}
-    splits = [layer_split(res, L, plan) for L in res.layers]
+    every = pl.stencils(res)                    # each stencil is laid (those of a layer cut into several too)
+    splits = [layer_split(res, L, plan) for L in every]
     p = res.params
     a = p.reg_size_mm
     key = (tuple(id(s) for s in splits), a, tuple(round(v, 3) for v in res.sheet_rect_mm), res.support_mm)
@@ -594,11 +595,11 @@ def piece_crosses(res, plan=None) -> dict:
     y0, y1 = max(oy, 0.0) + room, min(oy + sh, H) - room
     ok = ((xs[None, :] >= x0) & (xs[None, :] <= x1)) & ((ys[:, None] >= y0) & (ys[:, None] <= y1))
     marks = np.zeros(ok.shape, bool)
-    for L in res.layers:
+    for L in every:
         marks |= _marks_grid(_shapes(res, L), ok.shape, g, a / 2 + 3.0)
     ok &= ~marks
     opened = []
-    for L in res.layers:
+    for L in every:
         fr = _coarse(L.opening, f)[:len(ys), :len(xs)]
         opened.append(np.pad(fr, ((0, len(ys) - fr.shape[0]), (0, len(xs) - fr.shape[1]))) > 0)
     bare = ~np.logical_or.reduce(opened)        # no layer paints there: the pencil stays visible
