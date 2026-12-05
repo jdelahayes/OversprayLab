@@ -14,7 +14,7 @@ The cut file carries no text: the row / column of a cell is given by index holes
 columns along the top edge, rows along the left edge.
 
 Usage: python tools/cut_test_svg.py [--out DIR] [--size 100] [--openings 0.3,0.4,...]
-       [--strips 0.3,0.4,...] [--seed 7] [--lang fr|en] [--png]
+       [--strips 0.3,0.4,...] [--seed 7] [--lang fr|en] [--png] [--name NAME]
 """
 import argparse
 import math
@@ -162,11 +162,11 @@ def build(size, openings, strips, seed):
     return outline, openings_polys, holes, cell, margin
 
 
-def write(out: Path, size, openings, strips, seed, lang, png):
+def write(out: Path, size, openings, strips, seed, lang, png, name=None):
     outline, ops, holes, cell, margin = build(size, openings, strips, seed)
     tx = TXT[lang]
     vals = lambda v: ", ".join(f"{x:g}" for x in v)          # noqa: E731
-    name = f"test_decoupe_calibration_{size:g}mm"
+    name = name or f"test_decoupe_calibration_{size:g}mm"
     head = (f'<?xml version="1.0" encoding="UTF-8"?>\n'
             f'<!-- Cut calibration, {size:g} x {size:g} mm (tools/cut_test_svg.py, seed {seed}).\n'
             f'     Rows (index holes on the left, 1 = top): opening {vals(openings)} mm.\n'
@@ -224,16 +224,17 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="samples")
     ap.add_argument("--size", type=float, default=100.0)
-    ap.add_argument("--openings", default="0.3,0.4,0.5,0.6,0.8,1.0")
-    ap.add_argument("--strips", default="0.3,0.4,0.5,0.6,0.8,1.0")
+    ap.add_argument("--openings", default="0.5,0.6,0.7,0.8,0.9,1.0")
+    ap.add_argument("--strips", default="0.5,0.6,0.7,0.8,0.9,1.0")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--lang", choices=sorted(TXT), default="fr")
     ap.add_argument("--png", action="store_true", help="also write a raster preview (needs OpenCV)")
+    ap.add_argument("--name", help="file name without extension (default test_decoupe_calibration_<size>mm)")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     num = lambda t: [float(x) for x in t.split(",") if x.strip()]     # noqa: E731
-    print(write(out, a.size, num(a.openings), num(a.strips), a.seed, a.lang, a.png))
+    print(write(out, a.size, num(a.openings), num(a.strips), a.seed, a.lang, a.png, a.name))
 
 
 if __name__ == "__main__":
