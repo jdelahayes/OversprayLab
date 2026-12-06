@@ -67,7 +67,7 @@ English or French (**Preferences**, sliders icon under the project buttons).
 1. **Drop an image** on the image box (`samples/test_visage.png` is a good first test).
 2. **Surface to paint**: size (A4, 24 × 30 cm, 6F…) and colour of your support.
 3. **Simplification**: number of stencils (3 is a good start).
-4. **Cutting machine** and **Material & cutting**: your Cameo, mat and material (e.g. Mylar), or
+4. **Cutting**: your Cameo, mat and material (e.g. Mylar), or
    **Hand cutting** when you cut the stencils yourself with a craft knife (no cutting width or mat to check).
 5. Check the **Preview** and the stencil cards on the right, then **Export the project**.
 
@@ -94,7 +94,7 @@ support alone, has its own bridges, and is exported as layer 0.
 
 A stencil larger than what can be cut in one go (the **material sheet** you cut from – A4, 12 × 12″,
 12 × 24″… –, the mat, or without a mat the cutting width and the longest cut on a roll, 16 ft on
-the Cameo) is cut into **assembled pieces** (*Material & cutting* section): each layer is cut into
+the Cameo) is cut into **assembled pieces** (*Cutting* section): each layer is cut into
 pieces that overlap by 12 mm (0 = edge to edge), to tape together before spraying; the
 registration on the support does not change.
 
@@ -207,8 +207,12 @@ with optional interruptions to hold it like bridges.
 Material presets set the minimum opening, strip and piece area, and the colour of the material on
 the layer views (preview only). Bridges are short, kept away from
 other edges and placed where possible under darker paint. **Structural bridges** hold long thin
-strips and large pieces (their longest length is a setting: a face surrounded by hair needs long
-bridges across it); a **support map** on the cards shows how well each part is held. You can
+strips and large pieces (*Bridges* section: their spacing, their longest length – a face
+surrounded by hair needs long bridges across it – and the width of attachment that holds a piece:
+raised, a piece narrower than it gets bridges even when widely joined on one side). Each opening
+is bridged for itself: a bridge joining a piece to itself (across an eye of a face held from one
+side only) does not count as holding that piece, and a piece held by a single bridge that reaches
+far from it gets a second one. A **support map** on the cards shows how well each part is held. You can
 also **draw bridges by hand** or remove automatic ones; a hand-drawn bridge only strengthens its
 stencil (cut after the merges): it never changes what the layers paint once the bridges are retouched.
 
@@ -268,7 +272,7 @@ difference (ΔE).
 - an overview SVG, the simulated render (PNG) and the **spraying sheet** (PDF): colours in spraying
   order, ruler measurements for the registration crosses;
 - the original image, the masks and `infos.json` with every setting, so the project can be reopened;
-- optionally (**Layer PDFs**, *Cutting machine* section, set to A4 when you choose *Hand cutting*), a
+- optionally (**Layer PDFs**, *Cutting* section, set to A4 when you choose *Hand cutting*), a
   `pdf/` folder with each stencil at actual size, to print and cut with a craft knife: tiled on A4
   pages (10 mm shared strip, assembly lines, page numbers) and/or on one page as large as the sheet;
   every page carries a 50 mm bar to check the print scale.

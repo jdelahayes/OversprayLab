@@ -1129,7 +1129,7 @@
       <div class="phead">
         <label>Ajuster l'image</label>
         <span class="picons">
-          <button type="button" class="ibtn" id="layFit" aria-label="Ajuster au support" title="Ajuster au support : image entière dans le support, marge intérieure comprise"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="1"/><rect x="7" y="9" width="10" height="6" fill="currentColor" stroke="none"/></svg></button>
+          <button type="button" class="ibtn" id="layFit" aria-label="Ajuster au support" title="Ajuster au support : image entière dans le support, en gardant libre la marge autour de l'image ajustée"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="1"/><rect x="7" y="9" width="10" height="6" fill="currentColor" stroke="none"/></svg></button>
           <button type="button" class="ibtn" id="layFill" aria-label="Remplir le support" title="Remplir le support : l'image couvre tout le support (bords rognés)"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1"/><rect x="1" y="7" width="22" height="10" fill="currentColor" fill-opacity=".45" stroke="none"/></svg></button>
           <button type="button" class="ibtn" id="layFitStencil" aria-label="Ajuster au pochoir" title="Ajuster au pochoir : agrandit ou réduit l'image au maximum que permet le pochoir : support (feuille autour du support) ou tapis de découpe (feuille ajustée au motif), bordure comprise. Choisit au besoin l'orientation du tapis qui donne la plus grande image."><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg></button>
         </span>
@@ -1140,7 +1140,7 @@
       <label class="row">Hauteur de l'image (mm) <input type="number" id="img_height_mm" min="5" max="5000" step="1"></label>
       <div class="check"><input type="checkbox" id="keep_ratio" checked><label for="keep_ratio">Conserver les proportions</label></div>
       <input type="hidden" id="image_height_factor" value="1">
-      <label class="row">Marge intérieure pour « Ajuster au support » (mm) <input type="number" id="inner_margin_mm" value="10" min="0" max="200" step="1"></label>
+      <label class="row">Marge autour de l'image ajustée (mm) <input type="number" id="inner_margin_mm" value="10" min="0" max="200" step="1"></label>
     </div>
     <div class="subhead">Alignement</div>
     <div class="ogroup">
@@ -1589,9 +1589,9 @@
   </fieldset>
 
   <fieldset>
-    <legend>Machine de découpe</legend>
+    <legend>Découpe</legend>
     <div id="machBar">
-    <div class="phead">
+    <div class="phead sub">
       <label for="machine">Machine</label>
       <span class="dirty" hidden title="Les valeurs ont été modifiées depuis le dernier enregistrement">● modifié</span>
       <span class="picons">
@@ -1601,23 +1601,33 @@
         <button type="button" class="ibtn" data-act="delete" aria-label="Supprimer" title="Supprimer la machine ★ sélectionnée"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></button>
       </span>
     </div>
-    <select id="machine" style="width:100%">
-      <option value="cameo4">Silhouette Cameo 4 (largeur de coupe 305 mm)</option>
-      <option value="cameo5">Silhouette Cameo 5 (largeur de coupe 305 mm)</option>
-      <option value="pro">Silhouette Cameo Pro (largeur de coupe 610 mm)</option>
-      <option value="custom">Autre machine</option>
-      <option value="hand">Découpe manuelle (cutter)</option>
-    </select>
-    <div id="rowMachineW" hidden><label class="row" id="machineWLabel">Largeur de coupe (mm) <input type="number" id="machine_max_mm" value="305" min="100" max="2000" step="1"></label>
-      <label class="row">Longueur de coupe maxi (mm) <input type="number" id="machine_max_len_mm" value="4876.8" min="0" max="20000" step="1"></label></div>
-    <div class="nameform" hidden>
-      <input type="text" maxlength="60" placeholder="Nom (ex. Cameo 4 atelier)" aria-label="Nom de la machine">
-      <button type="button" class="ok">OK</button>
-      <button type="button" class="cancel">Annuler</button>
+    <div class="ogroup">
+      <select id="machine" style="width:100%">
+        <option value="cameo4">Silhouette Cameo 4 (largeur de coupe 305 mm)</option>
+        <option value="cameo5">Silhouette Cameo 5 (largeur de coupe 305 mm)</option>
+        <option value="pro">Silhouette Cameo Pro (largeur de coupe 610 mm)</option>
+        <option value="custom">Autre machine</option>
+        <option value="hand">Découpe manuelle (cutter)</option>
+      </select>
+      <div id="rowMachineW" hidden><label class="row" id="machineWLabel">Largeur de coupe (mm) <input type="number" id="machine_max_mm" value="305" min="100" max="2000" step="1"></label>
+        <label class="row">Longueur de coupe maxi (mm) <input type="number" id="machine_max_len_mm" value="4876.8" min="0" max="20000" step="1"></label></div>
+      <div class="nameform" hidden>
+        <input type="text" maxlength="60" placeholder="Nom (ex. Cameo 4 atelier)" aria-label="Nom de la machine">
+        <button type="button" class="ok">OK</button>
+        <button type="button" class="cancel">Annuler</button>
+      </div>
+      <label class="row sel" for="pdf_layers">PDF des couches
+        <select id="pdf_layers">
+          <option value="none">Aucun</option>
+          <option value="a4">A4 en mosaïque</option>
+          <option value="full">Taille réelle</option>
+          <option value="both">A4 et taille réelle</option>
+        </select>
+      </label>
     </div>
     </div>
     <div id="cutMatBar">
-    <div class="phead">
+    <div class="phead sub">
       <label for="mat_preset">Tapis de découpe</label>
       <span class="dirty" hidden title="Les valeurs ont été modifiées depuis le dernier enregistrement">● modifié</span>
       <span class="picons">
@@ -1627,42 +1637,32 @@
         <button type="button" class="ibtn" data-act="delete" aria-label="Supprimer" title="Supprimer le tapis ★ sélectionné"><svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></button>
       </span>
     </div>
-    <div style="display:flex; gap:6px">
-    <select id="mat_preset" style="flex:1; min-width:0">
-      <option value="304.8x304.8">Tapis standard 12 × 12″ (304,8 × 304,8 mm)</option>
-      <option value="304.8x609.6">Tapis long 12 × 24″ (304,8 × 609,6 mm)</option>
-      <option value="609.6x609.6">Tapis Cameo Pro 24 × 24″ (609,6 × 609,6 mm)</option>
-      <option value="custom">Personnalisé</option>
-      <option value="none">Sans tapis (matière en rouleau)</option>
-    </select>
-    <select id="mat_orient" style="width:96px" title="Orientation du tapis par rapport au support (paysage = tapis tourné d'un quart de tour ; tournez le dessin de même dans Silhouette Studio)">
-      <option value="portrait">Portrait</option>
-      <option value="landscape">Paysage</option>
-    </select>
-    </div>
-    <div id="matDims">
-      <label class="row">Largeur du tapis (mm) <input type="number" id="mat_w_mm" value="304.8" min="50" max="3000" step="0.1"></label>
-      <label class="row">Hauteur du tapis (mm) <input type="number" id="mat_h_mm" value="304.8" min="50" max="3000" step="0.1"></label>
-    </div>
-    <div class="nameform" hidden>
-      <input type="text" maxlength="60" placeholder="Nom (ex. Tapis 12 × 18″)" aria-label="Nom du tapis">
-      <button type="button" class="ok">OK</button>
-      <button type="button" class="cancel">Annuler</button>
-    </div>
-    <p class="hint keep" id="matHint"></p>
-    </div>
-    <label class="row sel" for="pdf_layers">PDF des couches
-      <select id="pdf_layers">
-        <option value="none">Aucun</option>
-        <option value="a4">A4 en mosaïque</option>
-        <option value="full">Taille réelle</option>
-        <option value="both">A4 et taille réelle</option>
+    <div class="ogroup">
+      <div style="display:flex; gap:6px">
+      <select id="mat_preset" style="flex:1; min-width:0">
+        <option value="304.8x304.8">Tapis standard 12 × 12″ (304,8 × 304,8 mm)</option>
+        <option value="304.8x609.6">Tapis long 12 × 24″ (304,8 × 609,6 mm)</option>
+        <option value="609.6x609.6">Tapis Cameo Pro 24 × 24″ (609,6 × 609,6 mm)</option>
+        <option value="custom">Personnalisé</option>
+        <option value="none">Sans tapis (matière en rouleau)</option>
       </select>
-    </label>
-  </fieldset>
-
-  <fieldset>
-    <legend>Matériau & découpe</legend>
+      <select id="mat_orient" style="width:96px" title="Orientation du tapis par rapport au support (paysage = tapis tourné d'un quart de tour ; tournez le dessin de même dans Silhouette Studio)">
+        <option value="portrait">Portrait</option>
+        <option value="landscape">Paysage</option>
+      </select>
+      </div>
+      <div id="matDims">
+        <label class="row">Largeur du tapis (mm) <input type="number" id="mat_w_mm" value="304.8" min="50" max="3000" step="0.1"></label>
+        <label class="row">Hauteur du tapis (mm) <input type="number" id="mat_h_mm" value="304.8" min="50" max="3000" step="0.1"></label>
+      </div>
+      <div class="nameform" hidden>
+        <input type="text" maxlength="60" placeholder="Nom (ex. Tapis 12 × 18″)" aria-label="Nom du tapis">
+        <button type="button" class="ok">OK</button>
+        <button type="button" class="cancel">Annuler</button>
+      </div>
+      <p class="hint keep" id="matHint"></p>
+    </div>
+    </div>
     <div id="matBar">
     <div class="phead sub">
       <label for="material">Matériau</label>
@@ -1774,32 +1774,6 @@
       </div>
       <p class="hint keep" id="splitHint"></p>
     </div>
-    <div class="subhead">Ponts</div>
-    <div class="ogroup">
-      <div class="check"><input type="checkbox" id="bridges" checked><label for="bridges">Ponts automatiques (îlots)</label></div>
-      <label class="row">Largeur des ponts (mm) <input type="number" id="bridge_width_mm" step="0.1" min="0.3" max="10"></label>
-      <label class="row">Ponts minimum par îlot
-        <select id="min_bridges" style="width:84px">
-          <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
-        </select></label>
-      <p class="hint">Les ponts d'un même îlot sont répartis tout autour. Plus de ponts = îlots mieux tenus (papier, grands îlots), mais plus de traces à retoucher.</p>
-      <label class="row">2 ponts au-delà de (mm²) <input type="number" id="double_bridge_area_mm2" step="50" min="0" max="100000"></label>
-      <label class="row">Espacement max entre appuis (mm) <input type="number" id="bridge_spacing_mm" step="5" min="0" max="2000" value="80"></label>
-      <label class="row">Pont structurel le plus long (mm) <input type="number" id="bridge_max_mm" step="5" min="1" max="300" value="15"></label>
-      <p class="hint">Ponts structurels : le long des bords de la matière mal tenue (grande pièce pendue à une bande étroite, îlot, bande fine), deux appuis ne sont jamais plus éloignés que cet espacement. 0 = désactivé.</p>
-    </div>
-    <!-- screen bridges: halftone style in lines only (htInfo) -->
-    <div class="ogroup" id="htBridgeGroup" hidden>
-      <div class="check"><input type="checkbox" id="halftone_bridges"><label for="halftone_bridges">Ponts de trame (en travers des lignes)</label></div>
-      <div id="htBridgeBox">
-        <div class="pair">
-          <label class="row">Largeur (mm) <input type="number" id="halftone_bridge_w_mm" value="1.5" min="0.3" max="20" step="0.1"></label>
-          <label class="row">Ligne sans pont maxi (mm) <input type="number" id="halftone_bridge_max_mm" value="40" min="3" max="1000" step="5"></label>
-        </div>
-        <div class="check"><input type="checkbox" id="halftone_bridge_stagger" checked><label for="halftone_bridge_stagger">Décalés d'une ligne à l'autre</label></div>
-        <div class="check" id="htUnderBrBox"><input type="checkbox" id="halftone_under_bridges"><label for="halftone_under_bridges">Ligne claire sous les ponts des lignes foncées</label></div>
-      </div>
-    </div>
     <label class="subhead" for="sheet_mode">Feuille du pochoir</label>
     <div class="ogroup">
       <select id="sheet_mode" style="width:100%">
@@ -1832,6 +1806,49 @@
       <p class="hint" id="regHint"></p>
       <label class="row">Taille des repères (mm) <input type="number" id="reg_size_mm" value="8" min="2" max="40" step="0.5"></label>
       <div class="check" id="rowNotches"><input type="checkbox" id="layer_notches" checked><label for="layer_notches">Encoches = numéro de couche</label></div>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Ponts</legend>
+    <div class="ogroup">
+      <div class="check"><input type="checkbox" id="bridges" checked><label for="bridges">Ponts automatiques</label></div>
+      <label class="row">Largeur des ponts (mm) <input type="number" id="bridge_width_mm" step="0.1" min="0.3" max="10"></label>
+      <p class="hint">Les réglages des ponts font partie du matériau : ils sont enregistrés avec lui (section « Découpe »).</p>
+    </div>
+    <div class="subhead">Îlots</div>
+    <div class="ogroup">
+      <label class="row">Ponts minimum par îlot
+        <select id="min_bridges" style="width:84px">
+          <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+        </select></label>
+      <label class="row">2 ponts au-delà de (mm²) <input type="number" id="double_bridge_area_mm2" step="50" min="0" max="100000"></label>
+      <p class="hint">Les ponts d'un même îlot sont répartis tout autour. Plus de ponts = îlots mieux tenus (papier, grands îlots), mais plus de traces à retoucher.</p>
+    </div>
+    <div class="subhead">Ponts structurels</div>
+    <div class="ogroup">
+      <div class="check"><input type="checkbox" id="struct_bridges" checked><label for="struct_bridges">Tenir la matière mal tenue</label></div>
+      <div id="structBox">
+        <label class="row">Espacement max entre appuis (mm) <input type="number" id="bridge_spacing_mm" step="5" min="0" max="2000" value="80"></label>
+        <label class="row">Pont structurel le plus long (mm) <input type="number" id="bridge_max_mm" step="5" min="1" max="300" value="15"></label>
+        <label class="row">Attache qui tient une pièce (mm) <input type="number" id="struct_rigid_mm" step="1" min="1" max="200" value="6"></label>
+      </div>
+      <p class="hint">Le long des bords de la matière mal tenue (pièce pendue à une attache étroite, îlot, bande fine), deux appuis ne sont jamais plus éloignés que l'espacement. Une pièce plus étroite que l'attache est contrôlée même si elle est largement attachée d'un seul côté.</p>
+    </div>
+    <!-- screen bridges: halftone style in lines only (htInfo) -->
+    <div id="htBridgeGroup" hidden>
+    <div class="subhead">Ponts de trame</div>
+    <div class="ogroup">
+      <div class="check"><input type="checkbox" id="halftone_bridges"><label for="halftone_bridges">Ponts de trame (en travers des lignes)</label></div>
+      <div id="htBridgeBox">
+        <div class="pair">
+          <label class="row">Largeur (mm) <input type="number" id="halftone_bridge_w_mm" value="1.5" min="0.3" max="20" step="0.1"></label>
+          <label class="row">Ligne sans pont maxi (mm) <input type="number" id="halftone_bridge_max_mm" value="40" min="3" max="1000" step="5"></label>
+        </div>
+        <div class="check"><input type="checkbox" id="halftone_bridge_stagger" checked><label for="halftone_bridge_stagger">Décalés d'une ligne à l'autre</label></div>
+        <div class="check" id="htUnderBrBox"><input type="checkbox" id="halftone_under_bridges"><label for="halftone_under_bridges">Ligne claire sous les ponts des lignes foncées</label></div>
+      </div>
+    </div>
     </div>
   </fieldset>
 
@@ -2107,7 +2124,7 @@ function selStencil() {
 // Every stencil of the last computation (a layer cut into several: its stencils)
 const allStencils = () => LAST ? LAST.layers.flatMap(L => L.parts && L.parts.length ? L.parts : [L]) : [];
 
-const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "bridge_spacing_mm", "bridge_max_mm", "sheet_color"];
+const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "struct_bridges", "bridge_spacing_mm", "bridge_max_mm", "struct_rigid_mm", "sheet_color"];
 const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_mm", "primer", "primer_color", "primer_inset_mm", "primer_lines",
   "image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "margin_mm", "sheet_mode", "sheet_border_mm", "reg_dims", "machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
   "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_whole_sheet", "split_align_x", "split_align_y", "split_guides", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
@@ -2847,7 +2864,7 @@ function stockWarnings() {
   const out = [], st = f.st, dims = `${Math.round(f.sw)} × ${Math.round(f.sh)} mm`;
   if (!f.fits && f.plan) { /* cut in pieces: the engine's warning tells how */ }
   else if (!f.fits && f.rot)
-    out.push(`Le pochoir (${dims}) ne tient sur la feuille de matière ${st.name} qu'en la tournant : passez la feuille en ${st.w > st.h ? "portrait" : "paysage"} (section Matériau & découpe).`);
+    out.push(`Le pochoir (${dims}) ne tient sur la feuille de matière ${st.name} qu'en la tournant : passez la feuille en ${st.w > st.h ? "portrait" : "paysage"} (section Découpe).`);
   else if (!f.fits)
     out.push(`Le pochoir (${dims}) dépasse de la feuille de matière ${st.name} : choisissez une feuille plus grande ou réduisez la feuille du pochoir (bordure, marge ou taille du motif).`);
   const mat = cutMat();
@@ -3214,7 +3231,7 @@ function setVals(o) {
   if (!$("support_preset").value) { $("support_preset").value = "custom"; syncPresetFromSize(); }   // ★ support absent here
   syncSheetMode(); syncStockPreset(); syncMat();   // state of the fields, sheet, cutting mat and material sheet
   syncPrimer();
-  methodHint(); syncStyle(); syncDetailMode(); renderFx(true); zonesAfterLoad();
+  methodHint(); syncStyle(); syncDetailMode(); syncStruct(); renderFx(true); zonesAfterLoad();
   // settings saved before per-mask flat tolerances: "auto" = the loaded flat_tolerance
   if (o && "flat_tolerance" in o && !("flat_tolerances" in o)) $("flat_tolerances").value = JSON.stringify({ auto: +o.flat_tolerance });
   flatTolToField();
@@ -3492,6 +3509,9 @@ function cutInfo() {
 function applyMaterial(k) {
   const m = MATS[k]; if (!m) return;
   MAT_FIELDS.forEach(f => { const e = $(f); if (m[f] === undefined) return; if (e.type === "checkbox") e.checked = !!m[f]; else e.value = m[f]; });
+  // material saved before the structural bridges checkbox: a spacing of 0 turned them off
+  if (m.struct_bridges === undefined && m.bridge_spacing_mm !== undefined) $("struct_bridges").checked = +m.bridge_spacing_mm > 0;
+  syncStruct();
   syncPpmAuto();
   cutInfo();
 }
@@ -3535,14 +3555,13 @@ const SECTION_SUMMARY = {
     const n = ls.reduce((a, L) => a + L.fx.filter(f => f.on).length, 0);
     return !n ? "aucun" : !s.on ? "désactivés" : `${n} effet${n > 1 ? "s" : ""} sur ${ls.length} couche${ls.length > 1 ? "s" : ""}`;
   },
-  "Machine de découpe": () => {
-    const m = $("machine").selectedOptions[0], mat = cutMat();
-    const pdf = { a4: "PDF A4", full: "PDF taille réelle", both: "PDF A4 + taille réelle" }[$("pdf_layers").value] || "";
-    if (handCut()) return ["Découpe manuelle", pdf].filter(Boolean).join(" · ");
-    return [m ? m.text.split(" (")[0].replace(/^Silhouette /, "") : "", mat ? mat.label : "Rouleau", pdf].filter(Boolean).join(" · ");
+  "Découpe": () => {
+    const m = $("machine").selectedOptions[0], mat = $("material").selectedOptions[0];
+    return [handCut() ? "Découpe manuelle" : m ? m.text.split(" (")[0].replace(/^Silhouette /, "") : "",
+      mat ? mat.text : ""].filter(Boolean).join(" · ");
   },
-  "Matériau & découpe": () => `${$("material").selectedOptions[0] ? $("material").selectedOptions[0].text : ""} · ` +
-    (piecesAlone() ? "croix par morceau" : `${val("reg_corners")} coins · ${{ equerre: "équerres", croix: "croix", rond: "trous" }[val("reg_shape")] || ""}`),
+  "Ponts": () => !val("bridges") ? "désactivés" : `${val("bridge_width_mm")} mm` +
+    (val("struct_bridges") && val("bridge_spacing_mm") > 0 ? ` · structurels ${val("bridge_spacing_mm")} mm` : ""),
   "Vectorisation & aperçu": () => `tol. ${val("tolerance_mm")} mm`,
 };
 function setupAccordion() {
@@ -3630,7 +3649,7 @@ const TIPS = {
   support_color: "Couleur de la surface avant peinture. Elle sert de fond à l'aperçu ; la teinte de l'image la plus proche peut rester « nue » (sans pochoir).",
   crop_ratio: "Proportions imposées au cadre de recadrage (onglet Cadrage) : libres, celles du support, ou un rapport fixe.",
   cropReset: "Revient à l'image entière, sans recadrage.",
-  image_scale: "Taille de l'image en % de la taille « ajustée au support » (100 % = l'image tient dans le support, marge intérieure comprise).",
+  image_scale: "Taille de l'image en % de la taille « ajustée au support » (100 % = l'image tient dans le support, marge autour de l'image ajustée comprise).",
   img_width_mm: "Largeur de l'image sur le support, en mm (la hauteur suit si « Garder les proportions » est coché).",
   img_height_mm: "Hauteur de l'image sur le support, en mm.",
   keep_ratio: "Coché : largeur et hauteur restent proportionnelles. Décoché : l'image peut être étirée.",
@@ -3638,7 +3657,7 @@ const TIPS = {
   image_pos_x: "Position horizontale du centre de l'image, en % de la largeur du support (50 % = centrée).",
   image_pos_y: "Position verticale du centre de l'image, en % de la hauteur du support (50 % = centrée).",
   auto_fit: "Au chargement d'une image, la taille et la position sont choisies pour que l'image soit la plus grande possible dans le pochoir (support, feuille ou tapis selon la mise en page).",
-  inner_margin_mm: "Marge gardée libre tout autour de l'image par « Ajuster au support » (et la taille 100 %).",
+  inner_margin_mm: "Utilisée uniquement par le bouton « Ajuster au support » : marge gardée libre tout autour de l'image quand elle est ajustée au support. Cette taille ajustée est aussi la taille 100 % du curseur « Taille » : changer la marge change donc la taille de l'image. Sans effet sur la feuille du pochoir.",
   pre_auto_levels: "Étire les tons de l'image du plus sombre au plus clair avant le découpage en teintes (utile pour les photos ternes).",
   pre_clahe: "Contraste local : accentue les volumes (visage, plis) zone par zone. 0 = désactivé.",
   pre_contrast: "Contraste global : courbe en S autour des tons moyens. Négatif = image plus douce.",
@@ -3768,7 +3787,9 @@ const TIPS = {
   min_opening_mm: "Largeur minimale d'une ouverture découpable : les zones plus fines sont supprimées (détails supprimés, en orange).",
   min_strip_mm: "Largeur minimale d'une bande de matière entre deux ouvertures : plus fine, elle se déchirerait.",
   min_area_mm2: "Surface minimale d'une ouverture ou d'un morceau de matière, en mm².",
-  bridges: "Ajoute des ponts pour que les îlots de matière (centre d'un O…) restent attachés à la feuille.",
+  bridges: "Ponts automatiques : ceux qui attachent les îlots de matière (centre d'un O…) à la feuille, et les ponts structurels. Décoché : seuls les ponts dessinés à la main et les ponts de trame sont coupés.",
+  struct_bridges: "Ponts structurels : en plus des ponts des îlots, tient la matière qui se soulèverait (grande pièce pendue à une attache étroite, bande fine longue, pièce attachée d'un seul côté) par des ponts placés le long de ses bords libres, au plus à l'espacement donné.",
+  struct_rigid_mm: "Largeur d'attache qui suffit à tenir une pièce, en mm : la matière reliée au cadre par des passages au moins aussi larges est tenue et n'est pas contrôlée. 6 mm par défaut. Plus grand (jusqu'à l'espacement), une pièce plus étroite que cette largeur (bande de 15 à 20 mm, visage tenu d'un côté) reçoit des ponts sur ses bords libres même si elle est largement attachée d'un seul côté ; les grandes surfaces pleines restent tenues.",
   bridge_width_mm: "Largeur des ponts, en mm.",
   sheet_color: "Couleur de la matière sur les vues des couches (aperçu seulement : la découpe ne change pas). Enregistrée avec le matériau.",
   merge_amount: "Au lieu d'un pont, ferme un chenal étroit (l'îlot se soude au reste de la feuille) ou supprime un petit îlot (il est peint), si la zone modifiée reste petite. 0 = toujours des ponts. Une zone repeinte ensuite par une couche plus foncée ne compte pas ; la modification compte moins si les deux teintes sont proches.",
@@ -3778,7 +3799,7 @@ const TIPS = {
   merge_line_islands: "Quand les traits des détails clés sont mis dans une couche, ils encerclent souvent de petites zones claires qui demandent chacune un pont. Coché : ces petits îlots peuvent aussi être supprimés (peints), dans la même limite de surface ; le trait lui-même n'est jamais coupé. Attention : l'intérieur d'un petit motif cerclé (un œil…) peut alors être rempli.",
   min_bridges: "Nombre minimal de ponts par îlot (2 ou plus = îlot mieux tenu, mais plus de ponts visibles).",
   double_bridge_area_mm2: "Au-delà de cette surface (mm²), un îlot reçoit au moins 2 ponts.",
-  bridge_spacing_mm: "Distance maximale entre deux appuis successifs le long du bord de la matière, en mm (au moins la largeur des ponts). Seule la feuille reliée au cadre par des passages d'au moins 6 mm de large compte comme tenue ; ailleurs (pièce pendue à une bande étroite, îlot tenu par ses ponts, bande fine), un bord trop loin d'un appui se soulève (feuille stockée roulée) et reçoit un pont, avec un autre en face sur une bande fine. Les petits trous d'une grande pièce (bouche, narines) sont tenus par leur pourtour. C'est un maximum : les ponts se placent où un pont court est possible, les écarts réels sont souvent plus petits. 0 = pas de ponts structurels.",
+  bridge_spacing_mm: "Distance maximale entre deux appuis successifs le long du bord de la matière, en mm (au moins la largeur des ponts). Seule la feuille reliée au cadre par des passages au moins aussi larges que l'attache compte comme tenue ; ailleurs (pièce pendue à une bande étroite, îlot tenu par ses ponts, bande fine), un bord trop loin d'un appui se soulève (feuille stockée roulée) et reçoit un pont, avec un autre en face sur une bande fine. Les petits trous d'une grande pièce (bouche, narines, yeux) sont tenus par leur pourtour. Un pont qui relie une pièce à elle-même (au travers d'un œil d'un visage tenu d'un seul côté) ne tient pas cette pièce : chaque ouverture est pontée pour elle-même. Une pièce tenue par un seul pont qui s'étend à plus d'un quart de l'espacement en reçoit un second (elle tournerait autour). C'est un maximum : les ponts se placent où un pont court est possible, les écarts réels sont souvent plus petits. 0 = pas de ponts structurels.",
   bridge_max_mm: "Longueur maximale d'un pont structurel, en mm. Une grande pièce entourée d'une large ouverture (un visage au milieu des cheveux) ne peut être tenue tout autour que par des ponts longs à travers l'ouverture : augmenter cette longueur (30 à 50 mm) pour que le pontage automatique les place. Le pont le plus court possible reste toujours préféré.",
   tolerance_mm: "Tolérance de simplification des contours : plus haut = moins de nœuds, contours moins fidèles.",
   smooth_curves: "Contours en courbes de Bézier (coupe plus douce) plutôt qu'en segments droits.",
@@ -4369,6 +4390,7 @@ async function init() {
     if (v > 0 && v < w) { $("bridge_spacing_mm").value = w; schedule(); }
   };
   $("bridge_spacing_mm").addEventListener("change", clampSpacing);
+  $("struct_bridges").addEventListener("change", syncStruct);
   $("bridge_width_mm").addEventListener("change", clampSpacing);
 
   // Saved presets: Save / Save as… / Rename… / Delete bars
@@ -4616,7 +4638,7 @@ async function init() {
   $("pdf_layers").addEventListener("change", () => { historySoon(); rememberSettings(); });
   $("show_stock").addEventListener("change", () => {
     render(); rememberSettings();
-    if ($("show_stock").checked && !stockSheet()) status("Choisissez le format de la feuille de matière (section Matériau & découpe)", true);
+    if ($("show_stock").checked && !stockSheet()) status("Choisissez le format de la feuille de matière (section Découpe)", true);
   });
   // Material sheet: list, orientation, size typed in (it may cut the stencil into pieces)
   const stockChanged = () => { syncMat(); updateSummaries(); if (VIEW === "layout" || $("show_stock").checked) render(); schedule(); };
@@ -5134,6 +5156,8 @@ function applyProjectSettings(info) {
   if ("line_zones" in vals && !("line_zones_width_mm" in vals)) migrateLineZones(vals);
   // (nor the longest line without a screen bridge: it was a spacing of the bridges)
   migrateBridgeMax(vals);
+  // (nor the structural bridges checkbox: a spacing of 0 turned them off)
+  if ("bridge_spacing_mm" in vals && !("struct_bridges" in vals)) vals.struct_bridges = +vals.bridge_spacing_mm > 0;
   // (nor the own settings of the silhouette and of the key details: they shared some)
   if ("outline_subject" in vals && !("outline_subject_min_length_mm" in vals)) migrateOwnSettings(vals);
   if (DEFAULTS) PARAMS.forEach(k => {
@@ -6341,6 +6365,10 @@ function autoDetail(detail) {
   const f = 1 - detail / 100, r = (x, s) => Math.round(x / s) * s;
   return { smooth_passes: 1 + Math.round(f * 3), smooth_strength: Math.round(f * 100),
            simplify_mm: +r(0.15 + f * 1.6, 0.01).toFixed(2), detail_area_mm2: +r(f * 15, 0.05).toFixed(2) };
+}
+// structural bridges: their settings only when they are on
+function syncStruct() {
+  $("structBox").hidden = !val("struct_bridges");
 }
 function syncDetailMode() {
   const expert = val("detail_mode") === "expert";

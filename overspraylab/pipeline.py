@@ -280,6 +280,10 @@ class Params:
     # Longest structural bridge, in mm: a large piece whose free edges are far from any material
     # (a face surrounded by hair) can only be held by long bridges across the opening
     bridge_max_mm: float = 15.0
+    struct_bridges: bool = True    # structural bridges on (with a spacing > 0)
+    # material joined to the frame by paths at least this wide is held (the solid sheet): raised
+    # (up to the spacing), a piece narrower than it is checked even when widely joined on one side
+    struct_rigid_mm: float = 6.0
     # Bridges drawn by hand (JSON list, see parse_manual_bridges); applied before the merges and the
     # automatic bridges, even when the automatic bridges are off
     manual_bridges: str = ""
@@ -469,6 +473,7 @@ class Params:
         if 0 < p.bridge_spacing_mm < p.bridge_width_mm:    # at least the width of a bridge
             p.bridge_spacing_mm = p.bridge_width_mm
         p.bridge_max_mm = float(np.clip(p.bridge_max_mm, 1, 300))
+        p.struct_rigid_mm = float(np.clip(p.struct_rigid_mm, 1, 200))
         mb = parse_manual_bridges(p.manual_bridges)        # canonical form (also the cache key)
         p.manual_bridges = json.dumps(mb, separators=(",", ":")) if mb else ""
         p.reg_corners = p.reg_corners if p.reg_corners in (0, 3, 4) else 4
@@ -762,22 +767,22 @@ def resolve_layout(p: Params, img_shape) -> tuple[Layout, list[str]]:
         elif sheet_h <= mw + tol and sheet_w <= mh + tol:
             warnings.append(f"La feuille ({sheet_w:.0f} × {sheet_h:.0f} mm) ne tient sur le {mat} qu'en la "
                             f"tournant d'un quart de tour : passez le tapis en "
-                            f"{'portrait' if land else 'paysage'} (section Machine de découpe).")
+                            f"{'portrait' if land else 'paysage'} (section Découpe).")
         else:
             fix = ("réduisez la marge autour du support, passez en « feuille dans le support »"
                    if p.sheet_mode == "around" else "réduisez la bordure ou la taille du motif")
             warnings.append(f"La feuille ({sheet_w:.0f} × {sheet_h:.0f} mm) dépasse le {mat} : {fix}, "
-                            f"choisissez un tapis plus grand ou découpez-la en morceaux assemblés (section Matériau & découpe).")
+                            f"choisissez un tapis plus grand ou découpez-la en morceaux assemblés (section Découpe).")
     elif p.machine_max_mm <= 0 or plan is not None:    # cut by hand (no cutting width), or in pieces
         pass
     elif min(sheet_w, sheet_h) > p.machine_max_mm:
         warnings.append(f"La feuille ({sheet_w:.0f} × {sheet_h:.0f} mm) est plus large que la largeur de coupe "
                         f"de la machine ({p.machine_max_mm:.0f} mm), même tournée : découpez-la en morceaux assemblés "
-                        f"(section Matériau & découpe).")
+                        f"(section Découpe).")
     elif 0 < p.machine_max_len_mm < max(sheet_w, sheet_h):
         warnings.append(f"La feuille ({sheet_w:.0f} × {sheet_h:.0f} mm) est plus longue que la longueur de coupe "
                         f"maximale de la machine ({p.machine_max_len_mm:.0f} mm) : découpez-la en morceaux assemblés "
-                        f"(section Matériau & découpe).")
+                        f"(section Découpe).")
     elif sheet_w > p.machine_max_mm:
         warnings.append(f"La feuille fait {sheet_w:.0f} mm de large, plus que la largeur de coupe "
                         f"({p.machine_max_mm:.0f} mm) : faites-la passer tournée d'un quart de tour dans la machine.")
@@ -2347,13 +2352,21 @@ def _candidates(lab, i, st, cent, dist, near, hidden, dmin, ppm, max_pts=96, wid
 # at least SPAN_RIGID_MM wide; every other edge of material (wide pieces and thin strips alike) must
 # be within half the spacing (`bridge_spacing_mm`) of a support, measured through the material
 # (geodesic distance, on a reduced copy). The farthest edge gets a bridge first (onto material that
-# is better held), plus one on the opposite edge when it is a thin strip; bridges become supports.
-# The small holes of a wide piece (a mouth in a face) are held by their rim (`_pockets`). A piece
+# is better held), plus one on the opposite edge when it is a thin strip held by its bridges alone
+# (not joined to wide material: it would pivot on a single bridge); bridges become supports.
+# A piece held by a single bridge and reaching far from it gets a second one (`_second_bridges`).
+# A bridge joining a piece to itself (across an eye of a face held from one side only) is only as
+# well held as its better held end: each opening is bridged for itself, and the bridges inside a
+# loose piece never hold that piece (`_held_dist`); it must land near enough a support.
+# The small holes of a wide piece (a mouth, eyes in a face) are held by their rim (`_pockets`). A piece
 # surrounded by a wide opening (a face in the hair) needs long bridges: `bridge_max_mm`.
+# Settings: `struct_bridges` (on / off), `struct_rigid_mm` (width of the paths that hold, instead of
+# SPAN_RIGID_MM: raised, a piece narrower than it is checked even when widely joined on one side).
 SPAN_PPM = 3.0             # resolution of the analysis (px/mm)
-SPAN_RIGID_MM = 6.0        # material joined to the frame by paths at least this wide is solid
+SPAN_RIGID_MM = 6.0        # default of `struct_rigid_mm`; also: material narrower than this is a thin strip
 SPAN_BRIDGE_MAX_MM = 15.0  # longest structural bridge by default (setting `bridge_max_mm`)
 SPAN_MAX_BRIDGES = 150     # per layer (safety)
+POCKET_NECK_MM = 1.0       # a hole joined to the opening around by a channel this narrow is still one (_pockets)
 _K8 = np.ones((3, 3), np.uint8)
 _K4 = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
 
@@ -2368,9 +2381,10 @@ def _box_union(a: tuple, b: tuple) -> tuple:
     return x0, y0, max(a[0] + a[2], b[0] + b[2]) - x0, max(a[1] + a[3], b[1] + b[3]) - y0
 
 
-def _geodesic(src: np.ndarray, mat: np.ndarray, limit: float) -> np.ndarray:
+def _geodesic(src: np.ndarray, mat: np.ndarray, limit: float, offset: np.ndarray | None = None) -> np.ndarray:
     """Geodesic distance (px, octagonal approximation) from `src` through `mat`, up to `limit` px;
-    inf beyond it or where unreachable.
+    inf beyond it or where unreachable. `offset`: distance at which each source pixel starts
+    (float array, shape of `src`; None = 0 everywhere): it joins the growing area at that step.
     Grows the reached area one step at a time; instead of writing the distance of the new pixels
     at each step (slow full-image numpy passes), counts in how many steps each pixel was reached
     (saturating uint8 counter flushed every 255 steps): first step = steps - count.
@@ -2379,7 +2393,18 @@ def _geodesic(src: np.ndarray, mat: np.ndarray, limit: float) -> np.ndarray:
     small source, e.g. a bridge, the box grows with the front instead of covering the window);
     the counter only covers the box of the pixels reached so far."""
     m = (np.asarray(mat) != 0).astype(np.uint8)
-    cur = cv2.bitwise_and((np.asarray(src) != 0).astype(np.uint8), m)
+    s0 = cv2.bitwise_and((np.asarray(src) != 0).astype(np.uint8), m)
+    nsteps = int(limit / 1.08) + 2
+    py = px = pstep = np.zeros(0, np.int64)
+    if offset is not None:
+        step = np.ceil(np.asarray(offset, np.float64) / 1.08 - 1e-6)
+        late = (s0 > 0) & (step > 0)
+        py, px = np.nonzero(late & (step < nsteps))
+        pstep = step[py, px].astype(np.int64)
+        order = np.argsort(pstep, kind="stable")
+        py, px, pstep = py[order], px[order], pstep[order]
+        s0[late] = 0                        # late sources: joined at their step
+    cur = s0
     H, W = m.shape
     acc = np.zeros(m.shape, np.int32)
     cnt = cur.copy()
@@ -2387,21 +2412,35 @@ def _geodesic(src: np.ndarray, mat: np.ndarray, limit: float) -> np.ndarray:
     last, before = cv2.boundingRect(cur), (0, 0, 0, 0)      # boxes (x, y, w, h) of the last two steps
     reached = last
     states, in_cnt = 1, 1
-    for it in range(1, int(limit / 1.08) + 2):
+    pi = 0
+    for it in range(1, nsteps):
         x, y, w, h = _box_union(last, before)
-        if not w:
+        grew = False
+        if w:
+            x0, y0, x1, y1 = max(0, x - 1), max(0, y - 1), min(W, x + w + 1), min(H, y + h + 1)
+            c, nw = cur[y0:y1, x0:x1], new[y0:y1, x0:x1]
+            cv2.dilate(c, _K8 if it % 2 else _K4, dst=nw)
+            cv2.bitwise_and(nw, m[y0:y1, x0:x1], dst=nw)
+            cv2.subtract(nw, c, dst=nw)                      # pixels reached at this step
+            bx, by, bw, bh = cv2.boundingRect(nw)
+            if bw:
+                cv2.bitwise_or(c, nw, dst=c)
+                before, last = last, (bx + x0, by + y0, bw, bh)
+                reached = _box_union(reached, last)
+                grew = True
+        if pi < len(pstep) and pstep[pi] <= it:              # late sources starting now
+            pj = int(np.searchsorted(pstep, it, side="right"))
+            ys, xs = py[pi:pj], px[pi:pj]
+            cur[ys, xs] = 1
+            box = (int(xs.min()), int(ys.min()), int(xs.max() - xs.min()) + 1, int(ys.max() - ys.min()) + 1)
+            if not grew:                    # the front of the last steps may still grow
+                before = _box_union(before, last)
+            last = _box_union(last, box)
+            reached = _box_union(reached, box)
+            pi = pj
+            grew = True
+        if not grew and pi >= len(pstep):   # nothing new: the area stops growing
             break
-        x0, y0, x1, y1 = max(0, x - 1), max(0, y - 1), min(W, x + w + 1), min(H, y + h + 1)
-        c, nw = cur[y0:y1, x0:x1], new[y0:y1, x0:x1]
-        cv2.dilate(c, _K8 if it % 2 else _K4, dst=nw)
-        cv2.bitwise_and(nw, m[y0:y1, x0:x1], dst=nw)
-        cv2.subtract(nw, c, dst=nw)                          # pixels reached at this step
-        bx, by, bw, bh = cv2.boundingRect(nw)
-        if not bw:                          # nothing new: the area stops growing
-            break
-        cv2.bitwise_or(c, nw, dst=c)
-        before, last = last, (bx + x0, by + y0, bw, bh)
-        reached = _box_union(reached, last)
         if in_cnt == 255:
             acc += cnt
             cnt[:] = 0
@@ -2420,7 +2459,7 @@ RAY_TRY_MAX = 400     # most candidates tried before giving up
 
 
 def _ray_bridge(work, xs, ys, maxlen, land_ok, hidden, bw, away=None, n_ang=48, avoid=None, focus=None,
-                forbid=None):
+                forbid=None, cost=None):
     """Best straight bridge leaving the material at one of the edge points (xs, ys), crossing an
     opening up to the first material met, where `land_ok(ax, ay, qx, qy, length)` (arrays -> bool
     array) accepts it. `away`: unit vector, only directions within 60° of it. Score = length weighted
@@ -2428,7 +2467,8 @@ def _ray_bridge(work, xs, ys, maxlen, land_ok, hidden, bw, away=None, n_ang=48, 
     `avoid`: (existing bridges [(x1, y1, x2, y2)], radius px): a bridge whose middle is that close to
     the middle of one of them is a last resort. `focus`: (x, y) the point to hold; the distance
     from the anchor to it counts like the length of the bridge. `forbid`: mask no bridge may touch
-    (bridges removed by hand). Returns ((ax, ay), (qx, qy)) or None."""
+    (bridges removed by hand). `cost(ax, ay, qx, qy)`: added to the rank (px, as the length).
+    Returns ((ax, ay), (qx, qy)) or None."""
     if len(xs) == 0:
         return None
     H, W = work.shape
@@ -2468,6 +2508,8 @@ def _ray_bridge(work, xs, ys, maxlen, land_ok, hidden, bw, away=None, n_ang=48, 
         return None
     ax, ay, qx, qy, length = ax[good], ay[good], qx[good], qy[good], length[good]
     off = np.zeros(len(length), np.float32) if focus is None else         np.hypot(ax - focus[0], ay - focus[1]).astype(np.float32)
+    if cost is not None:
+        off = off + np.asarray(cost(ax, ay, qx, qy), np.float32)
     rank = length + off
     if avoid is not None and avoid[0]:
         near = np.zeros(len(length), bool)
@@ -2498,9 +2540,14 @@ def _ray_bridge(work, xs, ys, maxlen, land_ok, hidden, bw, away=None, n_ang=48, 
     return None
 
 
-def _solid_sheet(work: np.ndarray, ppm: float, s: float) -> tuple:
-    """Material reduced by `s` (bool), the solid sheet in it (material joined to the frame by paths
-    at least SPAN_RIGID_MM wide; None when there is no material) and the material at least that wide.
+def _disk(mm: float, ppm: float, s: float) -> np.ndarray:
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(3, int(mm * ppm * s) | 1),) * 2)
+
+
+def _solid_sheet(work: np.ndarray, ppm: float, s: float, p: Params | None = None) -> tuple:
+    """Material reduced by `s` (bool), the solid sheet in it (None when there is none) and the
+    material at least SPAN_RIGID_MM wide (what is not is a thin strip).
+    The solid sheet is the material joined to the frame by paths at least `p.struct_rigid_mm` wide.
     The paths are followed on the eroded material (where a disk of that width fits), not on the
     opening: the disks on each side of a thin line overlap through a gap much narrower than they
     are, so the opening joins two pieces held to each other by a few mm only (a face held at two
@@ -2508,10 +2555,12 @@ def _solid_sheet(work: np.ndarray, ppm: float, s: float) -> tuple:
     H, W = work.shape
     w, h = max(1, int(round(W * s))), max(1, int(round(H * s)))
     mat = cv2.resize(work.astype(np.float32), (w, h), interpolation=cv2.INTER_AREA) > 0.3
-    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(3, int(SPAN_RIGID_MM * ppm * s) | 1),) * 2)
     m8 = mat.astype(np.uint8)
+    k = _disk(SPAN_RIGID_MM, ppm, s)
+    opened = cv2.dilate(cv2.erode(m8, k), k) & m8
+    rigid = SPAN_RIGID_MM if p is None else p.struct_rigid_mm
+    k = _disk(rigid, ppm, s)
     core = cv2.erode(m8, k)
-    opened = cv2.dilate(core, k) & m8
     n, plab = cv2.connectedComponents(core, connectivity=8)
     if n < 2:
         return mat, None, opened > 0
@@ -2522,28 +2571,194 @@ def _solid_sheet(work: np.ndarray, ppm: float, s: float) -> tuple:
     return mat, solid > 0, opened > 0
 
 
-def _pockets(mat: np.ndarray, wide: np.ndarray, size: float) -> tuple:
-    """Small holes of a wide piece (reduced copy): the parts of the sheet narrower than
-    SPAN_RIGID_MM (openings and thin material) that wide material closes all around, away from
-    the sheet edge, at most `size` px across (bounding box diagonal) - a mouth or nostrils in a
-    face. Their rim is held by the piece around it, like the inside of the piece: its edges are not
-    measured, and the thin material inside is measured from the rim. Without this, the far edges
-    of a large piece held all around were its holes, out of reach of any bridge (weak spots).
-    Returns (pockets, their rim: wide material along them, distances from the rim through the
-    thin material inside, up to `size` px), or None when there is none."""
-    n, lab, st, _c = cv2.connectedComponentsWithStats((~wide).astype(np.uint8), connectivity=8)
-    if n < 2:
-        return None
+def _pockets(mat: np.ndarray, wide: np.ndarray, size: float, near: float, work: np.ndarray | None = None,
+             ppm: float = 10.0) -> tuple:
+    """Small holes of a wide piece (reduced copy), at most `size` px across (bounding box
+    diagonal), away from the sheet edge - a mouth, nostrils or eyes in a face - with the thin
+    material (narrower than SPAN_RIGID_MM) within `near` px of them (the strips between the holes
+    of an eye), and the parts of the sheet narrower than SPAN_RIGID_MM that wide material closes all
+    around. Their rim is held by the piece around it, like the inside of the piece: its edges along
+    the holes are not measured, and the thin material inside is measured from the rim (see
+    _held_dist). Without this, the far edges of a large piece held all around were its holes, out
+    of reach of any bridge (weak spots). A hole joined to the outside by a thin strip (an eye near
+    the outline of a face) is still one.
+    `work`: the material at full resolution (1 = material), where the holes are found: in the
+    reduced copy a thin line of material may vanish and join a hole to the opening around (an
+    eyebrow next to the hair). There, a hole joined to the opening around by a channel up to
+    POCKET_NECK_MM wide (an eyebrow drawn up to the hair) is still one: `ppm` = px/mm of `work`.
+    Returns (pockets, their rim: wide material along them, the rim's edges along the holes), or
+    None when there is none."""
     h, w = wide.shape
-    x, y, bw, bh = (st[:, i] for i in range(4))
-    keep = (x > 0) & (y > 0) & (x + bw < w) & (y + bh < h) & (np.hypot(bw, bh) <= size)
-    keep[0] = False
-    if not keep.any():
+
+    def small(m):
+        n, lab, st, _c = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=8)
+        x, y, bw, bh = (st[:, i] for i in range(4))
+        keep = (x > 0) & (y > 0) & (x + bw < w) & (y + bh < h) & (np.hypot(bw, bh) <= size)
+        keep[0] = False
+        return keep[lab]
+
+    if work is None:
+        holes = small(~mat)
+    else:
+        sc = w / work.shape[1]
+        op = (np.asarray(work) == 0).astype(np.uint8)
+        r = max(1, int(round(POCKET_NECK_MM / 2 * ppm)))
+        kn = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+        H, W = work.shape
+
+        def small_full(m):
+            n, lab, st, _c = cv2.connectedComponentsWithStats(m, connectivity=8)
+            x, y, bw, bh = (st[:, i] for i in range(4))
+            keep = (x > 0) & (y > 0) & (x + bw < W) & (y + bh < H) & (np.hypot(bw, bh) * sc <= size)
+            keep[0] = False
+            return keep[lab].astype(np.uint8)
+        # the holes, and those joined by a narrow channel (the narrowest holes vanish there)
+        full = (small_full(op) | (cv2.dilate(small_full(cv2.erode(op, kn)), kn) & op)).astype(np.float32)
+        holes = (cv2.resize(full, (w, h), interpolation=cv2.INTER_AREA) > 0) & ~mat
+    closed = small(~wide)
+    if not holes.any() and not closed.any():
         return None
-    pocket = keep[lab]
+    k = max(1, int(round(near)))
+    ring = cv2.dilate(holes.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))) > 0
+    pocket = closed | holes | (ring & mat & ~wide)
+    # wide material that the pockets close all around (an iris in an eye) is inside them, not a rim
+    n, wl = cv2.connectedComponents(wide.astype(np.uint8), connectivity=8)
+    if n > 1:
+        border = (cv2.dilate(wide.astype(np.uint8), _K8) > 0) & ~wide
+        out = border & ~pocket
+        touch = cv2.dilate(wl.astype(np.float32), _K8)
+        free = np.zeros(n, bool)
+        free[np.unique(touch[out].astype(np.int32))] = True
+        edge_lab = np.unique(np.concatenate([wl[0], wl[-1], wl[:, 0], wl[:, -1]]))
+        free[edge_lab] = True
+        free[0] = True
+        pocket |= ~free[wl]
     rim = (cv2.dilate(pocket.astype(np.uint8), _K8) > 0) & wide
-    Dp = _geodesic(rim, (pocket & mat) | rim, size)
-    return pocket, rim, Dp
+    lip = rim & (cv2.dilate((pocket & ~mat).astype(np.uint8), _K8) > 0)
+    return pocket, rim, lip
+
+
+def _end_dist(D: np.ndarray, mat: np.ndarray, y: int, x: int) -> float:
+    """Distance at the end (y, x) of a bridge (reduced copy): the least on the material around it
+    (at this resolution the end may fall just off the material)."""
+    h, w = D.shape
+    y0, y1, x0, x1 = max(0, y - 1), min(h, y + 2), max(0, x - 1), min(w, x + 2)
+    v = np.where(mat[y0:y1, x0:x1], D[y0:y1, x0:x1], np.inf)
+    return float(v.min())
+
+
+def _pieces(work: np.ndarray, bridges: list, bw: int, stats: bool = False):
+    """Labels (full resolution, 8-connected) of the pieces of material once `bridges` are taken
+    off (`work`: material = 1, bridges included); with `stats`, (labels, their stats)."""
+    nb = np.ascontiguousarray(work, np.uint8).copy()
+    for b in bridges:
+        _draw_seg(nb, b, 0, bw + 2)
+    if stats:
+        return cv2.connectedComponentsWithStats(nb, connectivity=8)[1:3]
+    return cv2.connectedComponents(nb, connectivity=8)[1]
+
+
+def _piece_at(plab: np.ndarray, x: float, y: float, r: int) -> int:
+    """Piece (label of `_pieces`) at the end (x, y) of a bridge: the most frequent around it."""
+    h, w = plab.shape
+    x, y = int(round(x)), int(round(y))
+    v = plab[max(0, y - r):min(h, y + r + 1), max(0, x - r):min(w, x + r + 1)].ravel()
+    v = v[v > 0]
+    return int(np.bincount(v).argmax()) if len(v) else 0
+
+
+def _internal(plab: np.ndarray, b, bw: int) -> bool:
+    """Does the bridge `b` join a piece to itself (across a hole of the piece: an eye of a face)?"""
+    r = bw + 4
+    i, j = _piece_at(plab, b[0], b[1], r), _piece_at(plab, b[2], b[3], r)
+    return bool(i) and i == j
+
+
+def _pocket_reach(src: np.ndarray, mat: np.ndarray, pocket: np.ndarray, rim: np.ndarray, cap: float,
+                  offset: np.ndarray) -> np.ndarray:
+    """Distances inside the pockets (see `_pockets`) from the sources `src` (the rims at 0, bridges at
+    `offset`): through the material of the pockets and their rims only."""
+    return _geodesic(src, (pocket & mat) | rim | src, cap, offset=offset)
+
+
+def _internal_flags(p: "Params", work: np.ndarray, bridges: list, bw: int) -> tuple:
+    """(pieces of `_pieces`, which bridges join a piece to itself) - (None, None) in the halftone
+    style, whose screen bridges make a mesh: each one is a support."""
+    if p.stencil_style == "halftone":
+        return None, None
+    plab = _pieces(work, bridges, bw)
+    return plab, [_internal(plab, b, bw) for b in bridges]
+
+
+def _held_dist(solid: np.ndarray, mat: np.ndarray, bridges: list, s: float, bwl: int, cap: float,
+               internal: list | None = None, pk: tuple | None = None, rounds: int = 3) -> tuple:
+    """Distances (reduced px, inf beyond `cap`) to a support through the material `mat` (bool,
+    reduced copy): the solid sheet and the bridges `bridges` (full-resolution segments). A bridge
+    joining two pieces (an island to the sheet, to another island) is a support. One joining a
+    piece to itself (`internal`, see `_internal`: across an eye of a face held from one side only)
+    holds nothing more than the piece: it is as well held as its better held end, its own length
+    not counted (each hole is bridged for itself; its bridges do not hold the piece around it).
+    `pk`: pockets (`_pockets`), held by their rim: inside them, the distances from the rim, a
+    bridge being as well held as its better held end there (so a bridge across the hole of a
+    pocket holds the strips inside it, never the piece around it).
+    Returns (distances, distances without the pockets, `mat` with the bridges drawn)."""
+    h, w = mat.shape
+    lab = np.zeros((h, w), np.int32)
+    for i, b in enumerate(bridges):
+        _draw_seg(lab, b, i + 1, bwl, s)
+    on = lab > 0
+    mat = mat | on
+    inner = np.array([bool(internal and internal[i]) for i in range(len(bridges))] + [False])
+    outer = on & ~inner[lab - 1]
+    D = _geodesic(solid | outer, mat, cap)
+    comb = D
+    if pk is not None:
+        pocket, rim = pk[0], pk[1]
+        po = np.where(rim | outer, 0, np.inf).astype(np.float32)
+        Dp = _pocket_reach(rim | outer, mat, pocket, rim, cap, po)
+        comb = np.where(pocket, np.minimum(D, Dp), D)
+    idx = np.nonzero(inner[:-1])[0]
+    if not len(idx):
+        return comb, D, mat
+    ends = {i: tuple((min(h - 1, max(0, int(bridges[i][k + 1] * s))), min(w - 1, max(0, int(bridges[i][k] * s))))
+                     for k in (0, 2)) for i in idx}
+
+    def held(Dr):
+        v = np.full(len(bridges) + 1, np.inf, np.float32)
+        for i in idx:
+            v[i] = min(_end_dist(Dr, mat, *ends[i][0]), _end_dist(Dr, mat, *ends[i][1]))
+        return v
+
+    val = None
+    for _ in range(rounds):
+        v, vp = held(D), held(comb) if pk is not None else None
+        if val is not None and np.array_equal(v, val[0]) and (vp is None or np.array_equal(vp, val[1])):
+            break
+        val = (v, vp)
+        off = np.where(on, np.where(inner[lab - 1], v[lab - 1], 0), np.inf).astype(np.float32)
+        off[solid] = 0
+        D = _geodesic(np.isfinite(off), mat, cap, offset=off)
+        comb = D
+        if pk is not None:
+            po = np.where(on, np.where(inner[lab - 1], vp[lab - 1], 0), np.inf).astype(np.float32)
+            po[rim] = 0
+            Dp = _pocket_reach(np.isfinite(po), mat, pocket, rim, cap, po)
+            comb = np.where(pocket, np.minimum(D, Dp), D)
+    return comb, D, mat
+    ends = {i: tuple((min(h - 1, max(0, int(bridges[i][k + 1] * s))), min(w - 1, max(0, int(bridges[i][k] * s))))
+                     for k in (0, 2)) for i in idx}
+    val = None
+    for _ in range(rounds):
+        v = np.full(len(bridges) + 1, np.inf, np.float32)
+        for i in idx:
+            v[i] = min(_end_dist(D, mat, *ends[i][0]), _end_dist(D, mat, *ends[i][1]))
+        if val is not None and np.array_equal(v, val):
+            break
+        val = v
+        off = np.where(on, np.where(inner[lab - 1], val[lab - 1], 0), np.inf).astype(np.float32)
+        off[solid] = 0
+        D = _geodesic(np.isfinite(off), mat, cap, offset=off)
+    return D, mat
 
 
 SUPPORT_MAP_REF_MM = 80.0   # spacing the support map is scaled to when structural bridges are off
@@ -2560,19 +2775,16 @@ def support_map(res: "Result", L: "Layer") -> np.ndarray | None:
     ppm = p.px_per_mm
     s = min(1.0, SPAN_PPM / ppm)
     work = (L.opening == 0).astype(np.uint8)
-    mat, solid, wide = _solid_sheet(work, ppm, s)
+    mat, solid, wide = _solid_sheet(work, ppm, s, p)
     if solid is None:
         return None
     half = (p.bridge_spacing_mm if p.bridge_spacing_mm > 0 else SUPPORT_MAP_REF_MM) / 2 * ppm * s
-    src = solid.astype(np.uint8)
     bwl = max(1, int(round(p.bridge_width_mm * ppm * s)))
-    for b in L.bridges:                             # a bridge is a support (as in add_struct_bridges)
-        _draw_seg(src, b, 1, bwl, s)
-    mat = mat | (src > 0)                           # a thin bridge may vanish from the reduced copy
-    D = _geodesic(src > 0, mat, 1.5 * half)
-    pk = _pockets(mat, wide, 2 * half)             # holes of a wide piece: held by their rim
-    if pk is not None:
-        D = np.where(pk[0], np.minimum(D, pk[2]), D)
+    # a bridge across a hole of a piece does not hold the piece (as in add_struct_bridges)
+    bw = max(1, int(round(p.bridge_width_mm * ppm)))
+    _plab, inner = _internal_flags(p, work, L.bridges, bw)
+    pk = _pockets(mat, wide, 2 * half, SPAN_RIGID_MM * ppm * s, work, ppm)   # holes of a wide piece: held by their rim
+    D, _Dm, mat = _held_dist(solid, mat, list(L.bridges), s, bwl, 1.5 * half, inner, pk)
     r = np.clip(np.where(np.isfinite(D), D / half, 1.5), 0, 1.5)
     weak = mat & ~solid
     # green (0) -> yellow (0.6) -> orange (limit) | red beyond -> dark red, BGR
@@ -2582,9 +2794,12 @@ def support_map(res: "Result", L: "Layer") -> np.ndarray | None:
     out = np.zeros(mat.shape + (4,), np.uint8)
     out[..., :3] = col
     # the rule holds the edges: a band along them is coloured strongly, the inside of a wide piece lightly
-    # (the holes of a wide piece count as material: their rim is as the inside of the piece)
-    depth = cv2.distanceTransform((mat if pk is None else mat | pk[0]).astype(np.uint8), cv2.DIST_L2, 3)
+    # (the holes of a wide piece count as material: their rim is as the inside of the piece; the thin
+    # material inside them is measured from the rim: strongly coloured)
+    depth = cv2.distanceTransform((mat if pk is None else mat | (pk[0] & ~mat)).astype(np.uint8), cv2.DIST_L2, 3)
     band = depth <= SPAN_RIGID_MM / 2 * ppm * s
+    if pk is not None:
+        band |= pk[0] & mat
     out[..., 3] = np.where(weak & band, 210, np.where(weak, 70, 0)).astype(np.uint8)
     H, W = work.shape
     out = cv2.resize(out, (W, H), interpolation=cv2.INTER_NEAREST)
@@ -2597,10 +2812,11 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
     """Structural bridges (see above), after the island bridges. Modifies `opening` in place.
     `forbid`: mask no bridge may touch (bridges removed by hand). `supports`: bridges already cut
     [(x1, y1, x2, y2)] (island and manual bridges): supports like the solid sheet, as on the
-    support map (otherwise the edges next to them are taken as badly held).
+    support map (otherwise the edges next to them are taken as badly held), except those joining
+    a piece to itself (see _held_dist).
     Returns (bridges [(x1, y1, x2, y2)] in pixels, weak spots that got no bridge [(x, y, radius)]
     in pixels: the farthest edge from a support and the size of the area left without a bridge)."""
-    if not p.bridges or p.bridge_spacing_mm <= 0:
+    if not p.bridges or not p.struct_bridges or p.bridge_spacing_mm <= 0:
         return [], []
     ppm = p.px_per_mm
     bw = max(1, int(round(p.bridge_width_mm * ppm)))
@@ -2612,32 +2828,50 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
     bwl = max(1, int(round(bw * s)))
     orig = opening.copy()
     work = (opening == 0).astype(np.uint8)
-    mat, solid, wide = _solid_sheet(work, ppm, s)
+    mat, solid, wide = _solid_sheet(work, ppm, s, p)
     if solid is None:
         return [], []
     # thin strips (narrower than SPAN_RIGID_MM), and those long enough to need a bridge on each edge
     tn, tlab, tst, _c = cv2.connectedComponentsWithStats((mat & ~wide).astype(np.uint8), connectivity=8)
     long_strip = np.hypot(tst[:, cv2.CC_STAT_WIDTH], tst[:, cv2.CC_STAT_HEIGHT]) >= span
     long_strip[0] = False
+
+    def attached(t):
+        """Is the thin strip `t` joined to wide material (then held by that attachment and its
+        bridge, two points apart: it cannot pivot on the bridge)?"""
+        x, y, bw_, bh_ = (int(v) for v in tst[t, :4])
+        y0_, y1_, x0_, x1_ = max(0, y - 2), min(h, y + bh_ + 2), max(0, x - 2), min(w, x + bw_ + 2)
+        comp = (tlab[y0_:y1_, x0_:x1_] == t).astype(np.uint8)
+        touch = (cv2.dilate(comp, _K8) > 0) & wide[y0_:y1_, x0_:x1_]
+        return bool(touch.any())
     m8 = mat.astype(np.uint8)
     edge = mat & (cv2.erode(m8, _K8, borderType=cv2.BORDER_REPLICATE) == 0)
     measured = edge & ~solid               # edges of the material not part of the solid sheet
-    pk = _pockets(mat, wide, 2 * span)     # small holes of a wide piece: held by their rim
+    pk = _pockets(mat, wide, 2 * span, SPAN_RIGID_MM * ppm * s, work, ppm)   # small holes of a wide piece: held by their rim
     if pk is not None:
-        measured &= ~pk[1]
+        measured &= ~pk[2]
     # bridges already cut: material (a thin bridge may vanish from the reduced copy) and supports
     sup = np.zeros((h, w), np.uint8)
     for b in supports or ():
         _draw_seg(sup, b, 1, bwl, s)
     sup = sup > 0
-    mat |= sup
     measured &= ~sup
-    seeds = solid | sup
-    mat0 = mat.copy()                      # without the structural bridges (see _prune_struct)
     cap = 3 * span
-    D = np.minimum(_geodesic(seeds, mat, cap), cap)
-    if pk is not None:
-        D = np.where(pk[0], np.minimum(D, pk[2]), D)
+    # a bridge already cut holds as well as its better held end: one between two points of the same
+    # loose piece (an island bridge in an eye of a face held from one side only) holds nothing
+    plab, inner = _internal_flags(p, work, list(supports or ()), bw)
+    mat_bare = mat.copy()                  # without any bridge (check after _prune_struct)
+    # Dmain: without the pockets, for the bridges joining a piece to itself (see _held_dist)
+    D, Dmain, mat = _held_dist(solid, mat, list(supports or ()), s, bwl, cap, inner, pk)
+    D, Dmain = np.minimum(D, cap), np.minimum(Dmain, cap)
+    if plab is not None:                   # piece at a bridge end, also just off the material
+        k = 2 * bw + 5
+        near_lab = np.where(plab > 0, plab, cv2.dilate(plab.astype(np.float32), np.ones((k, k), np.uint8)).astype(np.int32))
+
+    def same_piece(ax, ay, qx, qy):
+        pa = near_lab[ay, ax]
+        return (pa > 0) & (pa == near_lab[qy, qx])
+    mat0 = mat.copy()                      # without the structural bridges (see _prune_struct)
     # bridges (full resolution): no bridge starts or lands on another one
     onb = np.zeros((H, W), np.uint8)
     for b in supports or ():
@@ -2679,11 +2913,44 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
         cv2.line(onb, a, q, 1, thickness=bw + 4)
         bridges.append((a[0], a[1], q[0], q[1]))
 
-    def gain(need, Dref):
+    def gain(need, Dref, far_at=None):
         # the length of the bridge is not counted: once cut, the bridge is a support (as for the
-        # distances below); counting it ruled out every long bridge to the solid sheet
-        return lambda ax, ay, qx, qy, ln: ((Dref[lo(ax, ay)] - Dref[lo(qx, qy)] >= need)
-                                           & (onb[ay, ax] == 0) & (onb[qy, qx] == 0))
+        # distances below); counting it ruled out every long bridge to the solid sheet. A bridge
+        # within one piece holds only as well as where it lands (see _held_dist): there, near
+        # enough a support for the farthest edge `far_at` to be within span of it through the
+        # bridge (at least within span / 2: otherwise bridges pile up, each gaining a little)
+        # (in a pocket, counting its rim: see _held_dist). The landing point is the first material
+        # pixel: in the reduced copy it may fall just off the material (inf): the least distance
+        # around it is taken (as _end_dist)
+        Dl, Dml = cv2.erode(Dref, _K8), cv2.erode(Dmain, _K8)
+
+        def ok(ax, ay, qx, qy, ln):
+            la, lq = lo(ax, ay), lo(qx, qy)
+            dq = Dl[lq]
+            good = (onb[ay, ax] == 0) & (onb[qy, qx] == 0)
+            if plab is None:
+                return good & (Dref[la] - dq >= need)
+            same = same_piece(ax, ay, qx, qy)
+            di = Dml[lq] if pk is None else np.where(pk[0][la], dq, Dml[lq])
+            land = span / 2
+            if far_at is not None:
+                land = np.maximum(land, span - np.hypot(ax * s - far_at[0], ay * s - far_at[1]))
+            return good & (Dref[la] - np.where(same, di, dq) >= need) & (~same | (di <= land))
+        return ok
+
+    def land_cost(Dref):
+        # a bridge within one piece holds only as well as where it lands: landing nearer a support
+        # is worth as much as a shorter bridge (otherwise long bridges pile up side by side, each
+        # landing on material itself far from a support)
+        Dl, Dml = cv2.erode(Dref, _K8), cv2.erode(Dmain, _K8)
+
+        def c(ax, ay, qx, qy):
+            if plab is None:
+                return np.zeros(len(ax), np.float32)
+            la, lq = lo(ax, ay), lo(qx, qy)
+            di = Dml[lq] if pk is None else np.where(pk[0][la], Dl[lq], Dml[lq])
+            return np.where(same_piece(ax, ay, qx, qy), np.minimum(di, cap) / s, 0)
+        return c
 
     while len(bridges) < SPAN_MAX_BRIDGES:
         check_cancel()
@@ -2698,7 +2965,7 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
         reg = np.zeros((h, w), bool)
         reg[ya:yb, xa:xb] = (Dm[ya:yb, xa:xb] >= far - span / 2) & ((wy - fy) ** 2 + (wx - fx) ** 2 <= (span / 2) ** 2)
         ex, ey = edge_points(reg)
-        b = _ray_bridge(work, ex, ey, maxlen, gain(span / 2, D), hidden, bw,
+        b = _ray_bridge(work, ex, ey, maxlen, gain(span / 2, D, (fx, fy)), hidden, bw, cost=land_cost(D),
                         avoid=(bridges, min(p.bridge_spacing_mm / 4, 10.0) * ppm), focus=(fx / s, fy / s),
                         forbid=forbid)
         if b is None:
@@ -2712,10 +2979,11 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
         d /= max(1e-6, float(np.hypot(*d)))
         draw(*b)
         # a long thin strip: the opposite edge of the same strip, at the same place, so the strip
-        # cannot pivot on its bridge (not at a short neck, nor from the piece across the opening)
+        # cannot pivot on its bridge (not at a short neck, nor from the piece across the opening);
+        # only for a strip held by its bridges alone (not joined to wide material)
         b2 = None
         t = int(tlab[lo(ax, ay)])
-        if t and long_strip[t]:
+        if t and long_strip[t] and not attached(t):
             around = np.zeros((h, w), np.uint8)
             cv2.circle(around, (int(ax * s), int(ay * s)), max(2, int(SPAN_RIGID_MM * ppm * s)), 1, -1)
             ox, oy = edge_points((around > 0) & (tlab == t), near=(ax, ay), r=SPAN_RIGID_MM * ppm)
@@ -2729,47 +2997,182 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
         x0, y0 = (np.maximum(0, pts.min(0) - cap - 2)).astype(int)
         x1, y1 = (np.minimum((w, h), pts.max(0) + cap + 3)).astype(int)
         nb = np.zeros((y1 - y0, x1 - x0), np.uint8)
+        off = np.full((y1 - y0, x1 - x0), np.inf, np.float32)
+        offp = off.copy()
         for a, q in new:
-            cv2.line(nb, (int(a[0] * s) - x0, int(a[1] * s) - y0), (int(q[0] * s) - x0, int(q[1] * s) - y0),
+            # a support, unless it joins a piece to itself: then as well held as its better held end
+            # (in a pocket: counting its rim, see _held_dist)
+            o = op = 0.0
+            if plab is not None and same_piece(a[0], a[1], q[0], q[1]):
+                o = min(_end_dist(Dmain, mat, *lo(*a)), _end_dist(Dmain, mat, *lo(*q)))
+                op = min(_end_dist(D, mat, *lo(*a)), _end_dist(D, mat, *lo(*q)))
+            one = np.zeros_like(nb)
+            cv2.line(one, (int(a[0] * s) - x0, int(a[1] * s) - y0), (int(q[0] * s) - x0, int(q[1] * s) - y0),
                      1, thickness=bwl)
+            nb |= one
+            off[one > 0] = np.minimum(off[one > 0], o)
+            offp[one > 0] = np.minimum(offp[one > 0], op)
         mat[y0:y1, x0:x1] |= nb > 0
-        G = np.minimum(_geodesic(nb > 0, mat[y0:y1, x0:x1], cap), cap)
+        win = (y0, y1, x0, x1)
+        Gm, G = _struct_reach(nb > 0, mat[y0:y1, x0:x1], cap, off, offp, pk, win)
         D[y0:y1, x0:x1] = np.minimum(D[y0:y1, x0:x1], G)
-        reach.append(((y0, y1, x0, x1), nb))
+        Dmain[y0:y1, x0:x1] = np.minimum(Dmain[y0:y1, x0:x1], Gm)
+        reach.append((win, nb, off, offp))
         known.append((mat[y0:y1, x0:x1].copy(), G))
     if len(groups) > 1:
-        keep = _prune_struct(reach, D0, mat0, measured & ~given, span, cap, [
-            sum(math.hypot(q[0] - a[0], q[1] - a[1]) for a, q in g) for g in groups], known)
+        check = measured & ~given
+        keep = _prune_struct(reach, D0, mat0, check, span, cap, [
+            sum(math.hypot(q[0] - a[0], q[1] - a[1]) for a, q in g) for g in groups], known, pk)
+        # (only needed when a bridge kept holds through another one: a bridge within one piece)
+        if len(keep) < len(groups) and any(float(reach[g][2][reach[g][1] > 0].max()) > 0 for g in keep):
+            keep = _prune_check(keep, groups, solid, mat_bare, list(supports or ()), list(inner or []),
+                                [[bool(plab is not None and same_piece(a[0], a[1], q[0], q[1])) for a, q in g]
+                                 for g in groups], s, bwl, cap, pk, measured & ~given, span)
         if len(keep) < len(groups):
             opening[:] = orig
             bridges = []
             for g in keep:
                 for a, q in groups[g]:
                     draw(a, q)
+    if plab is not None:
+        work[:] = opening == 0             # (the bridges pruned are off again)
+        onb[:] = 0
+        for b in list(supports or ()) + bridges:
+            _draw_seg(onb, b, 1, bw + 4)
+        _second_bridges(work, solid, list(supports or ()), bridges, draw, onb, cv2.erode(D, _K8),
+                        lo, span, maxlen, hidden, bw, forbid, p)
     return bridges, weak
 
 
+def _second_bridges(work, solid, supports, bridges, draw, onb, Dl, lo, span, maxlen, hidden,
+                    bw, forbid, p) -> None:
+    """A piece held by a single bridge (an island with one bridge, `min_bridges` 1) turns on it: a
+    second one from its far end, when it reaches more than a quarter of the spacing (at least
+    SPAN_RIGID_MM) from the first, onto another piece well held (within `span`, reduced px). Not
+    seen by _prune_struct (it holds no distance)."""
+    ppm = p.px_per_mm
+    H, W = work.shape
+    held = list(supports) + list(bridges)
+    if not held:
+        return
+    lab, st = _pieces(work, held, bw, stats=True)
+    k_ = 2 * bw + 5                         # piece at a bridge end, also just off the material
+    near_lab = np.where(lab > 0, lab, cv2.dilate(lab.astype(np.float32), np.ones((k_, k_), np.uint8)).astype(np.int32))
+    sol = cv2.resize(solid.astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST) > 0
+    sheet = set(np.unique(lab[sol]).tolist())
+    count, end = {}, {}
+    r = bw + 4
+    for b in held:
+        i, j = _piece_at(lab, b[0], b[1], r), _piece_at(lab, b[2], b[3], r)
+        if i == j:
+            continue
+        for k, xy in ((i, (b[0], b[1])), (j, (b[2], b[3]))):
+            if k:
+                count[k] = count.get(k, 0) + 1
+                end[k] = xy
+    far_mm = max(SPAN_RIGID_MM, p.bridge_spacing_mm / 4) * ppm
+    for k, c in count.items():
+        if c != 1 or k in sheet or len(bridges) >= SPAN_MAX_BRIDGES:
+            continue
+        check_cancel()
+        x, y, bw_, bh_ = (int(v) for v in st[k, :4])
+        sub = (lab[y:y + bh_, x:x + bw_] == k).astype(np.uint8)
+        e = (sub > 0) & (cv2.erode(sub, _K8, borderType=cv2.BORDER_CONSTANT, borderValue=0) == 0)
+        ey, ex = np.nonzero(e)
+        ex, ey = ex + x, ey + y
+        d = np.hypot(ex - end[k][0], ey - end[k][1])
+        if not len(d) or d.max() < far_mm:
+            continue
+        f = int(np.argmax(d))
+        focus = (float(ex[f]), float(ey[f]))
+        sel = d >= max(far_mm, 0.6 * d.max())
+        ex, ey = ex[sel], ey[sel]
+        if len(ex) > 200:
+            pick = np.linspace(0, len(ex) - 1, 200).astype(int)
+            ex, ey = ex[pick], ey[pick]
+
+        def ok(ax, ay, qx, qy, ln, k=k):
+            other = near_lab[qy, qx]
+            return ((other != k) & (other > 0) & (onb[ay, ax] == 0) & (onb[qy, qx] == 0)
+                    & (Dl[lo(qx, qy)] <= span))
+        b = _ray_bridge(work, ex, ey, maxlen, ok, hidden, bw, focus=focus, forbid=forbid)
+        if b is not None:
+            draw(*b)
+
+
+def _struct_reach(src: np.ndarray, m: np.ndarray, cap: float, off: np.ndarray, offp: np.ndarray,
+                  pk: tuple | None, win: tuple) -> tuple:
+    """Distances (capped) from new structural bridges `src` in the window `win` (y0, y1, x0, x1)
+    of material `m`: (without the pockets, with them), as in `_held_dist` (`off`, `offp`: where
+    each bridge starts, without and with the pockets)."""
+    Gm = np.minimum(_geodesic(src, m, cap, offset=off), cap)
+    if pk is None:
+        return Gm, Gm
+    y0, y1, x0, x1 = win
+    pw, rw = pk[0][y0:y1, x0:x1], pk[1][y0:y1, x0:x1]
+    if not (src & (pw | rw)).any():
+        return Gm, Gm
+    Gp = np.minimum(_pocket_reach(src, m, pw, rw, cap, offp), cap)
+    return Gm, np.where(pw, np.minimum(Gm, Gp), Gm)
+
+
+def _prune_check(keep: list, groups: list, solid, mat, supports: list, sup_in: list, g_in: list,
+                 s: float, bwl: int, cap: float, pk, check, span: float) -> list:
+    """`_prune_struct` works on distances kept to windows, with the offset each bridge had when it
+    was placed: it may remove a bridge another one holds through (a bridge landing on a strip held
+    by the removed one). Checked with the whole model (`_held_dist`): while an edge held within
+    `span` by all the groups is no longer held by the groups kept, the removed group nearest to
+    each area lost comes back."""
+    def dist(alive):
+        br = supports + [(a[0], a[1], q[0], q[1]) for g in alive for a, q in groups[g]]
+        fl = sup_in + [f for g in alive for f in g_in[g]]
+        return _held_dist(solid, mat, br, s, bwl, cap, fl, pk)[0]
+
+    full = dist(range(len(groups))) <= span
+    keep = list(keep)
+    while len(keep) < len(groups):
+        check_cancel()
+        lost = check & full & (dist(keep) > span)
+        if not lost.any():
+            break
+        # one group back per area lost (the nearest removed one to it)
+        n, lab, _st, cen = cv2.connectedComponentsWithStats(
+            cv2.dilate(lost.astype(np.uint8), _K8, iterations=max(1, int(span / 4))), connectivity=8)
+        out = [g for g in range(len(groups)) if g not in keep]
+        for i in range(1, n):
+            if not out:
+                break
+            x, y = cen[i] / s
+            back = min(out, key=lambda g: min(math.hypot((a[0] + q[0]) / 2 - x, (a[1] + q[1]) / 2 - y)
+                                              for a, q in groups[g]))
+            keep.append(back)
+            out.remove(back)
+    return sorted(keep)
+
+
 def _prune_struct(reach: list, base, mat0, measured, span: float, cap: float, length: list,
-                  known: list | None = None) -> list:
+                  known: list | None = None, pk: tuple | None = None) -> list:
     """Indices of the structural bridges to keep: the greedy placement (farthest edge first) never
     revisits a bridge that later ones made useless (e.g. one at the tip of a piece, then one nearer
     that also covers the tip). Removes them one at a time, the longest first, as long as every
-    measured edge stays within `span` of a support (`solid`: the solid sheet and the bridges already
-    cut, which stay). One entry per group of bridges placed together
-    (a bridge and the one on the opposite edge of its strip): `reach` = (window, its bridges drawn in
-    it), `length` = their length. Distances go through the material without the structural bridges
-    (`mat0`), each group adding only its own: a removed bridge is no longer a path either.
-    `base`: distances (capped) to the supports that stay, through `mat0`. `known`: (material,
-    distances) of each window when its group was placed, reused when that material is the same
-    (no other structural bridge in the window, e.g. the first group)."""
+    measured edge stays within `span` of a support. One entry per group of bridges placed together
+    (a bridge and the one on the opposite edge of its strip): `reach` = (window, its bridges drawn
+    in it, the distance each starts at without and with the pockets: see _held_dist), `length` =
+    their length. `pk`: pockets (`_pockets`). Distances go through the material without the structural
+    bridges (`mat0`), each group adding only its own: a removed bridge is no longer a path either.
+    `base`: distances (capped) to the supports that stay (solid sheet, bridges already cut),
+    through `mat0`. `known`: (material, distances) of each window when its group was placed, reused
+    when that material is the same (no other structural bridge in the window, e.g. the first
+    group)."""
     dist = []
-    for g, ((y0, y1, x0, x1), nb) in enumerate(reach):
+    for g, (win, nb, off, offp) in enumerate(reach):
+        y0, y1, x0, x1 = win
         src = nb > 0
         m = mat0[y0:y1, x0:x1] | src
         if known is not None and np.array_equal(known[g][0], m):
             dist.append(known[g][1])
         else:
-            dist.append(np.minimum(_geodesic(src, m, cap), cap))
+            dist.append(_struct_reach(src, m, cap, off, offp, pk, win)[1])
     alive = list(range(len(reach)))
     while len(alive) > 0:
         check_cancel()
@@ -2777,7 +3180,7 @@ def _prune_struct(reach: list, base, mat0, measured, span: float, cap: float, le
         D1, D2 = base.copy(), np.full(base.shape, cap, np.float32)
         A = np.full(base.shape, -1, np.int32)
         for g in alive:
-            (y0, y1, x0, x1), _nb = reach[g]
+            (y0, y1, x0, x1) = reach[g][0]
             G = dist[g]
             d1, d2, a = D1[y0:y1, x0:x1], D2[y0:y1, x0:x1], A[y0:y1, x0:x1]
             better = G < d1
@@ -2786,7 +3189,7 @@ def _prune_struct(reach: list, base, mat0, measured, span: float, cap: float, le
             A[y0:y1, x0:x1] = np.where(better, g, a)
         useless = []
         for g in alive:
-            (y0, y1, x0, x1), _nb = reach[g]
+            (y0, y1, x0, x1) = reach[g][0]
             m = measured[y0:y1, x0:x1]
             if not m.any():
                 useless.append(g)
@@ -3087,26 +3490,37 @@ def late_manual(opening: np.ndarray, pre: np.ndarray | None, held: tuple, segs: 
 
 
 def _still_weak(opening: np.ndarray, bridges: list, weak: list, p: Params) -> list:
-    """Weak spots [(x, y, radius)] still farther than half the spacing from a support (solid sheet
-    or bridge, through the material, as on the support map) once `bridges` are cut."""
+    """Weak spots [(x, y, radius)] where an edge is still farther than half the spacing from a
+    support (solid sheet or bridge, through the material, as on the support map) once `bridges`
+    are cut."""
     ppm = p.px_per_mm
     s = min(1.0, SPAN_PPM / ppm)
-    mat, solid, wide = _solid_sheet((opening == 0).astype(np.uint8), ppm, s)
+    mat, solid, wide = _solid_sheet((opening == 0).astype(np.uint8), ppm, s, p)
     if solid is None:
         return weak
-    src = solid.astype(np.uint8)
     bwl = max(1, int(round(p.bridge_width_mm * ppm * s)))
-    for b in bridges:
-        _draw_seg(src, b, 1, bwl, s)
     span = max(1.0, p.bridge_spacing_mm / 2 * ppm * s)
-    mat = mat | (src > 0)
-    D = _geodesic(src > 0, mat, 1.5 * span)
-    pk = _pockets(mat, wide, 2 * span)
+    bw = max(1, int(round(p.bridge_width_mm * ppm)))
+    _plab, inner = _internal_flags(p, (opening == 0).astype(np.uint8), list(bridges), bw)
+    pk = _pockets(mat, wide, 2 * span, SPAN_RIGID_MM * ppm * s, (opening == 0).astype(np.uint8), ppm)
+    D, _Dm, mat = _held_dist(solid, mat, list(bridges), s, bwl, 1.5 * span, inner, pk)
+    # the measured edges (as in add_struct_bridges) within each spot, not only its centre
+    edge = mat & (cv2.erode(mat.astype(np.uint8), _K8, borderType=cv2.BORDER_REPLICATE) == 0) & ~solid
     if pk is not None:
-        D = np.where(pk[0], np.minimum(D, pk[2]), D)
+        edge &= ~pk[2]
     h, w = D.shape
-    return [wk for wk in weak
-            if D[min(h - 1, max(0, int(wk[1] * s))), min(w - 1, max(0, int(wk[0] * s)))] > span]
+    out = []
+    for wk in weak:
+        cx, cy, r = wk[0] * s, wk[1] * s, max(1.0, wk[2] * s)
+        x0, x1 = max(0, int(cx - r)), min(w, int(cx + r) + 1)
+        y0, y1 = max(0, int(cy - r)), min(h, int(cy + r) + 1)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        yy, xx = np.ogrid[y0:y1, x0:x1]
+        m = edge[y0:y1, x0:x1] & ((xx - cx) ** 2 + (yy - cy) ** 2 <= r * r)
+        if m.any() and float(D[y0:y1, x0:x1][m].max()) > span:
+            out.append(wk)
+    return out
 
 
 def needs_pre(segs: list[tuple]) -> bool:
@@ -6199,7 +6613,7 @@ def _reg_layout(res: Result) -> tuple[str, list[tuple], float, list[str]]:
                 pts.append((name, cx + sx * (a / 2 + 1), cy + sy * (a / 2 + 1), sx, sy))  # in the support corner
                 if p.inner_margin_mm < a + 2 and not warns:
                     warns.append("Les repères sont placés dans les angles du support et risquent de "
-                                 "chevaucher l'image : augmentez la marge de la feuille ou la marge intérieure.")
+                                 "chevaucher l'image : augmentez la marge de la feuille ou la marge autour de l'image ajustée.")
         return shape, pts, m, warns
     # Sheet laid INSIDE the support: no support corner to aim at -> crosses (or holes) in the border,
     # transferred in pencil onto the support using the dimensions.
