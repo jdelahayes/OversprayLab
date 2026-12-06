@@ -9,6 +9,7 @@
     "min_bridges": 2,
     "bridges": true,
     "bridge_spacing_mm": 60,
+    "bridge_max_mm": 15,
     "sheet_color": "#e9dfc8"
   },
   "vinyle": {
@@ -21,6 +22,7 @@
     "min_bridges": 1,
     "bridges": true,
     "bridge_spacing_mm": 0,
+    "bridge_max_mm": 15,
     "sheet_color": "#d9dde2"
   },
   "mylar": {
@@ -33,6 +35,7 @@
     "min_bridges": 1,
     "bridges": true,
     "bridge_spacing_mm": 80,
+    "bridge_max_mm": 15,
     "sheet_color": "#cfe0e6"
   }
 }

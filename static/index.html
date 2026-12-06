@@ -1785,6 +1785,7 @@
       <p class="hint">Les ponts d'un même îlot sont répartis tout autour. Plus de ponts = îlots mieux tenus (papier, grands îlots), mais plus de traces à retoucher.</p>
       <label class="row">2 ponts au-delà de (mm²) <input type="number" id="double_bridge_area_mm2" step="50" min="0" max="100000"></label>
       <label class="row">Espacement max entre appuis (mm) <input type="number" id="bridge_spacing_mm" step="5" min="0" max="2000" value="80"></label>
+      <label class="row">Pont structurel le plus long (mm) <input type="number" id="bridge_max_mm" step="5" min="1" max="300" value="15"></label>
       <p class="hint">Ponts structurels : le long des bords de la matière mal tenue (grande pièce pendue à une bande étroite, îlot, bande fine), deux appuis ne sont jamais plus éloignés que cet espacement. 0 = désactivé.</p>
     </div>
     <!-- screen bridges: halftone style in lines only (htInfo) -->
@@ -2106,7 +2107,7 @@ function selStencil() {
 // Every stencil of the last computation (a layer cut into several: its stencils)
 const allStencils = () => LAST ? LAST.layers.flatMap(L => L.parts && L.parts.length ? L.parts : [L]) : [];
 
-const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "bridge_spacing_mm", "sheet_color"];
+const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "bridge_spacing_mm", "bridge_max_mm", "sheet_color"];
 const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_mm", "primer", "primer_color", "primer_inset_mm", "primer_lines",
   "image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "margin_mm", "sheet_mode", "sheet_border_mm", "reg_dims", "machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
   "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_whole_sheet", "split_align_x", "split_align_y", "split_guides", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
@@ -3777,7 +3778,8 @@ const TIPS = {
   merge_line_islands: "Quand les traits des détails clés sont mis dans une couche, ils encerclent souvent de petites zones claires qui demandent chacune un pont. Coché : ces petits îlots peuvent aussi être supprimés (peints), dans la même limite de surface ; le trait lui-même n'est jamais coupé. Attention : l'intérieur d'un petit motif cerclé (un œil…) peut alors être rempli.",
   min_bridges: "Nombre minimal de ponts par îlot (2 ou plus = îlot mieux tenu, mais plus de ponts visibles).",
   double_bridge_area_mm2: "Au-delà de cette surface (mm²), un îlot reçoit au moins 2 ponts.",
-  bridge_spacing_mm: "Distance maximale entre deux appuis successifs le long du bord de la matière, en mm (au moins la largeur des ponts). Seule la feuille reliée au cadre par des passages d'au moins 6 mm de large compte comme tenue ; ailleurs (pièce pendue à une bande étroite, îlot tenu par ses ponts, bande fine), un bord trop loin d'un appui se soulève (feuille stockée roulée) et reçoit un pont, avec un autre en face sur une bande fine. C'est un maximum : les ponts se placent où un pont court est possible, les écarts réels sont souvent plus petits. 0 = pas de ponts structurels.",
+  bridge_spacing_mm: "Distance maximale entre deux appuis successifs le long du bord de la matière, en mm (au moins la largeur des ponts). Seule la feuille reliée au cadre par des passages d'au moins 6 mm de large compte comme tenue ; ailleurs (pièce pendue à une bande étroite, îlot tenu par ses ponts, bande fine), un bord trop loin d'un appui se soulève (feuille stockée roulée) et reçoit un pont, avec un autre en face sur une bande fine. Les petits trous d'une grande pièce (bouche, narines) sont tenus par leur pourtour. C'est un maximum : les ponts se placent où un pont court est possible, les écarts réels sont souvent plus petits. 0 = pas de ponts structurels.",
+  bridge_max_mm: "Longueur maximale d'un pont structurel, en mm. Une grande pièce entourée d'une large ouverture (un visage au milieu des cheveux) ne peut être tenue tout autour que par des ponts longs à travers l'ouverture : augmenter cette longueur (30 à 50 mm) pour que le pontage automatique les place. Le pont le plus court possible reste toujours préféré.",
   tolerance_mm: "Tolérance de simplification des contours : plus haut = moins de nœuds, contours moins fidèles.",
   smooth_curves: "Contours en courbes de Bézier (coupe plus douce) plutôt qu'en segments droits.",
   spray_mm: "Flou de l'aérographe utilisé par le rendu simulé, en mm.",

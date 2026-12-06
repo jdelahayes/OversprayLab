@@ -207,7 +207,8 @@ with optional interruptions to hold it like bridges.
 Material presets set the minimum opening, strip and piece area, and the colour of the material on
 the layer views (preview only). Bridges are short, kept away from
 other edges and placed where possible under darker paint. **Structural bridges** hold long thin
-strips and large pieces; a **support map** on the cards shows how well each part is held. You can
+strips and large pieces (their longest length is a setting: a face surrounded by hair needs long
+bridges across it); a **support map** on the cards shows how well each part is held. You can
 also **draw bridges by hand** or remove automatic ones; a hand-drawn bridge only strengthens its
 stencil (cut after the merges): it never changes what the layers paint once the bridges are retouched.
 
