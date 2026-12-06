@@ -7531,6 +7531,7 @@ function render() {
         ${LAST.bridges_paused ? `<span style="color:#d97706">Ponts automatiques en pause</span><br>` : ""}
         ${LAST.split_paused ? `<span style="color:#d97706">Morceaux en pause (jointures non calculées)</span><br>` : ""}
         ${L.short_islands ? `<span style="color:#d97706">⚠ ${L.short_islands} îlot(s) sans place pour ${val("min_bridges")} ponts</span><br>` : ""}
+        ${L.loose_pieces ? `<span style="color:#d97706">⚠ ${L.loose_pieces} pièce(s) de matière libre(s), tenue(s) par aucun pont : elle(s) tombe(nt) à la découpe (en rouge sur la carte du maintien)</span><br>` : ""}
         ${L.split && L.split.lost.length ? `<span style="color:#d97706">⚠ ${L.split.lost.length} partie(s) de matière tombent une fois découpée(s) en morceaux</span><br>` : ""}
         ${L.split && L.split.empty && L.split.empty.length ? `<span>Morceaux non découpés (ne peignent rien) : ${L.split.empty.join(", ")}</span><br>` : ""}
         ${(n => n ? `<span style="color:#d97706">⚠ ${n} pont(s) manuel(s) ignoré(s) : extrémité hors de la matière ou de la feuille</span><br>` : "")(manualIgnored(L))}

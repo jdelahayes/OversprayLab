@@ -7,6 +7,7 @@ in mm.
 from __future__ import annotations
 
 import contextvars
+import heapq
 import io
 import json
 import math
@@ -1856,6 +1857,19 @@ def merge_area_mm2(amount: float) -> float:
     return 0.3 * 300.0 ** (min(amount, 150.0) / 100.0)
 
 
+def _frame_label(lab: np.ndarray, stats: np.ndarray) -> int:
+    """The frame among the material components (`lab`, `stats`: connectedComponentsWithStats of
+    the material): the largest one touching the sheet edge (with no margin around the support, an
+    opening may reach the sheet corner: the corner pixel is not always material), else the
+    largest; 0 when there is no material."""
+    edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+    edge = edge[edge > 0]
+    cand = edge if len(edge) else np.arange(1, len(stats))
+    if not len(cand):
+        return 0
+    return int(cand[int(np.argmax(stats[cand, cv2.CC_STAT_AREA]))])
+
+
 def fill_specks(opening: np.ndarray, p: Params) -> int:
     """Paints the material islands smaller than the minimum area (`min_area_mm2`): specks the
     exclusive stacking and the lines cut into a layer leave where they take pixels back (trim_taken
@@ -1872,7 +1886,7 @@ def fill_specks(opening: np.ndarray, p: Params) -> int:
         return 0
     small = st[:, cv2.CC_STAT_AREA] < amax
     small[0] = False                     # the opening itself
-    small[int(lab[0, 0])] = False        # the material around the sheet
+    small[_frame_label(lab, st)] = False  # the material around the sheet
     if not small.any():
         return 0
     opening[small[lab]] = 255
@@ -1904,7 +1918,7 @@ def merge_zones(opening: np.ndarray, p: Params, hidden: np.ndarray | None = None
     material = opening == 0
     mat8 = material.astype(np.uint8)
     n, lab, lab_stats, _ = cv2.connectedComponentsWithStats(mat8, connectivity=4)
-    main = int(lab[0, 0])
+    main = _frame_label(lab, lab_stats)
     if n <= 2:                          # no island
         return merged, 0
     w = max(float(weight), 0.05)
@@ -2083,7 +2097,7 @@ def add_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None = None
     a bridge running there will be invisible in the final result -> preferred.
     `forbid`: mask no bridge may touch (automatic bridges removed by hand); an island with no
     other place is left without a bridge (counted as short).
-    Returns the list of bridges [(x1, y1, x2, y2)] in pixels.
+    Returns (bridges [(x1, y1, x2, y2)] in pixels, number of islands, islands short of bridges).
     """
     ppm = p.px_per_mm
     bw = max(1, int(round(p.bridge_width_mm * ppm)))
@@ -2101,7 +2115,7 @@ def add_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None = None
         check_cancel()
         material = (opening == 0).astype(np.uint8)
         n, lab, stats, cents = cv2.connectedComponentsWithStats(material, connectivity=4)
-        main = lab[0, 0]
+        main = _frame_label(lab, stats)
         pending = [i for i in range(1, n) if i != main]
         if n_islands is None:
             n_islands = len(pending)
@@ -2158,6 +2172,7 @@ def add_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None = None
                 if not cands:              # every place forbidden: the island keeps no bridge
                     short_islands += 1
                     abandoned.append((px, py))
+                    gone.add(i)            # no island of this pass may land on it either
                     drawn = True           # the next pass goes on with the other islands
                     continue
             chosen = _spread(cands, want)
@@ -2454,8 +2469,46 @@ def _geodesic(src: np.ndarray, mat: np.ndarray, limit: float, offset: np.ndarray
     return np.where(acc > 0, first, np.inf).astype(np.float32)
 
 
-RAY_BATCH = 40        # candidate bridges scored together (see _ray_bridge)
-RAY_TRY_MAX = 400     # most candidates tried before giving up
+RAY_VIS_BLOCK = 256   # candidate bridges whose visible share is computed together (see _ray_bridge)
+RAY_TRY_MAX = 400     # most candidates grazing an edge tried before giving up
+RAY_CHUNK = 32        # steps of the rays marched together (see _ray_hits)
+
+
+def _ray_hits(work: np.ndarray, xs, ys, dx, dy, maxlen: int) -> np.ndarray:
+    """Rays from the edge points (xs, ys) in the directions (dx, dy), of `maxlen` steps of 1 px:
+    for each (point, direction) pair, point-major, the step index (0-based) of the first material
+    pixel of `work` met after the ray left the material, -1 when the ray does not leave the
+    material within its first 4 steps or meets no material before `maxlen` or the sheet edge.
+    The rays are marched RAY_CHUNK steps at a time, those that landed or left the sheet are
+    dropped (a straight ray never comes back into the sheet): most land within a few mm, so the
+    arrays no longer scale with `maxlen` (the longest structural bridge)."""
+    H, W = work.shape
+    flat = np.ascontiguousarray(work).ravel()
+    n, A = len(xs), len(dx)
+    X, Y = np.repeat(np.asarray(xs), A), np.repeat(np.asarray(ys), A)
+    DX, DY = np.tile(dx, n), np.tile(dy, n)
+    hit = np.full(n * A, -1, np.int64)
+    g0 = np.zeros(n * A, np.int64)          # step at which each ray leaves the material
+    alive = np.arange(n * A)
+    start = 0
+    while len(alive) and start < maxlen:
+        stop = min(maxlen, start + max(4, RAY_CHUNK))
+        steps = np.arange(start + 1, stop + 1, dtype=np.float32)
+        px = np.rint(X[alive, None] + DX[alive, None] * steps).astype(np.int32)
+        py = np.rint(Y[alive, None] + DY[alive, None] * steps).astype(np.int32)
+        inb = (px >= 0) & (px < W) & (py >= 0) & (py < H)
+        m = np.take(flat, np.clip(py, 0, H - 1) * W + np.clip(px, 0, W - 1)) > 0
+        if start == 0:                       # the ray must leave the material at once
+            e4 = (~m & inb)[:, :4]
+            leaves = e4.any(axis=1)
+            g0[alive] = np.argmax(e4, axis=1)
+            alive, m, inb = alive[leaves], m[leaves], inb[leaves]
+        after = m & inb & (np.arange(start, stop)[None, :] > g0[alive][:, None])
+        found = after.any(axis=1)
+        hit[alive[found]] = start + np.argmax(after[found], axis=1)
+        alive = alive[~found & inb[:, -1]]
+        start = stop
+    return hit
 
 
 def _ray_bridge(work, xs, ys, maxlen, land_ok, hidden, bw, away=None, n_ang=48, avoid=None, focus=None,
@@ -2471,73 +2524,75 @@ def _ray_bridge(work, xs, ys, maxlen, land_ok, hidden, bw, away=None, n_ang=48, 
     Returns ((ax, ay), (qx, qy)) or None."""
     if len(xs) == 0:
         return None
-    H, W = work.shape
     ang = np.linspace(0, 2 * np.pi, n_ang, endpoint=False)
     dx, dy = np.cos(ang), np.sin(ang)
     if away is not None:
         keep = dx * away[0] + dy * away[1] >= 0.5
         dx, dy = dx[keep], dy[keep]
-    steps = np.arange(1, int(maxlen) + 1, dtype=np.float32)
-    px = np.rint(xs[:, None, None] + dx[None, :, None] * steps).astype(np.int32)
-    py = np.rint(ys[:, None, None] + dy[None, :, None] * steps).astype(np.int32)
-    inb = (px >= 0) & (px < W) & (py >= 0) & (py < H)
-    flat = np.clip(py, 0, H - 1, out=np.empty_like(py))
-    flat *= W
-    flat += np.clip(px, 0, W - 1)
-    m = np.take(np.ascontiguousarray(work).ravel(), flat) > 0    # (one flat take: faster than 2-D indexing)
-    empty = ~m & inb
-    solid = m & inb
-    g0 = np.argmax(empty, axis=2)
-    ok = empty.any(axis=2) & (g0 <= 3)             # the ray leaves the material at once
-    idx = np.arange(len(steps))[None, None, :]
-    after = solid & (idx > g0[..., None])
-    h = np.argmax(after, axis=2)
-    ok &= after.any(axis=2)
-    ci, ai = np.nonzero(ok)
-    if len(ci) == 0:
+    hit = _ray_hits(work, xs, ys, dx, dy, int(maxlen))
+    k = np.flatnonzero(hit >= 0)
+    if len(k) == 0:
         return None
-    hh = h[ci, ai]
-    # the opening crossed must not be left through the sheet edge before the landing point
-    ok_in = inb[ci, ai, hh]
-    ci, ai, hh = ci[ok_in], ai[ok_in], hh[ok_in]
+    ci, ai, hh = k // len(dx), k % len(dx), hit[k]
     ax, ay = xs[ci], ys[ci]
-    qx, qy = px[ci, ai, hh], py[ci, ai, hh]
+    st = (hh + 1).astype(np.float32)               # the landing step (as the rays were marched)
+    qx = np.rint(ax + dx[ai] * st).astype(np.int32)
+    qy = np.rint(ay + dy[ai] * st).astype(np.int32)
     length = (hh + 1).astype(np.float32)
     good = land_ok(ax, ay, qx, qy, length)
     if not good.any():
         return None
     ax, ay, qx, qy, length = ax[good], ay[good], qx[good], qy[good], length[good]
-    off = np.zeros(len(length), np.float32) if focus is None else         np.hypot(ax - focus[0], ay - focus[1]).astype(np.float32)
+    off = np.zeros(len(length), np.float64) if focus is None else np.hypot(ax - focus[0], ay - focus[1])
     if cost is not None:
-        off = off + np.asarray(cost(ax, ay, qx, qy), np.float32)
-    rank = length + off
-    if avoid is not None and avoid[0]:
+        off = off + np.asarray(cost(ax, ay, qx, qy), np.float64)
+    if avoid is not None and avoid[0]:          # near an existing bridge: last resort
         near = np.zeros(len(length), bool)
         mx, my = (ax + qx) / 2, (ay + qy) / 2
         for x1, y1, x2, y2, *_ in avoid[0]:
             near |= np.hypot(mx - (x1 + x2) / 2, my - (y1 + y2) / 2) < avoid[1]
-        rank = rank + near * 1e6
-    order = np.argsort(rank)
-    # by batches of RAY_BATCH: the shortest candidates may all graze an edge (e.g. rays crossing a
-    # small notch of the opening back onto the same piece), the longer ones are then tried
-    for start in range(0, min(len(order), RAY_TRY_MAX), RAY_BATCH):
-        best = []
-        for k in order[start:start + RAY_BATCH]:
-            a, q, ln = (int(ax[k]), int(ay[k])), (int(qx[k]), int(qy[k])), float(length[k])
-            vis = 1.0
-            if hidden is not None:
-                n = max(2, int(ln))
-                lx = np.linspace(a[0], q[0], n).round().astype(int)
-                ly = np.linspace(a[1], q[1], n).round().astype(int)
-                vis = 1.0 - float(hidden[ly, lx].mean())
-            crowd = 1e6 if avoid is not None and avoid[0] and min(
-                math.hypot((a[0] + q[0] - x1 - x2) / 2, (a[1] + q[1] - y1 - y2) / 2) for x1, y1, x2, y2, *_ in avoid[0]) < avoid[1] else 0
-            best.append(((ln + 1) * (0.15 + 0.85 * vis) + float(off[k]) + crowd, a, q))
-        best.sort()
-        for _s, a, q in best:
+        off = off + near * 1e6
+    # Score of every candidate: (length + 1) x (0.15 + 0.85 x visible share) + off. The visible
+    # share is computed only where it can still matter: a candidate scores at least
+    # (length + 1) x 0.15 + off (wholly hidden), so the candidates are taken by that bound, by
+    # blocks, and the best score found is tried once no candidate left can beat it. A candidate
+    # grazing an edge (e.g. a ray crossing a small notch of the opening back onto the same piece)
+    # or crossing a removed bridge is dropped and the next best tried, RAY_TRY_MAX at most.
+    ln1 = length.astype(np.float64) + 1
+    low = ln1 * (0.15 if hidden is not None else 1.0) + off
+    order = np.argsort(low, kind="stable")
+    heap, pos, tried = [], 0, 0
+    while True:
+        nxt = float(low[order[pos]]) if pos < len(order) else math.inf
+        while heap and heap[0][0] < nxt:        # (equal scores: all in the heap, see below)
+            _s, a, q = heapq.heappop(heap)
             if _clear_of_material(work, 1, a[0], a[1], q, bw) and not _crosses(forbid, a, q):
                 return a, q
-    return None
+            tried += 1
+            if tried >= RAY_TRY_MAX:
+                return None
+        if pos >= len(order):
+            return None
+        blk = order[pos:pos + RAY_VIS_BLOCK]
+        pos += len(blk)
+        vis = 1.0 if hidden is None else _seg_visible(hidden, ax[blk], ay[blk], qx[blk], qy[blk], length[blk])
+        # equal scores: the anchor, then the landing point, decide
+        for s, a0, a1, q0, q1 in zip((ln1[blk] * (0.15 + 0.85 * vis) + off[blk]).tolist(), ax[blk].tolist(),
+                                     ay[blk].tolist(), qx[blk].tolist(), qy[blk].tolist()):
+            heapq.heappush(heap, (s, (a0, a1), (q0, q1)))
+
+
+def _seg_visible(hidden: np.ndarray, ax, ay, qx, qy, length) -> np.ndarray:
+    """Visible share (not `hidden`) of each segment (ax, ay) -> (qx, qy), sampled at
+    max(2, int(length)) points evenly spaced, ends included (as `_candidates`)."""
+    n = np.maximum(2, length.astype(np.int64))
+    seg = np.repeat(np.arange(len(n)), n)
+    j = np.arange(int(n.sum())) - np.repeat(np.cumsum(n) - n, n)
+    t = j / (n - 1)[seg]
+    H, W = hidden.shape
+    x = np.clip(np.round(ax[seg] + (qx[seg] - ax[seg]) * t).astype(np.int64), 0, W - 1)
+    y = np.clip(np.round(ay[seg] + (qy[seg] - ay[seg]) * t).astype(np.int64), 0, H - 1)
+    return 1.0 - np.bincount(seg, weights=hidden[y, x].astype(np.float64), minlength=len(n)) / n
 
 
 def _disk(mm: float, ppm: float, s: float) -> np.ndarray:
@@ -2745,20 +2800,6 @@ def _held_dist(solid: np.ndarray, mat: np.ndarray, bridges: list, s: float, bwl:
             Dp = _pocket_reach(np.isfinite(po), mat, pocket, rim, cap, po)
             comb = np.where(pocket, np.minimum(D, Dp), D)
     return comb, D, mat
-    ends = {i: tuple((min(h - 1, max(0, int(bridges[i][k + 1] * s))), min(w - 1, max(0, int(bridges[i][k] * s))))
-                     for k in (0, 2)) for i in idx}
-    val = None
-    for _ in range(rounds):
-        v = np.full(len(bridges) + 1, np.inf, np.float32)
-        for i in idx:
-            v[i] = min(_end_dist(D, mat, *ends[i][0]), _end_dist(D, mat, *ends[i][1]))
-        if val is not None and np.array_equal(v, val):
-            break
-        val = v
-        off = np.where(on, np.where(inner[lab - 1], val[lab - 1], 0), np.inf).astype(np.float32)
-        off[solid] = 0
-        D = _geodesic(np.isfinite(off), mat, cap, offset=off)
-    return D, mat
 
 
 SUPPORT_MAP_REF_MM = 80.0   # spacing the support map is scaled to when structural bridges are off
@@ -3444,12 +3485,13 @@ def apply_manual_bridges(opening: np.ndarray, segs: list[tuple], p: Params, late
 
 
 def late_manual(opening: np.ndarray, pre: np.ndarray | None, held: tuple, segs: list[tuple],
-                p: Params) -> tuple[tuple, list, list]:
+                p: Params, early: list = ()) -> tuple[tuple, list, list]:
     """After the automatic bridges (`held`, from hold_material): takes off the automatic bridges
     crossed by the removed bridges of type "lateblock" (the opening `pre`, as before the automatic
     bridges, is put back there; the other bridges are untouched), then cuts the manual bridges of
-    type "late". Modifies `opening` in place. Returns (held without the bridges taken off, manual
-    bridges drawn, states)."""
+    type "late". `early`: the manual bridges cut before the automatic ones (supports too).
+    Modifies `opening` in place; it is then final. Returns (held without the bridges taken off,
+    with a sixth item: the loose pieces, see loose_pieces; manual bridges drawn, states)."""
     bridges, n_isl, n_short, n_struct, n_weak = held
     states = []
     blocks = [sg for sg in segs if sg[1] == "lateblock"]
@@ -3485,8 +3527,28 @@ def late_manual(opening: np.ndarray, pre: np.ndarray | None, held: tuple, segs: 
             bridges = kept
     drawn, st2, _ = apply_manual_bridges(opening, segs, p, late=True)
     if drawn and n_weak:                 # weak spots a late manual bridge now holds
-        n_weak = _still_weak(opening, bridges + drawn, n_weak, p)
-    return (bridges, n_isl, n_short, n_struct, n_weak), drawn, states + st2
+        n_weak = _still_weak(opening, list(early) + bridges + drawn, n_weak, p)
+    return (bridges, n_isl, n_short, n_struct, n_weak, loose_pieces(opening, p)), drawn, states + st2
+
+
+LOOSE_MIN_MM2 = 0.25       # smaller bits of material are not counted as loose pieces
+
+
+def loose_pieces(opening: np.ndarray, p: Params) -> int:
+    """Pieces of material (at least LOOSE_MIN_MM2) joined to the frame by nothing in the final
+    opening: they fall once cut. Whatever left them (an automatic bridge removed by hand with
+    "keep the other bridges", an island with no allowed place for a bridge): a last check of the
+    stencil. 0 when the automatic bridges are off (or paused): the islands are then loose on
+    purpose."""
+    if not p.bridges:
+        return 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats((opening == 0).astype(np.uint8), connectivity=4)
+    if n <= 2:
+        return 0
+    big = st[:, cv2.CC_STAT_AREA] >= LOOSE_MIN_MM2 * p.px_per_mm ** 2
+    big[0] = False
+    big[_frame_label(lab, st)] = False
+    return int(big.sum())
 
 
 def _still_weak(opening: np.ndarray, bridges: list, weak: list, p: Params) -> list:
@@ -3549,9 +3611,10 @@ class ManualBridges:
         self.record(index, states)
         return drawn, forbid
 
-    def late(self, opening: np.ndarray, pre, index: int, bridges: list[dict], held: tuple) -> tuple:
-        """See late_manual: (held, manual bridges drawn)."""
-        held, drawn, states = late_manual(opening, pre, held, self.segments(bridges), self.p)
+    def late(self, opening: np.ndarray, pre, index: int, bridges: list[dict], held: tuple,
+             early: list = ()) -> tuple:
+        """See late_manual: (held, manual bridges drawn); `early`: manual bridges drawn by `apply`."""
+        held, drawn, states = late_manual(opening, pre, held, self.segments(bridges), self.p, early)
         self.record(index, states)
         return held, drawn
 
@@ -3687,7 +3750,8 @@ class Layer:
     struct_bridges: int = 0  # structural bridges (included in `bridges`), see add_struct_bridges
     weak_spots: int = 0      # parts held from one side only that got no structural bridge
     weak_points: tuple = ()  # where they are: (x, y, radius) in sheet mm
-    kind: str = "color"      # "color" (flat colour), "outline" (key-detail outlines) or "primer" (index 0, see primer_layer)
+    loose_pieces: int = 0    # pieces of material joined to the frame by nothing (see loose_pieces)
+    kind: str = "color"    # "color" (flat colour), "outline" (key-detail outlines) or "primer" (index 0, see primer_layer)
     merged: np.ndarray | None = None   # areas changed by merges instead of bridges (whole sheet)
     n_merged: int = 0        # number of merges (closed channels + removed islands)
     tone: int | None = None  # index of the tone it paints in prepared.palette (colour layers)
@@ -3816,7 +3880,7 @@ def layer_job(job):
     held = hold_material(opening, p, hidden, forbid, m_drawn + sc)
     if sc:                                  # first of the automatic bridges (structural ones last)
         held = (sc + held[0], *held[1:])
-    held, l_drawn, l_states = late_manual(opening, pre, held, manual, p)   # automatic bridges kept
+    held, l_drawn, l_states = late_manual(opening, pre, held, manual, p, m_drawn)   # automatic bridges kept
     return (opening, held, vectorize(opening, p), merged, n_merged, (m_drawn + l_drawn, m_states + l_states),
             _bridge_cut(s, opening))
 
@@ -3844,14 +3908,14 @@ def _parts_job(s: np.ndarray, split: tuple, hidden: np.ndarray | None, p: Params
         m_drawn, m_states, forbid = apply_manual_bridges(o, segs, p)
         pre = o.copy() if needs_pre(segs) else None
         held = hold_material(o, p, hid, forbid, m_drawn)
-        held, l_drawn, l_states = late_manual(o, pre, held, segs, p)
+        held, l_drawn, l_states = late_manual(o, pre, held, segs, p, m_drawn)
         out.append((o, held, vectorize(o, p), (m_drawn + l_drawn, m_states + l_states), _bridge_cut(m, o)))
     union = np.zeros_like(s)
     for o, *_ in out:
         union |= o
     held = ([b for _, h, *_r in out for b in h[0]], sum(h[1] for _, h, *_r in out),
             sum(h[2] for _, h, *_r in out), sum(h[3] for _, h, *_r in out),
-            [w for _, h, *_r in out for w in h[4]])
+            [w for _, h, *_r in out for w in h[4]], sum(h[5] for _, h, *_r in out))
     drawn = [b for *_a, (d, _st), _c in out for b in d]
     states: dict = {}                       # a bridge applied to several stencils: its best state
     for *_a, (_d, st), _c in out:
@@ -3876,9 +3940,10 @@ def part_layers(L: "Layer", out: list, p: Params) -> list:
     """The stencils of the layer `L` cut into several (results of _parts_job): one Layer each, its
     paint, tone, target and lost details those of the layer (its merges shown on the layer only)."""
     parts = []
-    for k, (o, (bridges, n_isl, n_short, n_struct, n_weak), paths, (drawn, _st), cut) in enumerate(out):
+    for k, (o, (bridges, n_isl, n_short, n_struct, n_weak, n_loose), paths, (drawn, _st), cut) in enumerate(out):
         parts.append(replace(L, opening=o, bridges=list(drawn) + bridges, paths=paths, islands=n_isl,
                              short_islands=n_short, struct_bridges=n_struct, weak_spots=len(n_weak),
+                             loose_pieces=n_loose,
                              weak_points=_weak_mm(n_weak, p), n_merged=0, manual_bridges=len(drawn),
                              bridge_cut=cut, split=None, parts=None, part=k + 1, part_report=None))
     return parts
@@ -4862,7 +4927,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
     place_off = (X0, Y0)
 
     def color_layer(li, ci, result, mb=manual):
-        (opening, (bridges, n_isl, n_short, n_struct, n_weak), paths, merged, n_merged,
+        (opening, (bridges, n_isl, n_short, n_struct, n_weak, n_loose), paths, merged, n_merged,
          (m_drawn, m_states), cut, *split) = result
         mb.record(li + 1, m_states)
         target, cleaned = targets[li], cleaned_all[li]
@@ -4870,6 +4935,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
         L = Layer(index=li + 1, color=colors[li], target=target, opening=opening, lost=lost,
                   bridges=list(m_drawn) + bridges, paths=paths,
                   islands=n_isl, short_islands=n_short, struct_bridges=n_struct, weak_spots=len(n_weak), weak_points=_weak_mm(n_weak, p),
+                  loose_pieces=n_loose,
                   merged=merged, n_merged=n_merged, tone=ci, manual_bridges=len(m_drawn),
                   bridge_cut=cut)
         if split:
@@ -4933,12 +4999,13 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
             m_drawn, forbid = mb.apply(opening, n_out, mine)
             pre = opening.copy() if needs_pre(mb.segments(mine)) else None
             held = hold_material(opening, p, None, forbid, m_drawn)
-            held, l_drawn = mb.late(opening, pre, n_out, mine, held)
-            bridges, n_isl, n_short, n_struct, n_weak = held
+            held, l_drawn = mb.late(opening, pre, n_out, mine, held, m_drawn)
+            bridges, n_isl, n_short, n_struct, n_weak, n_loose = held
             drawn = m_drawn + l_drawn
             return Layer(index=n_out, color=o["color"], target=o["target"], opening=opening,
                          lost=o["lost"], bridges=drawn + bridges, paths=vectorize(opening, p),
                          islands=n_isl, short_islands=n_short, struct_bridges=n_struct, weak_spots=len(n_weak), weak_points=_weak_mm(n_weak, p),
+                         loose_pieces=n_loose,
                          merged=merged, n_merged=n_merged,
                          kind="outline", group=o["g"], manual_bridges=len(drawn), bridge_cut=_bridge_cut(s, opening))
         return part, finish
@@ -5097,13 +5164,14 @@ def primer_layer(layers: list, p: Params, mb: "ManualBridges", painted: np.ndarr
         return None
     mine = mb.assign("primer", [(0, PRIMER_REF)]).get(0, [])
     job = (base, None, replace(p, merge_amount=0.0), 1.0, None, mb.segments(mine), None)
-    (opening, (bridges, n_isl, n_short, n_struct, n_weak), paths, _merged, _n,
+    (opening, (bridges, n_isl, n_short, n_struct, n_weak, n_loose), paths, _merged, _n,
      (m_drawn, m_states), cut) = run_layer_jobs([job])[0]
     mb.record(0, m_states)
     X0, Y0, W, H = img_box
     return Layer(index=0, color=hex_to_bgr(p.primer_color), target=base[Y0:Y0 + H, X0:X0 + W].copy(),
                  opening=opening, lost=np.zeros((H, W), np.uint8), bridges=list(m_drawn) + bridges, paths=paths,
                  islands=n_isl, short_islands=n_short, struct_bridges=n_struct, weak_spots=len(n_weak),
+                 loose_pieces=n_loose,
                  weak_points=_weak_mm(n_weak, p), kind="primer", manual_bridges=len(m_drawn), bridge_cut=cut)
 
 
@@ -5950,14 +6018,17 @@ def line_stencils(prep: Prepared, p: Params, entries: list, groups: dict, suppor
         pre = opening.copy() if manual and needs_pre(manual.segments(mine)) else None
         held = hold_material(opening, p, None, forbid, m_drawn)
         if manual:
-            held, l_drawn = manual.late(opening, pre, i + 1, mine, held)
+            held, l_drawn = manual.late(opening, pre, i + 1, mine, held, m_drawn)
             m_drawn = m_drawn + l_drawn
+        else:
+            held = (*held, loose_pieces(opening, p))
         cut = _bridge_cut(s, opening)
-        bridges, n_isl, n_short, n_struct, n_weak = held
+        bridges, n_isl, n_short, n_struct, n_weak, n_loose = held
         layers.append(Layer(index=i + 1, color=c, target=target, opening=opening,
                             lost=lost, bridges=m_drawn + bridges,
                             paths=vectorize(opening, p), islands=n_isl, short_islands=n_short,
                             struct_bridges=n_struct, weak_spots=len(n_weak), weak_points=_weak_mm(n_weak, p),
+                            loose_pieces=n_loose,
                             merged=merged, n_merged=n_merged, kind="outline", sources=tuple(srcs),
                             manual_bridges=len(m_drawn), bridge_cut=cut))
     return layers
@@ -6991,6 +7062,7 @@ def layer_stats(L: Layer) -> dict:
         "struct_bridges": L.struct_bridges,
         "manual_bridges": getattr(L, "manual_bridges", 0),
         "weak_spots": L.weak_spots,
+        "loose_pieces": getattr(L, "loose_pieces", 0),   # (results saved before it existed: 0)
         "cut_length_m": round(length / 1000, 2),
         "lost_pct": round(100 * float((L.lost > 0).mean()), 1),
     }

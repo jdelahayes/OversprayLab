@@ -1682,6 +1682,8 @@ try {
     [/^Fusion acceptée jusqu'à ([\d.]+) mm² modifiés \(zone visible\), sinon un pont\.$/,
       (m, a) => `Merge accepted up to ${a} mm² changed (visible area), otherwise a bridge.`],
     [/^⚠ (\d+) îlot\(s\) sans place pour (\d+) ponts$/, (m, a, b) => `⚠ ${a} island(s) without room for ${b} bridges`],
+    [/^⚠ (\d+) pièce\(s\) de matière libre\(s\), tenue\(s\) par aucun pont : elle\(s\) tombe\(nt\) à la découpe \(en rouge sur la carte du maintien\)$/,
+      (m, n) => `⚠ ${n} loose piece(s) of material, held by no bridge: they fall when cut (red on the support map)`],
     [/^⚠ (\d+) partie\(s\) de matière tombent une fois découpée\(s\) en morceaux$/, (m, n) => `⚠ ${n} part(s) of material fall once cut into pieces`],
     [/^(Couche (\d+)( \(contours\))?|Sous-couche|Pochoir (\d+\.\d+)) : (\d+) partie\(s\) de matière ne tiennent plus une fois le pochoir découpé en morceaux \(contour rouge sur la couche\) : ajoutez un pont manuel ou cochez « Un morceau de plus »\.$/,
       (m, name, k, c, st, n) => `${k ? `Layer ${k}${c ? " (outline)" : ""}` : st ? `Stencil ${st}` : "Primer"}: ${n} part(s) of material are no longer held once the stencil is cut into pieces (red outline on the layer): add a manual bridge or tick “One more piece”.`],
