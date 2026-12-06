@@ -2373,7 +2373,9 @@ def _candidates(lab, i, st, cent, dist, near, hidden, dmin, ppm, max_pts=96, wid
 # A bridge joining a piece to itself (across an eye of a face held from one side only) is only as
 # well held as its better held end: each opening is bridged for itself, and the bridges inside a
 # loose piece never hold that piece (`_held_dist`); it must land near enough a support.
-# The small holes of a wide piece (a mouth, eyes in a face) are held by their rim (`_pockets`). A piece
+# The holes of a wide piece (a mouth, eyes in a face) are held by their rim (`_pockets`): the small
+# ones, and those of any size that one single piece closes, what they hold inside being joined to it
+# by the material at two places at least (`_enclosed`: a lower lip in a mouth). A piece
 # surrounded by a wide opening (a face in the hair) needs long bridges: `bridge_max_mm`.
 # Settings: `struct_bridges` (on / off), `struct_rigid_mm` (width of the paths that hold, instead of
 # SPAN_RIGID_MM: raised, a piece narrower than it is checked even when widely joined on one side).
@@ -2626,8 +2628,80 @@ def _solid_sheet(work: np.ndarray, ppm: float, s: float, p: Params | None = None
     return mat, solid > 0, opened > 0
 
 
+def _joins(region: np.ndarray, around: np.ndarray, m8: np.ndarray) -> int:
+    """Number of separate places where the material `m8` goes on from `region` to the piece
+    `around` (the corners of a lower lip in a mouth: 2); the slivers along `region` that lead
+    nowhere are not counted."""
+    rest = (m8 > 0) & ~region
+    _n, cc = cv2.connectedComponents(rest.astype(np.uint8), connectivity=8)
+    to = np.unique(cc[around & rest])
+    touch = (cv2.dilate(region.astype(np.uint8), _K8) > 0) & np.isin(cc, to[to > 0])
+    return cv2.connectedComponents(touch.astype(np.uint8), connectivity=8)[0] - 1
+
+
+def _enclosed(mat: np.ndarray, k: np.ndarray, solid: np.ndarray | None, pieces: np.ndarray) -> np.ndarray:
+    """The holes of each piece of material at least as wide as the disk `k` (reduced copy): what
+    that piece alone closes all around, whatever its size (a mouth in a face), with what it holds
+    there (the lips, the lower lip joined to the face at the corners of the mouth only, an iris).
+    A hole is one only if every such wide piece inside it is joined to the piece around by the
+    material itself (`pieces`: the pieces of `_pieces` once the bridges are off, on the reduced
+    copy), at two places at least: a face held by bridges inside a ring of hair, or hanging from it
+    by one strip, is not held by the ring (it is a rim of the pocket, see _pockets): its outline
+    must be measured. The pieces of the solid sheet are left out (what they close is measured from
+    them anyway: the whole design inside the frame)."""
+    h, w = mat.shape
+    m8 = mat.astype(np.uint8)
+    out = np.zeros(mat.shape, bool)
+    n, cl, st, _c = cv2.connectedComponentsWithStats(cv2.erode(m8, k), connectivity=8)
+    if n < 2:
+        return out
+    rl = (cv2.dilate(cl.astype(np.float32), k).astype(np.int32) * m8)   # the wide pieces, labelled
+    # the piece (without bridges) of each wide piece: the most frequent under its core
+    sel = (cl > 0) & (pieces > 0)
+    base = int(pieces.max()) + 1
+    code, cnt = np.unique(cl[sel].astype(np.int64) * base + pieces[sel], return_counts=True)
+    piece_of = np.zeros(n, np.int64)
+    best = np.zeros(n, np.int64)
+    for c, m in zip(code, cnt):
+        i, pc = divmod(int(c), base)
+        if m > best[i]:
+            best[i], piece_of[i] = m, pc
+    r = k.shape[0] // 2 + 1
+    for i in range(1, n):
+        x, y, bw, bh = (int(v) for v in st[i, :4])
+        if bw < 3 or bh < 3 or not piece_of[i]:     # too small to close anything
+            continue
+        x0, y0, x1, y1 = max(0, x - r), max(0, y - r), min(w, x + bw + r), min(h, y + bh + r)
+        sl = (slice(y0, y1), slice(x0, x1))
+        piece = rl[sl] == i
+        if solid is not None and (piece & solid[sl]).any():
+            continue
+        # outside the piece: what joins the border of its box (4-neighbours, the dual of the
+        # piece's 8-neighbours); the other parts are closed by it
+        free = np.pad(~piece, 1, constant_values=True).astype(np.uint8)
+        nc, cc, hs, _c = cv2.connectedComponentsWithStats(free, connectivity=4)
+        if nc < 3:
+            continue
+        for hl in range(1, nc):
+            if hl == cc[0, 0] or hs[hl, cv2.CC_STAT_AREA] < 4:
+                continue
+            # the hole's box, one pixel more (the piece around), in the window `sl`
+            hx, hy, hw, hh = (int(v) for v in hs[hl, :4])
+            bx0, by0 = max(0, hx - 2), max(0, hy - 2)
+            bx1, by1 = min(x1 - x0, hx + hw), min(y1 - y0, hy + hh)
+            sub = (slice(by0, by1), slice(bx0, bx1))
+            hole = cc[by0 + 1:by1 + 1, bx0 + 1:bx1 + 1] == hl
+            inner = np.unique(cl[sl][sub][hole])
+            inner = inner[(inner > 0) & (inner != i)]   # (where two pieces meet, the dilation keeps
+                                                        # the higher label: a few of its own pixels)
+            if np.all(piece_of[inner] == piece_of[i]) and                     all(_joins(rl[sl][sub] == j, piece[sub], m8[sl][sub]) >= 2 for j in inner):
+                out[sl][sub] |= hole
+    return out
+
+
 def _pockets(mat: np.ndarray, wide: np.ndarray, size: float, near: float, work: np.ndarray | None = None,
-             ppm: float = 10.0) -> tuple:
+             ppm: float = 10.0, rigid_mm: float = SPAN_RIGID_MM, solid: np.ndarray | None = None,
+             pieces: np.ndarray | None = None) -> tuple:
     """Small holes of a wide piece (reduced copy), at most `size` px across (bounding box
     diagonal), away from the sheet edge - a mouth, nostrils or eyes in a face - with the thin
     material (narrower than SPAN_RIGID_MM) within `near` px of them (the strips between the holes
@@ -2636,7 +2710,10 @@ def _pockets(mat: np.ndarray, wide: np.ndarray, size: float, near: float, work: 
     the holes are not measured, and the thin material inside is measured from the rim (see
     _held_dist). Without this, the far edges of a large piece held all around were its holes, out
     of reach of any bridge (weak spots). A hole joined to the outside by a thin strip (an eye near
-    the outline of a face) is still one.
+    the outline of a face) is still one. A part of any size that a single piece at least
+    `rigid_mm` wide closes all around (a mouth longer than the spacing, see _enclosed: `solid`, the
+    solid sheet, and `pieces`, the labels of `_pieces` at full resolution; without them, none) is
+    one too.
     `work`: the material at full resolution (1 = material), where the holes are found: in the
     reduced copy a thin line of material may vanish and join a hole to the opening around (an
     eyebrow next to the hair). There, a hole joined to the opening around by a channel up to
@@ -2671,6 +2748,15 @@ def _pockets(mat: np.ndarray, wide: np.ndarray, size: float, near: float, work: 
         full = (small_full(op) | (cv2.dilate(small_full(cv2.erode(op, kn)), kn) & op)).astype(np.float32)
         holes = (cv2.resize(full, (w, h), interpolation=cv2.INTER_AREA) > 0) & ~mat
     closed = small(~wide)
+    # whatever their size, the holes of one single piece at least `rigid_mm` wide (a mouth longer
+    # than the spacing): its rim is a ring of that piece
+    if pieces is not None and work is not None:
+        sc = w / work.shape[1]
+        ys = np.minimum(((np.arange(h) + 0.5) / sc).astype(int), pieces.shape[0] - 1)
+        xs = np.minimum(((np.arange(w) + 0.5) / sc).astype(int), pieces.shape[1] - 1)
+        encl = _enclosed(mat, _disk(rigid_mm, ppm, sc), solid, pieces[np.ix_(ys, xs)])
+        closed |= encl
+        holes |= encl & ~mat
     if not holes.any() and not closed.any():
         return None
     k = max(1, int(round(near)))
@@ -2823,8 +2909,8 @@ def support_map(res: "Result", L: "Layer") -> np.ndarray | None:
     bwl = max(1, int(round(p.bridge_width_mm * ppm * s)))
     # a bridge across a hole of a piece does not hold the piece (as in add_struct_bridges)
     bw = max(1, int(round(p.bridge_width_mm * ppm)))
-    _plab, inner = _internal_flags(p, work, L.bridges, bw)
-    pk = _pockets(mat, wide, 2 * half, SPAN_RIGID_MM * ppm * s, work, ppm)   # holes of a wide piece: held by their rim
+    plab, inner = _internal_flags(p, work, L.bridges, bw)
+    pk = _pockets(mat, wide, 2 * half, SPAN_RIGID_MM * ppm * s, work, ppm, p.struct_rigid_mm, solid, plab)   # holes of a wide piece: held by their rim
     D, _Dm, mat = _held_dist(solid, mat, list(L.bridges), s, bwl, 1.5 * half, inner, pk)
     r = np.clip(np.where(np.isfinite(D), D / half, 1.5), 0, 1.5)
     weak = mat & ~solid
@@ -2888,7 +2974,11 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
     m8 = mat.astype(np.uint8)
     edge = mat & (cv2.erode(m8, _K8, borderType=cv2.BORDER_REPLICATE) == 0)
     measured = edge & ~solid               # edges of the material not part of the solid sheet
-    pk = _pockets(mat, wide, 2 * span, SPAN_RIGID_MM * ppm * s, work, ppm)   # small holes of a wide piece: held by their rim
+    # a bridge already cut holds as well as its better held end: one between two points of the same
+    # loose piece (an island bridge in an eye of a face held from one side only) holds nothing
+    plab, inner = _internal_flags(p, work, list(supports or ()), bw)
+    pk = _pockets(mat, wide, 2 * span, SPAN_RIGID_MM * ppm * s, work, ppm, p.struct_rigid_mm, solid,
+                  plab)                    # holes of a wide piece: held by their rim
     if pk is not None:
         measured &= ~pk[2]
     # bridges already cut: material (a thin bridge may vanish from the reduced copy) and supports
@@ -2898,9 +2988,6 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
     sup = sup > 0
     measured &= ~sup
     cap = 3 * span
-    # a bridge already cut holds as well as its better held end: one between two points of the same
-    # loose piece (an island bridge in an eye of a face held from one side only) holds nothing
-    plab, inner = _internal_flags(p, work, list(supports or ()), bw)
     mat_bare = mat.copy()                  # without any bridge (check after _prune_struct)
     # Dmain: without the pockets, for the bridges joining a piece to itself (see _held_dist)
     D, Dmain, mat = _held_dist(solid, mat, list(supports or ()), s, bwl, cap, inner, pk)
@@ -3563,8 +3650,9 @@ def _still_weak(opening: np.ndarray, bridges: list, weak: list, p: Params) -> li
     bwl = max(1, int(round(p.bridge_width_mm * ppm * s)))
     span = max(1.0, p.bridge_spacing_mm / 2 * ppm * s)
     bw = max(1, int(round(p.bridge_width_mm * ppm)))
-    _plab, inner = _internal_flags(p, (opening == 0).astype(np.uint8), list(bridges), bw)
-    pk = _pockets(mat, wide, 2 * span, SPAN_RIGID_MM * ppm * s, (opening == 0).astype(np.uint8), ppm)
+    plab, inner = _internal_flags(p, (opening == 0).astype(np.uint8), list(bridges), bw)
+    pk = _pockets(mat, wide, 2 * span, SPAN_RIGID_MM * ppm * s, (opening == 0).astype(np.uint8), ppm,
+                  p.struct_rigid_mm, solid, plab)
     D, _Dm, mat = _held_dist(solid, mat, list(bridges), s, bwl, 1.5 * span, inner, pk)
     # the measured edges (as in add_struct_bridges) within each spot, not only its centre
     edge = mat & (cv2.erode(mat.astype(np.uint8), _K8, borderType=cv2.BORDER_REPLICATE) == 0) & ~solid
