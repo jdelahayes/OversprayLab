@@ -7296,8 +7296,9 @@ function compareButtons() {
 // views (preview, comparison, original, layer); middle-button drag or Space + drag everywhere (in
 // Crop / Layout / Masks the left button edits). Double-click (except in Masks) or the "%" button =
 // fit to the view. The zoom is a CSS transform of the displayed content (support frame and overlays
-// included), kept across recomputations and between the views.
-const ZOOM = { z: 1, tx: 0, ty: 0, MAX: 16 };
+// included), kept across recomputations and between the views. Below 100 % the view is shrunk
+// around its centre (nothing to move).
+const ZOOM = { z: 1, tx: 0, ty: 0, MIN: 0.2, MAX: 16 };
 function editorView() { return SEL === null && (VIEW === "crop" || VIEW === "layout" || VIEW === "mask"); }
 function zoomable() { return editorView() ? !!IMG : !!LAST; }
 function zoomTarget() {
@@ -7306,7 +7307,8 @@ function zoomTarget() {
 }
 function clampPan() {
   const el = zoomTarget();
-  if (!el || ZOOM.z <= 1) { ZOOM.z = 1; ZOOM.tx = ZOOM.ty = 0; return; }
+  if (!el) { ZOOM.z = 1; ZOOM.tx = ZOOM.ty = 0; return; }
+  if (ZOOM.z <= 1) { ZOOM.tx = ZOOM.ty = 0; return; }
   const mx = el.offsetWidth * ZOOM.z / 2, my = el.offsetHeight * ZOOM.z / 2;
   ZOOM.tx = clamp(ZOOM.tx, -mx, mx); ZOOM.ty = clamp(ZOOM.ty, -my, my);
 }
@@ -7317,19 +7319,19 @@ function applyZoom() {
   if (!el) { st.classList.remove("zoomed"); return; }
   clampPan();
   el.style.transformOrigin = "50% 50%";
-  el.style.transform = ZOOM.z > 1 ? `translate(${ZOOM.tx}px, ${ZOOM.ty}px) scale(${ZOOM.z})` : "";
+  el.style.transform = ZOOM.z > 1 ? `translate(${ZOOM.tx}px, ${ZOOM.ty}px) scale(${ZOOM.z})` : ZOOM.z < 1 ? `scale(${ZOOM.z})` : "";
   st.classList.toggle("zoomed", ZOOM.z > 1);
   st.classList.toggle("dragpan", ZOOM.z > 1 && !editorView());
   st.style.setProperty("--zoom", ZOOM.z);
   $("zoomLevel").textContent = `${Math.round(ZOOM.z * 100)} %`;
-  $("zoomOut").disabled = ZOOM.z <= 1;
+  $("zoomOut").disabled = ZOOM.z <= ZOOM.MIN;
   $("zoomIn").disabled = ZOOM.z >= ZOOM.MAX;
 }
 // New zoom factor, keeping the point under (cx, cy) (screen coordinates) still; centre of the view by default
 function zoomTo(z, cx, cy) {
   const el = zoomTarget();
   if (!el) return;
-  z = clamp(z, 1, ZOOM.MAX);
+  z = clamp(z, ZOOM.MIN, ZOOM.MAX);
   const r = el.getBoundingClientRect();
   const ox = r.left + r.width / 2 - ZOOM.tx, oy = r.top + r.height / 2 - ZOOM.ty;   // untransformed centre
   if (cx == null) { const sr = $("stage").getBoundingClientRect(); cx = sr.left + sr.width / 2; cy = sr.top + sr.height / 2; }
