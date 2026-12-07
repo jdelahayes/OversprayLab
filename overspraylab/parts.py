@@ -108,7 +108,7 @@ def split_layer(opening: np.ndarray, p, n: int, seam_mm: float = PART_SEAM_MM,
 def _seams(opening: np.ndarray, p, width_mm: float) -> tuple[np.ndarray, list]:
     """(opening without the seam bands, seams [(x1, y1, x2, y2)] in pixels): placed like the bridges,
     `width_mm` wide, at least two per island, structural ones where the material is held from one side."""
-    q = replace(p, bridges=True, bridge_width_mm=width_mm, min_bridges=max(2, int(p.min_bridges)),
+    q = replace(p, bridges=True, island_bridges=True, bridge_width_mm=width_mm, min_bridges=max(2, int(p.min_bridges)),
                 bridge_max_mm=pl.SPAN_BRIDGE_MAX_MM, struct_bridges=True, struct_rigid_mm=pl.SPAN_RIGID_MM,
                 bridge_spacing_mm=p.bridge_spacing_mm if p.bridge_spacing_mm > 0 else PART_SPACING_MM)
     work = opening.copy()

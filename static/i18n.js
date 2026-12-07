@@ -634,7 +634,7 @@ try {
       "Round dots: the classic screen. Square dots: cover a little more before giving way to the flat area. Lines: continuous lines from one edge of the image to the other, whose width follows the tones along each line (thin in the light tones, wide in the dark ones), never flat; angle 0° = vertical lines. The strips of material between them are held by their ends only: see the structural bridges.",
     "Pas de trame d'une couleur éloignée de la zone": "No screen of a colour far from the zone's",
     "Lignes seulement où elles sont nécessaires": "Lines only where they are needed",
-    "Ponts de trame (en travers des lignes)": "Screen bridges (across the lines)", "Ligne sans pont maxi (mm)": "Longest line without a bridge (mm)",
+    "Ligne sans pont maxi (mm)": "Longest line without a bridge (mm)",
     "Décalés d'une ligne à l'autre": "Shifted from one line to the next",
     "Trame en lignes : coupe chaque ligne à intervalle régulier par un pont de matière perpendiculaire, qui relie les bandes de matière entre les lignes : le pochoir tient sans dépendre des bouts des lignes. Avec plusieurs pochoirs, les ponts d'une couche sont décalés de ceux des autres (sous le pont d'une ligne foncée, la ligne claire reste ouverte). Comme les ponts automatiques, ils sont affichés avec les ponts sur les vues des couches, retirés de la prévisualisation « Sans les ponts » et suspendus par la pause des ponts ; ils ne dépendent pas de la case des ponts automatiques.":
       "Line screen: cuts each line at regular intervals with a bridge of material across it, which links the strips of material between the lines: the stencil holds without depending on the ends of the lines. With several stencils, the bridges of a layer are shifted from those of the others (under the bridge of a dark line, the light line stays open). Like the automatic bridges, they are shown with the bridges on the layer views, left out of the “Without bridges” preview and suspended by the bridge pause; they do not depend on the automatic bridges tick box.",
@@ -874,14 +874,16 @@ try {
     "Matériau & découpe": "Material & cutting", "Mes matériaux": "My materials",
     "Mon matériau": "My material", "Ouverture mini (mm)": "Minimum opening (mm)", "Bande de matière mini (mm)": "Minimum material strip (mm)",
     "Surface mini d'une pièce (mm²)": "Minimum piece area (mm²)", "Ponts automatiques": "Automatic bridges", "Îlots": "Islands", "Ponts structurels": "Structural bridges",
-    "Ponts de trame": "Screen bridges", "Tenir la matière mal tenue": "Hold badly held material",
+    "Ponts de trame": "Screen bridges", "Ponts des îlots": "Island bridges",
+    "Ponts des îlots : attachent à la feuille chaque îlot de matière (centre d'un O, d'un A…). Décoché : les îlots restent sans pont, à tenir autrement (recollés, maintenus à la pulvérisation) ; les ponts structurels ne les tiennent pas non plus.":
+      "Island bridges: join each island of material (centre of an O, an A…) to the sheet. Unticked: the islands get no bridge and must be held some other way (glued back, held while spraying); the structural bridges do not hold them either.",
     "Attache qui tient une pièce (mm)": "Attachment that holds a piece (mm)",
     "Largeur des ponts (mm)": "Bridge width (mm)", "Ponts minimum par îlot": "Minimum bridges per island", "2 ponts au-delà de (mm²)": "2 bridges above (mm²)",
     "Espacement max entre appuis (mm)": "Max spacing between supports (mm)",
     "Le long des bords de la matière mal tenue (pièce pendue à une attache étroite, îlot, bande fine), deux appuis ne sont jamais plus éloignés que l'espacement. Une pièce plus étroite que l'attache est contrôlée même si elle est largement attachée d'un seul côté.":
       "Along the edges of badly held material (a piece hanging from a narrow attachment, an island, a thin strip), two supports are never farther apart than the spacing. A piece narrower than the attachment is checked even when widely joined on one side.",
-    "Les réglages des ponts font partie du matériau : ils sont enregistrés avec lui (section « Découpe »).":
-      "The bridge settings are part of the material: they are saved with it (“Cutting” section).",
+    "Pour les ponts automatiques et les ponts dessinés à la main (les ponts de trame ont leur propre largeur). Les réglages des ponts font partie du matériau : ils sont enregistrés avec lui (section « Découpe »).":
+      "For the automatic bridges and the bridges drawn by hand (the screen bridges have their own width). The bridge settings are part of the material: they are saved with it (“Cutting” section).",
     "Ponts structurels : en plus des ponts des îlots, tient la matière qui se soulèverait (grande pièce pendue à une attache étroite, bande fine longue, pièce attachée d'un seul côté) par des ponts placés le long de ses bords libres, au plus à l'espacement donné.":
       "Structural bridges: besides the island bridges, holds the material that would lift (a large piece hanging from a narrow attachment, a long thin strip, a piece joined on one side only) with bridges along its free edges, at most at the given spacing.",
     "Largeur d'attache qui suffit à tenir une pièce, en mm : la matière reliée au cadre par des passages au moins aussi larges est tenue et n'est pas contrôlée. 6 mm par défaut. Plus grand (jusqu'à l'espacement), une pièce plus étroite que cette largeur (bande de 15 à 20 mm, visage tenu d'un côté) reçoit des ponts sur ses bords libres même si elle est largement attachée d'un seul côté ; les grandes surfaces pleines restent tenues.":
@@ -1395,7 +1397,8 @@ try {
     "Largeur minimale d'une bande de matière entre deux ouvertures : plus fine, elle se déchirerait.": "Minimum width of a material strip between two openings: thinner, it would tear.",
     "Surface minimale d'une ouverture ou d'un morceau de matière, en mm².": "Minimum area of an opening or a piece of material, in mm².",
     "Ponts automatiques : ceux qui attachent les îlots de matière (centre d'un O…) à la feuille, et les ponts structurels. Décoché : seuls les ponts dessinés à la main et les ponts de trame sont coupés.": "Automatic bridges: those that attach the islands of material (centre of an O…) to the sheet, and the structural bridges. Unticked: only the bridges drawn by hand and the screen bridges are cut.",
-    "Largeur des ponts, en mm.": "Bridge width, in mm.",
+    "Largeur des ponts, en mm : ponts automatiques (îlots et structurels) et ponts dessinés à la main. Les ponts de trame ont leur propre largeur.":
+      "Bridge width, in mm: automatic bridges (islands and structural) and bridges drawn by hand. The screen bridges have their own width.",
     "Couleur de la matière sur les vues des couches (aperçu seulement : la découpe ne change pas). Enregistrée avec le matériau.":
       "Colour of the material on the layer views (preview only: the cut does not change). Saved with the material.",
     "Couleur dans la vue des couches": "Colour on the layer views",
@@ -1642,7 +1645,7 @@ try {
     [/^(.+) · (\d+) coins · (.+)$/, (m, a, n, s) => `${tr(a)} · ${n} corners · ${tr(s)}`],
     [/^(.+) · croix par morceau$/, (m, a) => `${tr(a)} · crosses per piece`],
     [/^tol\. ([\d.]+) mm$/, (m, t) => `tol. ${t} mm`],
-    [/^([\d.]+) mm · structurels ([\d.]+) mm$/, (m, w, sp) => `${w} mm · structural ${sp} mm`],
+    [/^([\d.]+) mm( · sans ponts d'îlots)?(?: · structurels ([\d.]+) mm)?$/, (m, w, ni, sp) => `${w} mm${ni ? " · no island bridges" : ""}${sp ? ` · structural ${sp} mm` : ""}`],
     [/^trait seul : (.+)$/, (m, s) => "lines only: " + s.split(" · ").map(w => ({ "détails": "details", "silhouette": "silhouette", "coloriage": "colouring book", "aucun trait": "no line" })[w] || w).join(" · ")],
     [/^activé · (.+) · sens\. (\d+)( · silhouette)?$/, (m, z, s, sil) => `enabled · ${tr(z)} · sens. ${s}${sil || ""}`],
     [/^contraste (\d+)$/, (m, n) => `contrast ${n}`], [/^gamma ([\d.]+)$/, (m, n) => `gamma ${n}`],

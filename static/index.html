@@ -866,6 +866,7 @@
   /* sub-sections of a section: a title, then its settings behind a vertical bar (.ogroup) */
   .subhead, .phead.sub label { display: block; font-weight: 600; margin: 10px 0 2px; }
   .phead.sub { margin-top: 6px; }
+  .ogroup > .subhead:first-child { margin-top: 2px; }   /* sub-section opening a group (automatic bridges) */
   .phead.sub label { margin: 0; }
   .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 10px; align-items: center; }
   .pair label.row { grid-template-columns: 1fr auto; }
@@ -1828,13 +1829,13 @@
 
   <fieldset>
     <legend>Ponts</legend>
-    <div class="ogroup">
-      <div class="check"><input type="checkbox" id="bridges" checked><label for="bridges">Ponts automatiques</label></div>
-      <label class="row">Largeur des ponts (mm) <input type="number" id="bridge_width_mm" step="0.1" min="0.3" max="10"></label>
-      <p class="hint">Les réglages des ponts font partie du matériau : ils sont enregistrés avec lui (section « Découpe »).</p>
-    </div>
-    <div class="subhead">Îlots</div>
-    <div class="ogroup">
+    <label class="row">Largeur des ponts (mm) <input type="number" id="bridge_width_mm" step="0.1" min="0.3" max="10"></label>
+    <p class="hint">Pour les ponts automatiques et les ponts dessinés à la main (les ponts de trame ont leur propre largeur). Les réglages des ponts font partie du matériau : ils sont enregistrés avec lui (section « Découpe »).</p>
+    <!-- automatic bridges: islands and structural bridges, shown only when they are on -->
+    <div class="check ohead"><input type="checkbox" id="bridges" checked><label for="bridges">Ponts automatiques</label></div>
+    <div class="ogroup" id="autoBridgeGroup">
+    <div class="check ohead"><input type="checkbox" id="island_bridges" checked><label for="island_bridges">Ponts des îlots</label></div>
+    <div class="ogroup" id="islandBox">
       <label class="row">Ponts minimum par îlot
         <select id="min_bridges" style="width:84px">
           <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
@@ -1842,29 +1843,24 @@
       <label class="row">2 ponts au-delà de (mm²) <input type="number" id="double_bridge_area_mm2" step="50" min="0" max="100000"></label>
       <p class="hint">Les ponts d'un même îlot sont répartis tout autour. Plus de ponts = îlots mieux tenus (papier, grands îlots), mais plus de traces à retoucher.</p>
     </div>
-    <div class="subhead">Ponts structurels</div>
-    <div class="ogroup">
-      <div class="check"><input type="checkbox" id="struct_bridges" checked><label for="struct_bridges">Tenir la matière mal tenue</label></div>
-      <div id="structBox">
-        <label class="row">Espacement max entre appuis (mm) <input type="number" id="bridge_spacing_mm" step="5" min="0" max="2000" value="80"></label>
-        <label class="row">Pont structurel le plus long (mm) <input type="number" id="bridge_max_mm" step="5" min="1" max="300" value="15"></label>
-        <label class="row">Attache qui tient une pièce (mm) <input type="number" id="struct_rigid_mm" step="1" min="1" max="200" value="6"></label>
-      </div>
+    <div class="check ohead"><input type="checkbox" id="struct_bridges" checked><label for="struct_bridges">Ponts structurels</label></div>
+    <div class="ogroup" id="structBox">
+      <label class="row">Espacement max entre appuis (mm) <input type="number" id="bridge_spacing_mm" step="5" min="0" max="2000" value="80"></label>
+      <label class="row">Pont structurel le plus long (mm) <input type="number" id="bridge_max_mm" step="5" min="1" max="300" value="15"></label>
+      <label class="row">Attache qui tient une pièce (mm) <input type="number" id="struct_rigid_mm" step="1" min="1" max="200" value="6"></label>
       <p class="hint">Le long des bords de la matière mal tenue (pièce pendue à une attache étroite, îlot, bande fine), deux appuis ne sont jamais plus éloignés que l'espacement. Une pièce plus étroite que l'attache est contrôlée même si elle est largement attachée d'un seul côté.</p>
+    </div>
     </div>
     <!-- screen bridges: halftone style in lines only (htInfo) -->
     <div id="htBridgeGroup" hidden>
-    <div class="subhead">Ponts de trame</div>
-    <div class="ogroup">
-      <div class="check"><input type="checkbox" id="halftone_bridges"><label for="halftone_bridges">Ponts de trame (en travers des lignes)</label></div>
-      <div id="htBridgeBox">
-        <div class="pair">
-          <label class="row">Largeur (mm) <input type="number" id="halftone_bridge_w_mm" value="1.5" min="0.3" max="20" step="0.1"></label>
-          <label class="row">Ligne sans pont maxi (mm) <input type="number" id="halftone_bridge_max_mm" value="40" min="3" max="1000" step="5"></label>
-        </div>
-        <div class="check"><input type="checkbox" id="halftone_bridge_stagger" checked><label for="halftone_bridge_stagger">Décalés d'une ligne à l'autre</label></div>
-        <div class="check" id="htUnderBrBox"><input type="checkbox" id="halftone_under_bridges"><label for="halftone_under_bridges">Ligne claire sous les ponts des lignes foncées</label></div>
+    <div class="check ohead"><input type="checkbox" id="halftone_bridges"><label for="halftone_bridges">Ponts de trame</label></div>
+    <div class="ogroup" id="htBridgeBox">
+      <div class="pair">
+        <label class="row">Largeur (mm) <input type="number" id="halftone_bridge_w_mm" value="1.5" min="0.3" max="20" step="0.1"></label>
+        <label class="row">Ligne sans pont maxi (mm) <input type="number" id="halftone_bridge_max_mm" value="40" min="3" max="1000" step="5"></label>
       </div>
+      <div class="check"><input type="checkbox" id="halftone_bridge_stagger" checked><label for="halftone_bridge_stagger">Décalés d'une ligne à l'autre</label></div>
+      <div class="check" id="htUnderBrBox"><input type="checkbox" id="halftone_under_bridges"><label for="halftone_under_bridges">Ligne claire sous les ponts des lignes foncées</label></div>
     </div>
     </div>
   </fieldset>
@@ -2142,7 +2138,7 @@ function selStencil() {
 // Every stencil of the last computation (a layer cut into several: its stencils)
 const allStencils = () => LAST ? LAST.layers.flatMap(L => L.parts && L.parts.length ? L.parts : [L]) : [];
 
-const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "struct_bridges", "bridge_spacing_mm", "bridge_max_mm", "struct_rigid_mm", "sheet_color"];
+const MAT_FIELDS = ["min_opening_mm", "min_strip_mm", "bridge_width_mm", "min_area_mm2", "double_bridge_area_mm2", "min_bridges", "bridges", "island_bridges", "struct_bridges", "bridge_spacing_mm", "bridge_max_mm", "struct_rigid_mm", "sheet_color"];
 const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_mm", "primer", "primer_color", "primer_inset_mm", "primer_lines",
   "image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "margin_mm", "sheet_mode", "sheet_border_mm", "reg_dims", "machine_max_mm", "machine_max_len_mm", "mat_w_mm", "mat_h_mm", "mat_orient",
   "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_whole_sheet", "split_align_x", "split_align_y", "split_guides", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
@@ -3573,6 +3569,7 @@ function applyMaterial(k) {
   MAT_FIELDS.forEach(f => { const e = $(f); if (m[f] === undefined) return; if (e.type === "checkbox") e.checked = !!m[f]; else e.value = m[f]; });
   // material saved before the structural bridges checkbox: a spacing of 0 turned them off
   if (m.struct_bridges === undefined && m.bridge_spacing_mm !== undefined) $("struct_bridges").checked = +m.bridge_spacing_mm > 0;
+  if (m.island_bridges === undefined) $("island_bridges").checked = true;   // material saved before the checkbox
   syncStruct();
   syncPpmAuto();
   cutInfo();
@@ -3623,7 +3620,7 @@ const SECTION_SUMMARY = {
       mat ? mat.text : ""].filter(Boolean).join(" · ");
   },
   "Ponts": () => !val("bridges") ? "désactivés" : `${val("bridge_width_mm")} mm` +
-    (val("struct_bridges") && val("bridge_spacing_mm") > 0 ? ` · structurels ${val("bridge_spacing_mm")} mm` : ""),
+    (val("island_bridges") ? "" : " · sans ponts d'îlots") + (val("struct_bridges") && val("bridge_spacing_mm") > 0 ? ` · structurels ${val("bridge_spacing_mm")} mm` : ""),
   "Vectorisation & aperçu": () => `tol. ${val("tolerance_mm")} mm`,
 };
 function setupAccordion() {
@@ -3850,9 +3847,10 @@ const TIPS = {
   min_strip_mm: "Largeur minimale d'une bande de matière entre deux ouvertures : plus fine, elle se déchirerait.",
   min_area_mm2: "Surface minimale d'une ouverture ou d'un morceau de matière, en mm².",
   bridges: "Ponts automatiques : ceux qui attachent les îlots de matière (centre d'un O…) à la feuille, et les ponts structurels. Décoché : seuls les ponts dessinés à la main et les ponts de trame sont coupés.",
+  island_bridges: "Ponts des îlots : attachent à la feuille chaque îlot de matière (centre d'un O, d'un A…). Décoché : les îlots restent sans pont, à tenir autrement (recollés, maintenus à la pulvérisation) ; les ponts structurels ne les tiennent pas non plus.",
   struct_bridges: "Ponts structurels : en plus des ponts des îlots, tient la matière qui se soulèverait (grande pièce pendue à une attache étroite, bande fine longue, pièce attachée d'un seul côté) par des ponts placés le long de ses bords libres, au plus à l'espacement donné.",
   struct_rigid_mm: "Largeur d'attache qui suffit à tenir une pièce, en mm : la matière reliée au cadre par des passages au moins aussi larges est tenue et n'est pas contrôlée. 6 mm par défaut. Plus grand (jusqu'à l'espacement), une pièce plus étroite que cette largeur (bande de 15 à 20 mm, visage tenu d'un côté) reçoit des ponts sur ses bords libres même si elle est largement attachée d'un seul côté ; les grandes surfaces pleines restent tenues.",
-  bridge_width_mm: "Largeur des ponts, en mm.",
+  bridge_width_mm: "Largeur des ponts, en mm : ponts automatiques (îlots et structurels) et ponts dessinés à la main. Les ponts de trame ont leur propre largeur.",
   sheet_color: "Couleur de la matière sur les vues des couches (aperçu seulement : la découpe ne change pas). Enregistrée avec le matériau.",
   merge_amount: "Au lieu d'un pont, ferme un chenal étroit (l'îlot se soude au reste de la feuille) ou supprime un petit îlot (il est peint), si la zone modifiée reste petite. 0 = toujours des ponts. Une zone repeinte ensuite par une couche plus foncée ne compte pas ; la modification compte moins si les deux teintes sont proches.",
   merge_channel_mm: "Seuls les passages d'ouverture plus étroits que cette largeur peuvent être fermés (au-delà, c'est une vraie zone peinte).",
@@ -4453,6 +4451,7 @@ async function init() {
   };
   $("bridge_spacing_mm").addEventListener("change", clampSpacing);
   $("struct_bridges").addEventListener("change", syncStruct);
+  $("island_bridges").addEventListener("change", syncStruct);
   $("bridge_width_mm").addEventListener("change", clampSpacing);
 
   // Saved presets: Save / Save as… / Rename… / Delete bars
@@ -4528,7 +4527,7 @@ async function init() {
     // pausing keeps the result shown (it has its bridges): the next change computes without them
     if (!BR_PAUSE && LAST && LAST.bridges_paused) schedule();
   });
-  $("bridges").addEventListener("change", syncBridgePause);
+  $("bridges").addEventListener("change", () => { syncBridgePause(); syncStruct(); });
   pauseClicks($("spPause"), () => {
     if (!SP_PAUSE) return status("Double-cliquer pour mettre les morceaux en pause");
     if (LAST && LAST.split_paused) computeOnce("split");
@@ -6431,6 +6430,8 @@ function autoDetail(detail) {
 // structural bridges: their settings only when they are on
 function syncStruct() {
   $("structBox").hidden = !val("struct_bridges");
+  $("islandBox").hidden = !val("island_bridges");
+  $("autoBridgeGroup").hidden = !val("bridges");     // islands and structural bridges: automatic bridges only
 }
 function syncDetailMode() {
   const expert = val("detail_mode") === "expert";

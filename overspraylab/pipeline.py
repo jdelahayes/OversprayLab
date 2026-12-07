@@ -274,7 +274,8 @@ class Params:
     min_area_mm2: float = 2.5
     double_bridge_area_mm2: float = 400.0
     min_bridges: int = 1           # minimum number of bridges per island (1 to 4)
-    bridges: bool = True
+    bridges: bool = True           # automatic bridges: island and structural bridges
+    island_bridges: bool = True    # off: the islands are left loose on purpose (see hold_material)
     # Structural bridges (0 = off): largest spacing between two supports along the material, in mm
     # (a part held from one side only, or a long thin strip); see add_struct_bridges
     bridge_spacing_mm: float = 0.0
@@ -3376,10 +3377,27 @@ def hold_material(opening: np.ndarray, p: Params, hidden: np.ndarray | None = No
     [(x, y, radius)] in pixels)."""
     if not p.bridges:
         return [], 0, 0, 0, []
-    bridges, n_isl, n_short = add_bridges(opening, p, hidden, forbid)
-    sb, weak = add_struct_bridges(opening, p, hidden, forbid, list(supports or []) + bridges)
+    if p.island_bridges:
+        bridges, n_isl, n_short = add_bridges(opening, p, hidden, forbid)
+        work = opening
+    else:
+        # island bridges off: the islands stay loose on purpose. The structural bridges are searched
+        # as if they were openings (none tries to hold them), then cut into the real opening.
+        bridges, n_short = [], 0
+        material = (opening == 0).astype(np.uint8)
+        n, lab, st, _ = cv2.connectedComponentsWithStats(material, connectivity=4)
+        main = _frame_label(lab, st)
+        isl = (lab > 0) & (lab != main)
+        n_isl = max(0, n - 1 - (1 if main else 0))
+        work = opening.copy()
+        work[isl] = 255
+    before = work.copy() if work is not opening else None
+    sb, weak = add_struct_bridges(work, p, hidden, forbid, list(supports or []) + bridges)
+    if before is not None:
+        cut = work != before
+        opening[cut] = work[cut]
     if weak:      # a weak spot a structural bridge placed afterwards now holds: as the support map
-        weak = _still_weak(opening, list(supports or []) + bridges + sb, weak, p)
+        weak = _still_weak(work, list(supports or []) + bridges + sb, weak, p)
     return bridges + sb, n_isl, n_short, len(sb), weak
 
 
@@ -3625,9 +3643,9 @@ def loose_pieces(opening: np.ndarray, p: Params) -> int:
     """Pieces of material (at least LOOSE_MIN_MM2) joined to the frame by nothing in the final
     opening: they fall once cut. Whatever left them (an automatic bridge removed by hand with
     "keep the other bridges", an island with no allowed place for a bridge): a last check of the
-    stencil. 0 when the automatic bridges are off (or paused): the islands are then loose on
-    purpose."""
-    if not p.bridges:
+    stencil. 0 when the automatic or the island bridges are off (or paused): the islands are then
+    loose on purpose."""
+    if not p.bridges or not p.island_bridges:
         return 0
     n, lab, st, _ = cv2.connectedComponentsWithStats((opening == 0).astype(np.uint8), connectivity=4)
     if n <= 2:
