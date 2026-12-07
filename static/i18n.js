@@ -37,7 +37,7 @@ try {
     "Décoché : seuls restent les états (tient sur le tapis, sujet peint…).": "Unticked: only the states remain (fits on the mat, painted subject…).",
     "Afficher les infobulles au survol": "Show the tooltips on hover",
     "Au chargement d'une image, l'ajuster au mieux dans le pochoir": "When an image is loaded, fit it best in the stencil",
-    "Même effet que l'icône « Ajuster au pochoir » (section « Position de l'image »). Ne s'applique pas à l'ouverture d'un projet.": "Same effect as the “Fit to stencil” icon (“Image position” section). Not applied when opening a project.",
+    "Même effet que l'icône « Ajuster au pochoir » (section « Taille de l'image »). Ne s'applique pas à l'ouverture d'un projet.": "Same effect as the “Fit to stencil” icon (“Image size” section). Not applied when opening a project.",
     "Au chargement d'une image, la taille et la position sont choisies pour que l'image soit la plus grande possible dans le pochoir (support, feuille ou tapis selon la mise en page).": "When an image is loaded, its size and position are chosen so that it is as large as possible in the stencil (support, sheet or mat depending on the layout).",
     "Calcul auto. Activé : chaque modification relance le calcul. Désactivé : le calcul ne se fait qu'à la demande (bouton « Recalculer », ou Ctrl + Entrée).": "Auto compute. On: every change recomputes. Off: compute only on demand (“Recompute” button, or Ctrl + Enter).",
     "À jour ✓": "Up to date ✓",
@@ -488,8 +488,11 @@ try {
     "● modifié": "● modified", "Les valeurs ont été modifiées depuis le dernier enregistrement": "Values changed since the last save",
     "Renommer le matériau ★ sélectionné": "Rename the selected ★ material", "Supprimer le matériau ★ sélectionné": "Delete the selected ★ material",
     "Nom du matériau": "Material name", "Nom (ex. Mylar 0,125 Cameo 4)": "Name (e.g. Mylar 0.125 Cameo 4)",
-    // Image position
-    "Position de l'image": "Image position", "Alignement": "Alignment", "Ajuster l'image": "Fit the image", "Remplir le support": "Fill the support",
+    // Image size
+    "Taille de l'image": "Image size",
+    // tinted bands of the "Sheet" button (legend above the view)
+    "Bordure autour du motif": "Border around the design", "Marge autour du support": "Margin around the support",
+    "Marge autour de l'image ajustée": "Margin around the fitted image", "Alignement": "Alignment", "Ajuster l'image": "Fit the image", "Remplir le support": "Fill the support",
     "Ajuster au support : image entière dans le support, en gardant libre la marge autour de l'image ajustée": "Fit to support: whole image inside the support, keeping free the margin around the fitted image",
     "Remplir le support : l'image couvre tout le support (bords rognés)": "Fill the support: the image covers the whole support (edges cropped)",
     "Ajuster au pochoir : agrandit ou réduit l'image au maximum que permet le pochoir : support (feuille autour du support) ou tapis de découpe (feuille ajustée au motif), bordure comprise. Choisit au besoin l'orientation du tapis qui donne la plus grande image.": "Fit to stencil: enlarges or shrinks the image to the maximum the stencil allows: the support (sheet around the support) or the cutting mat (sheet fitted to the design), border included. Picks the mat orientation giving the largest image if needed.", "Recadrage": "Crop", "Libre": "Free", "Proportions du support": "Support proportions",
@@ -1742,6 +1745,8 @@ try {
     [/^Feuille de matière (.+?)( — le pochoir dépasse !)?$/, (m, n, o) => `Material sheet ${decEN(n)}${o ? " — the stencil overflows!" : ""}`],
     [/^(Pochoir \d+ × \d+ mm : .+?) Feuille entière : choisissez un format de feuille de matière\.$/,
       (m, a) => `${trAny(a) || a} Whole sheet: choose a material sheet format.`],
+    [/^Pochoir \((\d+) × (\d+) mm\)$/, (m, a, b) => `Stencil (${a} × ${b} mm)`],
+    [/^Support \(([\d,]+) × ([\d,]+) mm\)$/, (m, a, b) => `Support (${decEN(a)} × ${decEN(b)} mm)`],
     [/^Pochoir (\d+) × (\d+) mm : (.+?)(\. La feuille est plus grande que le tapis : recoupez-la\.)?$/,
       (m, a, b, r, t) => `Stencil ${a} × ${b} mm: ${trAny(r) || r}${t ? ". The sheet is larger than the mat: trim it." : ""}`],
     [/^tient avec la feuille en (portrait|paysage)$/, (m, o) => `fits with the sheet in ${o === "portrait" ? "portrait" : "landscape"}`],

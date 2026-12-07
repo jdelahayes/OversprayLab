@@ -678,6 +678,23 @@
   .sframe .sf-item { position: absolute; }
   .sheetover { position: absolute; background: rgba(229,57,53,.55); box-shadow: inset 0 0 0 1px #e53935;
                pointer-events: none; z-index: 4; }   /* part of the sheet laid inside the support that falls off it */
+  /* "Sheet" button, whole design: border of material around the design (or margin around the support)
+     and margin around the fitted image, as tinted bands (legend above the view: #sheetLegend) */
+  :root { --band-sheet: rgba(39,179,106,.38); --band-margin: rgba(240,180,40,.42); }
+  .band { position: absolute; pointer-events: none; z-index: 2; }
+  .band.sheet { background: var(--band-sheet); }
+  .band.margin { background: var(--band-margin); }
+  .sheetlegend { margin: 0 0 6px; }
+  .sheetlegend[hidden] { display: none; }
+  /* size of the stencil sheet, on its green dashes */
+  .sframe .sf-sheet span, .lay .sheetol span { position: absolute; left: 50%; transform: translateX(-50%); bottom: 100%;
+                                                margin-bottom: 2px; font-size: 10px;
+                                                color: #5fe0a0; background: rgba(0,0,0,.6); padding: 0 4px; border-radius: 3px;
+                                                white-space: nowrap; }
+  /* size of the support, above its top edge (left) */
+  .sframe .sf-edge span, .lay .supsize span { position: absolute; left: 0; bottom: 100%; margin-bottom: 2px; font-size: 10px;
+                                              color: #eee; background: rgba(0,0,0,.6); padding: 0 4px; border-radius: 3px; white-space: nowrap; }
+  .lay .supsize { position: absolute; width: 0; height: 0; pointer-events: none; z-index: 2; }
   .sframe .cropwrap img, .sframe .maskwrap img { width: 100%; height: 100%; max-width: none; max-height: none; }
   .mat { position: absolute; border-radius: 3px; pointer-events: none; background-color: rgba(120,180,200,.16); }
   .matedge { position: absolute; border: 1.5px solid rgba(90,170,195,.95); border-radius: 3px; pointer-events: none; z-index: 1; }
@@ -870,7 +887,7 @@
       <option value="fr">Français</option>
     </select></label>
   <div class="check"><input type="checkbox" id="auto_fit" checked><label for="auto_fit">Au chargement d'une image, l'ajuster au mieux dans le pochoir</label></div>
-  <p class="hint">Même effet que l'icône « Ajuster au pochoir » (section « Position de l'image »). Ne s'applique pas à l'ouverture d'un projet.</p>
+  <p class="hint">Même effet que l'icône « Ajuster au pochoir » (section « Taille de l'image »). Ne s'applique pas à l'ouverture d'un projet.</p>
   <div class="check"><input type="checkbox" id="show_hints" checked><label for="show_hints">Afficher les indications sous les réglages</label></div>
   <p class="hint">Décoché : seuls restent les états (tient sur le tapis, sujet peint…).</p>
   <div class="check"><input type="checkbox" id="show_tips" checked><label for="show_tips">Afficher les infobulles au survol</label></div>
@@ -1108,7 +1125,7 @@
   </fieldset>
 
   <fieldset>
-    <legend>Position de l'image</legend>
+    <legend>Taille de l'image</legend>
     <div class="subhead">Cadrage</div>
     <div class="ogroup">
       <label class="full">Recadrage</label>
@@ -1141,6 +1158,7 @@
       <div class="check"><input type="checkbox" id="keep_ratio" checked><label for="keep_ratio">Conserver les proportions</label></div>
       <input type="hidden" id="image_height_factor" value="1">
       <label class="row">Marge autour de l'image ajustée (mm) <input type="number" id="inner_margin_mm" value="10" min="0" max="200" step="1"></label>
+      <div id="rowBorder" hidden><label class="row">Bordure autour du motif (mm) <input type="number" id="sheet_border_mm" value="20" min="3" max="200" step="1"></label></div>
     </div>
     <div class="subhead">Alignement</div>
     <div class="ogroup">
@@ -1782,7 +1800,6 @@
       </select>
       <p class="hint" id="sheetHint"></p>
       <div id="rowMargin"><label class="row">Marge autour du support (mm) <input type="number" id="margin_mm" value="15" min="0" max="80" step="1"></label></div>
-      <div id="rowBorder" hidden><label class="row">Bordure autour du motif (mm) <input type="number" id="sheet_border_mm" value="20" min="3" max="200" step="1"></label></div>
       <div id="rowDims" hidden>
         <label class="full"><input type="checkbox" id="reg_dims" checked> Cotes à la règle pour tracer les croix sur le support</label>
       </div>
@@ -2040,6 +2057,7 @@
       <span class="hint" id="mInfo"></span>
     </div>
   </div>
+  <div class="legend sheetlegend" id="sheetLegend" hidden></div>
   <div class="stage" id="stage"><div class="empty">Aucune image chargée.</div></div>
   <!-- Info dock: snapshots, warnings, dimensions and ruler placement as tabs of one foldable box.
        A pane's `hidden` = nothing to show (its tab is hidden too); the active pane is the shown one. -->
@@ -2230,6 +2248,7 @@ function syncSheetMode() {
   $("sheetHint").textContent = inside
     ? "Feuille posée sur le support : tracez au crayon les croix aux cotes indiquées, puis alignez chaque couche dessus."
     : "Le pochoir déborde du support ; calage sur les angles du support (équerres) ou croix dans la marge.";
+  syncSheetLegend();
 }
 function syncMat() {
   syncStock(); syncSplit();
@@ -2695,7 +2714,7 @@ function supportFrame(st, tight = false, area = null) {
   fr.className = "sframe";
   Object.assign(fr.style, { width: w.W + "px", height: w.H + "px" });
   const box = (x, y, bw, bh) => `left:${w.px(x)}px;top:${w.py(y)}px;width:${bw * k}px;height:${bh * k}px`;
-  fr.innerHTML = `<div class="sf-sheet" title="Feuille du pochoir" style="${box(sr.x0, sr.y0, sr.x1 - sr.x0, sr.y1 - sr.y0)}"></div>
+  fr.innerHTML = `<div class="sf-sheet" title="Feuille du pochoir" style="${box(sr.x0, sr.y0, sr.x1 - sr.x0, sr.y1 - sr.y0)}"><span></span></div>
     ${$("show_support").checked ? `<div class="sf-sup" style="${box(0, 0, L.SW, L.SH)};background:${val("support_color")}"></div>` : ""}`;
   const mat = showMatAll() && cutMat();
   if (mat) {   // mat: grid under the support, outline and name above everything
@@ -2709,9 +2728,10 @@ function supportFrame(st, tight = false, area = null) {
   w.refresh = () => {
     const L = layoutCalc(), sr = sheetRectMM(L);
     sheetEl.style.cssText = box(sr.x0, sr.y0, sr.x1 - sr.x0, sr.y1 - sr.y0);
+    sheetEl.firstElementChild.textContent = sheetSizeLabel(sr);
     if (matEl) Object.assign(matEl.style, { left: w.px(sr.x0) + "px", top: w.py(sr.y0) + "px" });
     if (!live) return;
-    let html = sheetOverHTML(sr, L, box);
+    let html = sheetBandsHTML(sr, L, box) + sheetOverHTML(sr, L, box);
     if (mat) {
       const over = (sr.x1 - sr.x0 > mat.w + 1e-6 || sr.y1 - sr.y0 > mat.h + 1e-6) && !inPieces(piecePlan(sr.x1 - sr.x0, sr.y1 - sr.y0));
       html += `<div class="matedge${over ? " over" : ""}" title="${mat.label}" style="${box(sr.x0, sr.y0, mat.w, mat.h)};z-index:5">` +
@@ -2737,7 +2757,7 @@ function supportFrame(st, tight = false, area = null) {
   // the support is only drawn when "Support" is on (the mat alone may request the frame)
   w.edge = () => {
     fr.insertAdjacentHTML("beforeend", ($("show_support").checked
-      ? `<div class="sf-edge" title="Bord du support" style="${box(0, 0, L.SW, L.SH)}"></div>` : "") + `<div class="sflive"></div>`);
+      ? `<div class="sf-edge" title="Bord du support" style="${box(0, 0, L.SW, L.SH)}"><span>${supportSizeLabel(L)}</span></div>` : "") + `<div class="sflive"></div>`);
     live = fr.querySelector(".sflive");
     w.refresh();
   };
@@ -2755,6 +2775,46 @@ function sheetOverHTML(sr, L, box) {
   if (left) strips.push([sr.x0, y0, -sr.x0, y1 - y0]);
   if (right) strips.push([L.SW, y0, sr.x1 - L.SW, y1 - y0]);
   return strips.map(r => `<div class="sheetover" style="${box(...r)}"></div>`).join("");
+}
+// "Sheet" button, whole design (no layer selected): the bands of the sheet settings, tinted.
+// sheet: between the stencil sheet and what it surrounds (visible design, or the support when the sheet is
+// around it); margin: margin around the fitted image, inside the support edge.
+function sheetBands(sr = sheetRectMM(), L = layoutCalc()) {
+  if (!$("show_stock").checked || SEL !== null || !IMG) return [];
+  const inner = sheetInside()
+    ? { x0: Math.max(0, L.x), y0: Math.max(0, L.y), x1: Math.min(L.SW, L.x + L.w), y1: Math.min(L.SH, L.y + L.h) }
+    : { x0: 0, y0: 0, x1: L.SW, y1: L.SH };
+  const bands = [];
+  if (inner.x0 - sr.x0 > 0.05) bands.push({ cls: "sheet", outer: sr, inner,
+    label: sheetInside() ? "Bordure autour du motif" : "Marge autour du support" });
+  if (L.im > 0.05) bands.push({ cls: "margin", outer: { x0: 0, y0: 0, x1: L.SW, y1: L.SH },
+    inner: { x0: L.im, y0: L.im, x1: Math.max(L.im, L.SW - L.im), y1: Math.max(L.im, L.SH - L.im) },
+    label: "Marge autour de l'image ajustée" });
+  return bands;
+}
+// a band = four strips (the side ones between the top and bottom ones)
+function sheetBandsHTML(sr, L, box) {
+  return sheetBands(sr, L).map(({ cls, outer: o, inner: i }) => [
+    [o.x0, o.y0, o.x1 - o.x0, i.y0 - o.y0], [o.x0, i.y1, o.x1 - o.x0, o.y1 - i.y1],
+    [o.x0, i.y0, i.x0 - o.x0, i.y1 - i.y0], [i.x1, i.y0, o.x1 - i.x1, i.y1 - i.y0]
+  ].filter(r => r[2] > 0 && r[3] > 0).map(r => `<div class="band ${cls}" style="${box(...r)}"></div>`).join("")).join("");
+}
+// legend of the bands, above the view (frame of the support shown: editors, or a computed view)
+function syncSheetLegend() {
+  const framed = VIEW === "crop" || VIEW === "layout" || VIEW === "mask" || !!LAST;
+  const bands = framed ? sheetBands() : [];
+  const el = $("sheetLegend"), key = bands.map(b => b.cls + b.label).join("|");
+  el.hidden = !bands.length;
+  if (el.dataset.key === key) return;            // unchanged: not rewritten (nor translated again)
+  el.dataset.key = key;
+  el.innerHTML = bands.map(b => `<span><i style="background:var(--band-${b.cls})"></i>${b.label}</span>`).join("");
+}
+// size of the stencil sheet, written on its green dashes
+function sheetSizeLabel(sr) { return `Pochoir (${Math.round(sr.x1 - sr.x0)} × ${Math.round(sr.y1 - sr.y0)} mm)`; }
+// size of the support, written above its top edge (to 0.1 mm: US formats)
+function supportSizeLabel(L) {
+  const f = v => String(Math.round(v * 10) / 10).replace(".", ",");
+  return `Support (${f(L.SW)} × ${f(L.SH)} mm)`;
 }
 // Material sheet outline (laid in the stencil sheet's corner, turned when the stencil fits only that
 // way), dashed orange when the stencil overflows; in pieces, one sheet per piece (piecesHTML)
@@ -3113,7 +3173,7 @@ function layoutEditor(st) {
   if ($("show_stock").checked)
     mattop += stockEdgeHTML(sr, (x, y, bw, bh) => `left:${ox + x * k}px;top:${oy + y * k}px;width:${bw * k}px;height:${bh * k}px`);
   // stencil sheet (above the support when laid inside it) + dimensioned crosses of the last computation
-  mattop += `<div class="sheetol" title="Feuille du pochoir" style="left:${ox + sr.x0 * k}px;top:${oy + sr.y0 * k}px;width:${(sr.x1 - sr.x0) * k}px;height:${(sr.y1 - sr.y0) * k}px"></div><div class="sheetovers"></div>`;
+  mattop += `<div class="sheetol" title="Feuille du pochoir" style="left:${ox + sr.x0 * k}px;top:${oy + sr.y0 * k}px;width:${(sr.x1 - sr.x0) * k}px;height:${(sr.y1 - sr.y0) * k}px"><span></span></div><div class="sheetovers"></div>`;
   st.innerHTML = `<div class="lay" id="lay" style="width:${totW * k}px;height:${totH * k}px">${sheet}
       <div class="pic ghost"></div>
       <div class="sup${$("show_support").checked ? "" : " off"}" style="left:${ox}px;top:${oy}px;width:${L0.SW * k}px;height:${L0.SH * k}px${$("show_support").checked ? `;background:${val("support_color")}` : ""}">
@@ -3121,6 +3181,7 @@ function layoutEditor(st) {
         <div class="inner" style="left:${L0.im * k}px;top:${L0.im * k}px;right:${L0.im * k}px;bottom:${L0.im * k}px"></div>
       </div>
       ${mattop}
+      ${$("show_support").checked ? `<div class="supsize" style="left:${ox}px;top:${oy}px"><span>${supportSizeLabel(L0)}</span></div>` : ""}
       <div class="lframe">${["nw", "n", "ne", "e", "se", "s", "sw", "w"].map(h => `<span class="h ${h}" data-h="${h}" title="Redimensionner (Maj = proportions libres)"></span>`).join("")}</div>
       <div class="dim" style="left:${ox}px;top:${oy + L0.SH * k + 4}px"></div>
     </div>`;
@@ -3141,8 +3202,9 @@ function layoutEditor(st) {
     Object.assign(frame.style, { left: ox + L.x * k + "px", top: oy + L.y * k + "px", width: L.w * k + "px", height: L.h * k + "px" });
     const sr = sheetRectMM(L);                       // the sheet follows the image while it is dragged
     sheetol.style.cssText = mmBox(sr.x0, sr.y0, sr.x1 - sr.x0, sr.y1 - sr.y0);
+    sheetol.firstElementChild.textContent = sheetSizeLabel(sr);
     const reg = regLayout(L);
-    overs.innerHTML = sheetOverHTML(sr, L, mmBox) + piecesHTML(sr, mmBox) + frameRegSVG(x => ox + x * k, y => oy + y * k, k, totW * k, totH * k) +
+    overs.innerHTML = sheetBandsHTML(sr, L, mmBox) + sheetOverHTML(sr, L, mmBox) + piecesHTML(sr, mmBox) + frameRegSVG(x => ox + x * k, y => oy + y * k, k, totW * k, totH * k) +
       (sheetInside() && val("reg_dims") ? reg.pts.map(r => {
         const out = !(r.x >= 0 && r.x <= L.SW && r.y >= 0 && r.y <= L.SH);
         return `<div class="regmark${out ? " off" : ""}${r.bad ? " bad" : ""}" style="left:${ox + r.x * k}px;top:${oy + r.y * k}px" title="Croix ${r.coin}">` +
@@ -3521,7 +3583,7 @@ function applyMaterial(k) {
 const SECTION_SUMMARY = {
   "Projet": () => PROJECT_NAME,
   "Support à peindre": () => `${val("support_w_mm")} × ${val("support_h_mm")} mm${val("primer") ? " · sous-couche" : ""}`,
-  "Position de l'image": () => IMG ? `${$("img_width_mm").value} × ${$("img_height_mm").value} mm` : "",
+  "Taille de l'image": () => IMG ? `${$("img_width_mm").value} × ${$("img_height_mm").value} mm` : "",
   "Prétraitement": () => {
     const a = [];
     if (val("pre_invert")) a.push("négatif");
@@ -7365,6 +7427,7 @@ function renderToolbar() {
   $("optNoBridges").setAttribute("aria-pressed", String($("preview_nobridges").checked));
   document.body.classList.toggle("no-reg", !$("show_reg").checked);
   document.body.classList.toggle("no-stock", !$("show_stock").checked);
+  syncSheetLegend();
   document.body.classList.toggle("no-seams", !$("show_seams").checked);
   if (!LAST) return;
   // forget layers that no longer exist
