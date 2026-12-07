@@ -710,12 +710,16 @@ def compute(sess, data):
     # on the views and written into the exports from the result, nor the spray when the stencils are
     # not searched against the render: pl.render_shapes)
     render_free = () if pl.render_shapes(p) else ("spray_mm",)
-    geom = ({f.name: getattr(p, f.name) for f in fields(p)
+    # (the effects: only the active ones count, fxmod.canonical)
+    geom = ({f.name: fxmod.canonical(p.layer_effects) if f.name == "layer_effects" else getattr(p, f.name)
+             for f in fields(p)
              if f.name not in ("layer_colors", "primer_color", "px_per_mm_auto", *pl.OUTPUT_KEYS, *pl.CUT_KEYS,
                                *render_free)},
             (sess["prep"], sess.get("mask"), sess.get("silmask"), sess.get("fg"),
              *[m for _, m in sorted((sess.get("zmasks") or {}).items())]))
     old = sess.get("geom")
+    if old is not None and "layer_effects" in old[0]:   # session restored from an older dump: raw text
+        old = ({**old[0], "layer_effects": fxmod.canonical(old[0]["layer_effects"])}, old[1])
     same_masks = (old is not None and len(old[1]) == len(geom[1]) and all(a is b for a, b in zip(old[1], geom[1])))
     prev = sess.get("result")
     recolored = (prev is not None and same_masks and pl.colors_only(p) and old[0] == geom[0])

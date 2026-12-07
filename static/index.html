@@ -1605,7 +1605,7 @@
 
   <fieldset>
     <legend>Effets des couches</legend>
-    <div class="check"><input type="checkbox" id="fxAll" checked><label for="fxAll">Appliquer les effets</label></div>
+    <div class="check"><input type="checkbox" id="fxAll"><label for="fxAll">Appliquer les effets</label></div>
     <div class="fxopts">
       <div class="check" title="Empilement exclusif : ce qu'un effet ajoute à une couche (gonflement, ombre, halo peint…) est retiré des couches plus foncées, qui sinon le recouvriraient. Décoché : les couches plus foncées gardent leurs zones et l'ajout n'est découpé que là où elles ne peignent pas. Le Recouvrement n'est pas concerné (il passe dessous exprès)."><input type="checkbox" id="fxSync" checked><label for="fxSync">Les ajouts d'un effet passent devant les couches plus foncées</label></div>
       <label class="row sel" for="fxFreed" title="Empilement exclusif : ce que deviennent les zones qu'un effet retire d'une couche (entre les points d'une trame, à l'intérieur d'un contour seul…). Couche qui entoure la zone : chaque zone de la couche prend la teinte qu'on trouve le plus le long de son bord (ou reste nue si c'est le support).">Zones retirées par un effet
@@ -3907,8 +3907,9 @@ const escH = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;"
 function fxState() {
   let s = null;
   try { s = JSON.parse($("layer_effects").value || "null"); } catch (e) { s = null; }
-  if (!s || typeof s !== "object") s = {};
-  if (typeof s.on !== "boolean") s.on = true;
+  // no effects stored: "Apply the effects" off (a stored text without the key: on, as effects.parse)
+  if (typeof s?.on !== "boolean" && s && typeof s === "object") s.on = true;
+  if (!s || typeof s !== "object") s = { on: false };
   if (typeof s.sync !== "boolean") s.sync = true;
   if (!["support", "nearest", "lighter"].includes(s.freed)) s.freed = "support";
   if (!s.layers || typeof s.layers !== "object") s.layers = {};
@@ -3920,10 +3921,21 @@ function fxState() {
   }
   return s;
 }
-function fxLayerOf(s, n) { return s.layers[n] || (s.layers[n] = { on: true, fx: [] }); }
+// a layer's effects are off by default (no effect, nothing to apply)
+function fxLayerOf(s, n) { return s.layers[n] || (s.layers[n] = { on: false, fx: [] }); }
+// layer receiving an effect (added, moved, copied): its first effect switches it on, and the very
+// first effect of all switches on "Apply the effects" (otherwise the effect added would do nothing)
+function fxReceive(s, n) {
+  const L = fxLayerOf(s, n);
+  if (!L.fx.length) {
+    if (!Object.values(s.layers).some(o => o.fx.length)) s.on = true;
+    L.on = true;
+  }
+  return L;
+}
 function fxSave(s, compute = true) {
-  for (const [k, L] of Object.entries(s.layers)) if (!L.fx.length && L.on) delete s.layers[k];
-  const custom = !s.on || s.sync === false || s.freed !== "support";      // options kept even without effects
+  for (const [k, L] of Object.entries(s.layers)) if (!L.fx.length && !L.on) delete s.layers[k];
+  const custom = s.on || s.sync === false || s.freed !== "support";      // options kept even without effects
   $("layer_effects").value = (Object.keys(s.layers).length || custom) ? JSON.stringify(s) : "";
   renderFx(true); updateSummaries();
   if (compute) schedule();
@@ -3996,7 +4008,7 @@ function renderFx(force) {
   const addOpts = cats.map(c => `<optgroup label="${escH(c)}">` + Object.entries(FXCAT).filter(([, d]) => (d.category || "") === c)
     .map(([k, d]) => `<option value="${k}" title="${escH(d.tip)}">${escH(d.label)}</option>`).join("") + "</optgroup>").join("");
   box.innerHTML = layers.map(Ly => {
-    const L = s.layers[Ly.n] || { on: true, fx: [] };
+    const L = s.layers[Ly.n] || { on: false, fx: [] };
     const others = layers.filter(o => o.n !== Ly.n && !o.orphan);
     const items = L.fx.map(f => {
       const d = FXCAT[f.type], open = FXOPEN.has(f.id);
@@ -4047,7 +4059,7 @@ function setupFx() {
       const type = t.value; if (!type) return;
       const f = { id: fxId(), type, on: true, p: {} };
       FXCAT[type].params.forEach(q => f.p[q.key] = q.default);
-      fxLayerOf(s, ly.dataset.l).fx.push(f); FXOPEN.add(f.id);
+      fxReceive(s, ly.dataset.l).fx.push(f); FXOPEN.add(f.id);
       return fxSave(s);
     }
     if (t.classList.contains("fxcopy")) {
@@ -4139,8 +4151,8 @@ function setupFx() {
     const s = fxState(), hit = fxFind(s, id); if (!hit) return;
     const copy = e.ctrlKey || e.metaKey;
     const f = copy ? { ...hit.f, id: fxId(), p: { ...hit.f.p } } : hit.f;
+    const dest = fxReceive(s, d.ly.dataset.l);      // before the move: the effect still counts where it was
     if (!copy) hit.L.fx.splice(hit.i, 1);
-    const dest = fxLayerOf(s, d.ly.dataset.l);
     let j = dest.fx.length;
     if (d.it) { const k = dest.fx.findIndex(x => x.id === d.it.dataset.id); if (k >= 0) j = k + (d.after ? 1 : 0); }
     dest.fx.splice(j, 0, f);

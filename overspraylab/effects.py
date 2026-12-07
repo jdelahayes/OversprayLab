@@ -425,6 +425,18 @@ def parse(txt: str) -> dict[int, list[tuple[str, dict]]]:
     return out
 
 
+def canonical(txt: str) -> str:
+    """What the stencils depend on in a `layer_effects` text: the active effects and, when there is
+    one, the options. Two texts with the same canonical form give the same result (a layer or the
+    whole switched on or off without any effect, an effect switched off, the options without
+    effects...): `compute` (app.py) then reuses the previous result. A canonical form is returned as
+    is (the session dumps of older versions hold the raw text, the newer ones this form)."""
+    if txt.startswith("["):
+        return txt
+    fx = parse(txt)
+    return json.dumps([sorted(fx.items()), options(txt)], sort_keys=True) if fx else ""
+
+
 # --------------------------------------------------------------------------
 # Context shared by the effects of one computation
 # --------------------------------------------------------------------------
