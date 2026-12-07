@@ -90,7 +90,8 @@
   .paldd > button .palprev i { width: 8px; }
   .layercol h2 { font-size: 14px; margin: 0; }
   .layercol .legend { margin: 6px 0 10px; gap: 6px 12px; }
-  aside { background: var(--panel); border-right: 1px solid var(--line); padding: 12px 14px 40px;
+  /* settings panel: 13 px (labels, sub-section titles, fields); section titles 14 px (.acc) */
+  aside { font-size: 13px; background: var(--panel); border-right: 1px solid var(--line); padding: 12px 14px 40px;
           overflow-y: auto; overflow-x: hidden; max-height: calc(100vh - 49px); min-width: 0; }
   /* side panels: thin scroll bar in the accent colour, fuller under the mouse (Chrome / Edge: the
      ::-webkit-scrollbar rules; others: scrollbar-width / -color, which would disable them in Chrome) */
@@ -146,6 +147,9 @@
   /* in a .check row: centred on the capitals of the first line of its label (a label may wrap; the
      middle of the line box is ~1.3 px above them) */
   .check > input[type=checkbox]:not(.tog) { margin-top: calc((1.45em - 15px) / 2 + .09em); }
+  /* settings panel (13 px): measured in Chrome, the rounding of the text does not scale with the size */
+  aside input[type=checkbox]:not(.tog) { vertical-align: -3px; }
+  aside .check > input[type=checkbox]:not(.tog) { margin-top: 2.7px; }
   input[type=range]:disabled { opacity: .4; cursor: default; }
   input[type=number], select { width: 100%; padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px;
           background: var(--soft); color: var(--ink); font: inherit; }
@@ -658,7 +662,8 @@
   aside fieldset.collapsed { padding-bottom: 0; }
   aside fieldset.collapsed > :not(legend) { display: none !important; }
   .acc { width: 100%; display: flex; align-items: center; gap: 6px; background: var(--panel); border: none;
-         padding: 4px 6px; font-weight: 600; font-size: 13px; text-align: left; color: var(--ink); border-radius: 6px; }
+         padding: 4px 6px; font-weight: 600; font-size: 14px; text-align: left; color: var(--ink); border-radius: 6px; }
+  /* section titles (14 px) above the sub-section titles and the settings (13 px, bold / regular) */
   .acc:hover { background: var(--soft); }
   .acc .chev { display: inline-block; width: 12px; color: var(--muted); transition: transform .15s; }
   .acc[aria-expanded="true"] .chev { transform: rotate(90deg); }
@@ -834,6 +839,7 @@
   .fxlayer.drop { outline: 2px dashed var(--accent); outline-offset: 1px; }
   .fxlayer.off .fxitems, .fxlayer.orphan .fxitems { opacity: .5; }
   .fxlh { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .fxlh input.fxlon { margin-right: 2px; }     /* 8 px to its layer name, as every switch to its label */
   .fxlh b { flex: 1; font-weight: 600; min-width: 0; }
   .fxsw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); flex: none; }
   .fxlh select { width: auto; max-width: 110px; padding: 2px 4px; font-size: 12px; }
@@ -1222,9 +1228,9 @@
 
   <fieldset>
     <legend>Prétraitement</legend>
-    <label class="full"><input type="checkbox" id="pre_invert"> Négatif (tons et couleurs inversés)</label>
+    <div class="check"><input type="checkbox" id="pre_invert"><label for="pre_invert">Négatif (tons et couleurs inversés)</label></div>
     <div style="display:flex; align-items:center; gap:8px; margin:6px 0 2px">
-      <label class="full" style="margin:0"><input type="checkbox" id="pre_auto_levels"> Niveaux automatiques</label>
+      <div class="check" style="margin:0"><input type="checkbox" id="pre_auto_levels"><label for="pre_auto_levels">Niveaux automatiques</label></div>
       <button type="button" id="preReset" class="vt-small" title="Aucun prétraitement">Réinitialiser</button>
     </div>
     <p class="hint">Étire les tons du plus sombre au plus clair.</p>
@@ -1258,12 +1264,12 @@
     <label class="row">Netteté <span class="v" id="pre_sharpen_v"></span>
       <input type="range" id="pre_sharpen" min="0" max="100" step="5" value="0"></label>
     <p class="hint">Surtout utile au pochoir de contours (détails clés) ; au-delà d'un réglage léger, elle crée du bruit.</p>
-    <label class="full"><input type="checkbox" id="pre_remove_bg"> Supprimer le fond (il reste support nu)</label>
+    <div class="check"><input type="checkbox" id="pre_remove_bg"><label for="pre_remove_bg">Supprimer le fond (il reste support nu)</label></div>
     <div style="margin:2px 0 0">
       <button type="button" id="paintSubject" class="vt-small">Peindre le sujet…</button>
     </div>
     <p class="hint keep" id="subjInfoSide" style="margin-bottom:6px">Aucun sujet peint.</p>
-    <label class="full"><input type="checkbox" id="manual_thresholds"> Seuils manuels entre les teintes</label>
+    <div class="check"><input type="checkbox" id="manual_thresholds"><label for="manual_thresholds">Seuils manuels entre les teintes</label></div>
     <div class="histo"><canvas id="histo" width="300" height="112" aria-label="Histogramme de luminance et seuils entre les teintes"></canvas></div>
     <div style="display:flex; gap:6px; margin:4px 0">
       <button type="button" id="thrAuto" class="vt-small" title="Revenir aux seuils calculés automatiquement">Seuils automatiques</button>
@@ -1830,7 +1836,7 @@
       <p class="hint" id="sheetHint"></p>
       <div id="rowMargin"><label class="row">Marge autour du support (mm) <input type="number" id="margin_mm" value="15" min="0" max="80" step="1"></label></div>
       <div id="rowDims" hidden>
-        <label class="full"><input type="checkbox" id="reg_dims" checked> Cotes à la règle pour tracer les croix sur le support</label>
+        <div class="check"><input type="checkbox" id="reg_dims" checked><label for="reg_dims">Cotes à la règle pour tracer les croix sur le support</label></div>
       </div>
       <div class="check"><input type="checkbox" id="sheet_outline"><label for="sheet_outline">Découper le contour de la feuille</label></div>
     </div>
