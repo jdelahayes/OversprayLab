@@ -132,6 +132,16 @@
   label.row span.v { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; }
   label.full { display: block; margin: 6px 0 2px; }
   input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+  /* a slider row: label, slider, value on one line (the label wraps if long) */
+  label.row:has(> input[type=range]), .slrow { display: grid; grid-template-columns: minmax(0, 1fr) 34% 32px;
+         align-items: center; gap: 6px; margin: 6px 0; }
+  label.row > input[type=range], .slctl > input[type=range] { grid-column: auto; order: 1; min-width: 0; margin: 0; }
+  label.row:has(> input[type=range]) > span.v, .slrow > span.v { order: 2; min-width: 0; text-align: right;
+         color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .slrow { grid-template-columns: minmax(0, 1fr) 50% 32px; }     /* room for the "Auto" button before the slider */
+  .slctl { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .slctl > input[type=range] { flex: 1; }
+  .slctl > .vt-opt { flex: none; padding: 1px 6px; font-size: 11px; }
   input[type=radio] { accent-color: var(--accent); }   /* chosen: orange, as the pressed buttons */
   /* checkboxes drawn as small rounded switches: grey track, orange when on (as the pressed buttons);
      no display set here, so that [hidden] still hides them (.tog: shown as their label, a button) */
@@ -1373,10 +1383,11 @@
       <p class="hint">Aplats : couches pleines, sans îlots d'une teinte voisine qui s'entremêlent (style affiche).</p>
       <div class="row" style="margin:6px 0 0">Zone d'aplat forcé</div>
       <div class="zonebar" id="flatTolFor" role="group" aria-label="Zone d'aplat forcé" title="Masque d'aplat dont la tolérance est réglée : Générale ou la couche où l'aplat est forcé (chaque masque garde sa tolérance ; sans réglage propre, une couche prend la tolérance générale)"></div>
-      <label class="row" for="flat_tolerance">Tolérance de la zone sélectionnée <span class="v" id="flat_tolerance_v"></span></label>
-      <div style="display:flex; gap:6px; align-items:center; margin:-2px 0 6px">
+      <div class="slrow"><label for="flat_tolerance">Tolérance de la zone sélectionnée</label>
+        <div class="slctl">
         <button type="button" id="flatTolAuto" class="vt-opt" aria-pressed="true" title="Tolérance générale : enfoncé, cet aplat suit la tolérance de l'aplat Générale (curseur grisé). Relâché (clic), il garde sa propre tolérance, réglée au curseur ; recliquer le ramène à la tolérance générale">Auto</button>
-        <input type="range" id="flat_tolerance" min="0" max="100" step="5" value="50" aria-label="Tolérance de la zone sélectionnée" style="flex:1; min-width:0"></div>
+        <input type="range" id="flat_tolerance" min="0" max="100" step="5" value="50" aria-label="Tolérance de la zone sélectionnée"></div>
+        <span class="v" id="flat_tolerance_v"></span></div>
       <input type="hidden" id="flat_tolerances" value="">
       <div class="check" title="Pièces de cet aplat forcé gardées dès la surface mini d'une pièce (matériau), sans le supplément ajouté quand le niveau de détail est bas : les petites zones peintes restent dans la couche au lieu d'être absorbées par les couches voisines"><input type="checkbox" id="flatExempt"><label for="flatExempt">Garder les petites zones (sans le supplément du niveau de détail)</label></div>
       <input type="hidden" id="flat_exempt" value="">
@@ -1904,11 +1915,12 @@
     <div class="check"><input type="checkbox" id="smooth_curves" checked><label for="smooth_curves">Courbes lisses (Bézier)</label></div>
     <label class="row">Flou de pulvérisation (mm) <span class="v" id="spray_mm_v"></span>
       <input type="range" id="spray_mm" min="0" max="3" step="0.1" value="0.4"></label>
-    <label class="row" for="px_per_mm">Résolution de calcul (px/mm) <span class="v" id="px_per_mm_v"></span></label>
-    <div style="display:flex; gap:6px; align-items:center; margin:-2px 0 6px">
+    <div class="slrow"><label for="px_per_mm">Résolution de calcul (px/mm)</label>
+      <div class="slctl">
       <button type="button" id="ppmAuto" class="vt-opt" aria-pressed="true" title="Résolution automatique : enfoncé, la résolution suit les limites du matériau (au moins 6 px sur la plus petite des deux largeurs minimales, ouverture ou bande de matière ; entre 6 et 12 px/mm). Relâché (clic ou curseur bougé), elle reste celle du curseur">Auto</button>
       <input type="checkbox" id="px_per_mm_auto" hidden checked>
-      <input type="range" id="px_per_mm" min="3" max="12" step="1" value="6" aria-label="Résolution de calcul (px/mm)" style="flex:1; min-width:0"></div>
+      <input type="range" id="px_per_mm" min="3" max="12" step="1" value="6" aria-label="Résolution de calcul (px/mm)"></div>
+      <span class="v" id="px_per_mm_v"></span></div>
     <p class="hint">Plus haut = plus précis mais plus lent.</p>
   </fieldset>
 
