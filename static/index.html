@@ -58,10 +58,12 @@
          min-height: calc(100vh - 49px); position: relative; }
   /* Column resize handles (drag; double-click = default width) */
   .colgrip { position: absolute; top: 0; bottom: 0; width: 8px; z-index: 20; cursor: col-resize; touch-action: none; }
-  .colgrip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .15s; }
+  .colgrip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: transparent; transition: background .15s; }
   .colgrip:hover::after, .colgrip.drag::after { background: var(--accent); }
-  .colgrip.left { left: calc(var(--col-left, 330px) - 4px); }
-  .colgrip.right { right: calc(var(--col-right, 290px) - 4px); }
+  /* each grip lies entirely on the side away from the scroll bar next to the edge (the settings
+     panel's at its right edge, the view's left of the stencil column): both stay easy to catch */
+  .colgrip.left { left: var(--col-left, 330px); }
+  .colgrip.right { right: calc(var(--col-right, 290px) - 8px); }
   body.col-resizing { cursor: col-resize; user-select: none; }
   /* Side panels folded (Tab key or button above the view): the view takes the whole width */
   main.nopanels { grid-template-columns: minmax(0, 1fr) !important; }
@@ -90,6 +92,17 @@
   .layercol .legend { margin: 6px 0 10px; gap: 6px 12px; }
   aside { background: var(--panel); border-right: 1px solid var(--line); padding: 12px 14px 40px;
           overflow-y: auto; overflow-x: hidden; max-height: calc(100vh - 49px); min-width: 0; }
+  /* side panels: thin scroll bar in the accent colour, fuller under the mouse (Chrome / Edge: the
+     ::-webkit-scrollbar rules; others: scrollbar-width / -color, which would disable them in Chrome) */
+  aside::-webkit-scrollbar, .layercol::-webkit-scrollbar { width: 6px; }
+  aside::-webkit-scrollbar-track, .layercol::-webkit-scrollbar-track { background: transparent; }
+  aside::-webkit-scrollbar-thumb, .layercol::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 3px; }
+  aside::-webkit-scrollbar-thumb:hover, .layercol::-webkit-scrollbar-thumb:hover,
+  aside::-webkit-scrollbar-thumb:active, .layercol::-webkit-scrollbar-thumb:active { background: var(--accent); }
+  @supports not selector(::-webkit-scrollbar) {
+    aside, .layercol { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--accent) 45%, transparent) transparent; }
+  }
   /* column of the view: the info dock always at the bottom (pushed down by the spacer when the view is
      short, kept at the bottom edge while the column scrolls) */
   section.view { padding: 14px 18px; overflow-y: auto; max-height: calc(100vh - 49px); display: flex; flex-direction: column; }
@@ -3681,12 +3694,15 @@ function setupColumns() {
       e.preventDefault();
       try { g.setPointerCapture(e.pointerId); } catch (err) { /* pointer cannot be captured */ }
       g.classList.add("drag"); document.body.classList.add("col-resizing");
-      const main = document.querySelector("main").getBoundingClientRect();
-      g.onpointermove = ev => setColWidth(side, side === "left" ? ev.clientX - main.left : main.right - ev.clientX, false);
+      const mainEl = document.querySelector("main"), main = mainEl.getBoundingClientRect();
+      const at = ev => side === "left" ? ev.clientX - main.left : main.right - ev.clientX;
+      // the grip lies beside the edge, not on it: the edge keeps its distance to the pointer (no jump)
+      const off = (parseFloat(getComputedStyle(mainEl).getPropertyValue(`--col-${side}`)) || COLS[side].def) - at(e);
+      g.onpointermove = ev => setColWidth(side, at(ev) + off, false);
       g.onpointerup = g.onpointercancel = ev => {
         g.onpointermove = g.onpointerup = g.onpointercancel = null;
         g.classList.remove("drag"); document.body.classList.remove("col-resizing");
-        setColWidth(side, side === "left" ? ev.clientX - main.left : main.right - ev.clientX);
+        setColWidth(side, at(ev) + off);
         window.dispatchEvent(new Event("resize"));            // the centre image re-fits
       };
     };
