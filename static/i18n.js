@@ -736,7 +736,7 @@ try {
     "Couleur du trait des contours (automatique) — cliquer pour changer": "Outline line colour (automatic) — click to change",
     "Couleur du trait des contours (choisie) — cliquer pour changer": "Outline line colour (chosen) — click to change",
     "Réduire les cotes de calage": "Fold the registration dimensions", "Afficher les cotes de calage": "Show the registration dimensions",
-    "Repères de calage (croix, équerres ou trous) et encoches du numéro de couche, dans toutes les vues": "Registration marks (crosses, L-brackets or holes) and layer-number notches, in every view",
+    "Repères de calage (croix, triangles, équerres ou trous) et encoches du numéro de couche, dans toutes les vues (dans les vues de plusieurs couches, celles de la dernière)": "Registration marks (crosses, triangles, L-brackets or holes) and layer-number notches, in every view (in views of several layers, those of the last one)",
     "tient sur la feuille ✓": "fits on the sheet ✓", "dépasse de la feuille ✗": "overflows the sheet ✗",
     "Renommer le format ★ sélectionné": "Rename the selected ★ format", "Supprimer le format ★ sélectionné": "Delete the selected ★ format",
     "Nom du format de feuille": "Sheet format name", "Nom (ex. Rhodoïd 50 × 65)": "Name (e.g. Acetate 50 × 65)",

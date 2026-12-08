@@ -1947,7 +1947,7 @@
           title="Contour de la feuille du pochoir (pointillés verts) et feuille de matière (posée dans le même coin) dans toutes les vues, à la même échelle ; en morceaux, la feuille de chaque morceau et les noms des morceaux">Feuille</button>
         <input type="checkbox" id="show_support" checked hidden>
         <button type="button" class="vt-opt" id="optReg" aria-pressed="true"
-          title="Repères de calage (croix, équerres ou trous) et encoches du numéro de couche, dans toutes les vues">Repères</button>
+          title="Repères de calage (croix, triangles, équerres ou trous) et encoches du numéro de couche, dans toutes les vues (dans les vues de plusieurs couches, celles de la dernière)">Repères</button>
         <button type="button" class="vt-opt" id="optSeams" aria-pressed="true" hidden
           title="Jointures des morceaux et bords des morceaux le long des jointures, sur les vues des couches (les feuilles de matière ont le bouton Feuille) ; en prévisualisation, les jointures de toutes les couches affichées, chacune dans la couleur de sa couche">Jointures</button>
         <input type="checkbox" id="show_stock" hidden>
@@ -2648,9 +2648,10 @@ function regLayout(L = layoutCalc()) {
   const iw = Math.max(4, Math.min(SWp - ix, pyRound((vx1 - vx0) * ppm))), ih = Math.max(4, Math.min(SHp - iy, pyRound((vy1 - vy0) * ppm)));
   const vis = { x0: ix / ppm, y0: iy / ppm, x1: (ix + iw) / ppm, y1: (iy + ih) / ppm };
   const names = piecesAlone() ? [] : ["haut-gauche", "haut-droite", "bas-gauche", "bas-droite"].slice(0, +val("reg_corners"));
-  let shape = val("reg_shape"), pts;
+  let shape = val("reg_shape"), pts, sheet;      // sheet: its left / top edge, width and free band (notches)
   if (!sheetInside()) {
     const sw = SWp / ppm, sh = SHp / ppm;
+    sheet = { x0: -m, y0: -m, w: sw + 2 * m, band: m };
     if (shape === "equerre" && names.length && m < t + 1) shape = "croix";
     const inMargin = m >= a + 2;
     pts = names.map(coin => {
@@ -2668,6 +2669,7 @@ function regLayout(L = layoutCalc()) {
     const W = Math.max(pyRound((x1 - x0) * ppm), X0 + iw + 1) / ppm, H = Math.max(pyRound((y1 - y0) * ppm), Y0 + ih + 1) / ppm;
     const band = Math.max(0, Math.min(X0 / ppm, Y0 / ppm, W - X0 / ppm - iw / ppm, H - Y0 / ppm - ih / ppm));
     const off = band >= a + 2 ? band / 2 : a / 2 + 1, tight = band < a + 2;
+    sheet = { x0, y0, w: W, band };
     const over = { haut: -sr.y0 > 0.5, bas: sr.y1 - L.SH > 0.5, gauche: -sr.x0 > 0.5, droite: sr.x1 - L.SW > 0.5 };   // as sheetOverHTML
     pts = names.map(coin => {
       const [v, h] = coin.split("-"), sx = h === "gauche" ? 1 : -1, sy = v === "haut" ? 1 : -1;
@@ -2676,11 +2678,33 @@ function regLayout(L = layoutCalc()) {
       return { coin, x, y, sx, sy, bad: over[v] || over[h] || tight || outside };
     });
   }
-  return { shape, pts, a, t };
+  if (piecesAlone()) sheet.band = 0;               // piece by piece: no notch either
+  return { shape, pts, a, t, sheet };
 }
-// Shapes of these marks (as pipeline.registration_shapes, without the layer notches)
-function regShapes({ shape, pts, a, t }) {
-  return pts.map(({ x, y, sx, sy, bad }) => {
+// Layer-number notches shown with the marks when several layers are shown together (preview,
+// layout): those of the last stencil, i.e. every notch the series uses. Same placement as
+// pipeline.registration_shapes: highest layer number, then for a layer cut into several stencils an
+// empty slot and one notch per stencil.
+function lastNotches(sheet) {
+  if (!sheet || !val("layer_notches") || sheet.band < 5) return [];
+  let n = +val("n_layers") || 0, part = 0;         // before a computation: the layers asked for
+  if (LAST && LAST.layers.length) {
+    const top = LAST.layers.reduce((a, L) => L.index > a.index ? L : a);
+    n = top.index; part = top.parts && top.parts.length ? top.parts.length : 0;
+  }
+  if (n < 1) return [];
+  const s = Math.min(2, sheet.band / 6), gap = s * 0.8;
+  const slots = Array(n).fill(true).concat(part ? [false].concat(Array(part).fill(true)) : []);
+  const xs = sheet.x0 + sheet.w / 2 - (slots.length * s + (slots.length - 1) * gap) / 2, cy = sheet.y0 + sheet.band / 2;
+  return slots.flatMap((on, k) => {
+    if (!on) return [];
+    const x = xs + k * (s + gap);
+    return [{ type: "poly", pts: [[x, cy - s / 2], [x + s, cy - s / 2], [x + s, cy + s / 2], [x, cy + s / 2]] }];
+  });
+}
+// Shapes of these marks (as pipeline.registration_shapes), with the notches of the last stencil
+function regShapes({ shape, pts, a, t, sheet }) {
+  return lastNotches(sheet).concat(pts.map(({ x, y, sx, sy, bad }) => {
     if (shape === "rond") return { type: "circle", cx: x, cy: y, r: a / 2, bad };
     if (shape === "triangle") {                     // equilateral, point up, centred as the cross
       const hh = a * Math.sqrt(3) / 4;
@@ -2691,7 +2715,7 @@ function regShapes({ shape, pts, a, t }) {
       ? [[-t, -t], [a, -t], [a, 0], [0, 0], [0, a], [-t, a]].map(([u, v]) => [x + sx * u, y + sy * v])
       : [[-w, -h], [w, -h], [w, -w], [h, -w], [h, w], [w, w], [w, h], [-w, h], [-w, w], [-h, w], [-h, -w], [-w, -w]].map(([u, v]) => [x + u, y + v]);
     return { type: "poly", pts: P, bad };
-  });
+  }));
 }
 // Marks of the current layout in a support frame (px = mm -> px of the frame)
 function frameRegSVG(px, py, k, W, H) {
