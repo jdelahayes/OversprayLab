@@ -1203,8 +1203,8 @@
       <label class="row">Hauteur de l'image (mm) <input type="number" id="img_height_mm" min="5" max="5000" step="1"></label>
       <div class="check"><input type="checkbox" id="keep_ratio" checked><label for="keep_ratio">Conserver les proportions</label></div>
       <input type="hidden" id="image_height_factor" value="1">
-      <label class="row">Marge autour de l'image ajustée (mm) <input type="number" id="inner_margin_mm" value="10" min="0" max="200" step="1"></label>
-      <div id="rowBorder" hidden><label class="row">Bordure autour du motif (mm) <input type="number" id="sheet_border_mm" value="20" min="3" max="200" step="1"></label></div>
+      <label class="row">Marge du support (mm) <input type="number" id="inner_margin_mm" value="10" min="0" max="200" step="1"></label>
+      <div id="rowBorder" hidden><label class="row">Marge de l'image (mm) <input type="number" id="sheet_border_mm" value="20" min="3" max="200" step="1"></label></div>
     </div>
     <div class="subhead">Alignement</div>
     <div class="ogroup">
@@ -2827,10 +2827,10 @@ function sheetBands(sr = sheetRectMM(), L = layoutCalc()) {
     : { x0: 0, y0: 0, x1: L.SW, y1: L.SH };
   const bands = [];
   if (inner.x0 - sr.x0 > 0.05) bands.push({ cls: "sheet", outer: sr, inner,
-    label: sheetInside() ? "Bordure autour du motif" : "Marge autour du support" });
+    label: sheetInside() ? "Marge de l'image" : "Marge autour du support" });
   if (L.im > 0.05) bands.push({ cls: "margin", outer: { x0: 0, y0: 0, x1: L.SW, y1: L.SH },
     inner: { x0: L.im, y0: L.im, x1: Math.max(L.im, L.SW - L.im), y1: Math.max(L.im, L.SH - L.im) },
-    label: "Marge autour de l'image ajustée" });
+    label: "Marge du support" });
   return bands;
 }
 // a band = four strips (the side ones between the top and bottom ones)

@@ -491,8 +491,8 @@ try {
     // Image size
     "Taille de l'image": "Image size",
     // tinted bands of the "Sheet" button (legend above the view)
-    "Bordure autour du motif": "Border around the design", "Marge autour du support": "Margin around the support",
-    "Marge autour de l'image ajustée": "Margin around the fitted image", "Alignement": "Alignment", "Ajuster l'image": "Fit the image", "Remplir le support": "Fill the support",
+    "Marge de l'image": "Image margin", "Marge autour du support": "Margin around the support",
+    "Marge du support": "Support margin", "Alignement": "Alignment", "Ajuster l'image": "Fit the image", "Remplir le support": "Fill the support",
     "Ajuster au support : image entière dans le support, en gardant libre la marge autour de l'image ajustée": "Fit to support: whole image inside the support, keeping free the margin around the fitted image",
     "Remplir le support : l'image couvre tout le support (bords rognés)": "Fill the support: the image covers the whole support (edges cropped)",
     "Ajuster au pochoir : agrandit ou réduit l'image au maximum que permet le pochoir : support (feuille autour du support) ou tapis de découpe (feuille ajustée au motif), bordure comprise. Choisit au besoin l'orientation du tapis qui donne la plus grande image.": "Fit to stencil: enlarges or shrinks the image to the maximum the stencil allows: the support (sheet around the support) or the cutting mat (sheet fitted to the design), border included. Picks the mat orientation giving the largest image if needed.", "Recadrage": "Crop", "Libre": "Free", "Proportions du support": "Support proportions",
@@ -508,7 +508,7 @@ try {
     "Image entière dans le support, marge intérieure comprise": "Whole image within the support, inner margin included",
     "L'image couvre tout le support (bords rognés)": "The image covers the whole support (edges cropped)",
     "Agrandit ou réduit l'image au maximum que permet le pochoir : support (feuille autour du support) ou tapis de découpe (feuille ajustée au motif), bordure comprise. Choisit au besoin l'orientation du tapis qui donne la plus grande image.": "Scales the image to the largest size the stencil allows: support (sheet around the support) or cutting mat (sheet fitted to the design), border included. Picks the mat orientation giving the largest image if needed.",
-    "Marge autour de l'image ajustée (mm)": "Margin around the fitted image (mm)",
+    "Marge du support (mm)": "Support margin (mm)",
     "Faites glisser l'image dans l'onglet « Mise en page » ; poignée en bas à droite = taille.": "Drag the image in the “Layout” tab; bottom-right handle = size.",
     // Preprocessing
     "Prétraitement": "Preprocessing", "Niveaux automatiques": "Auto levels",
@@ -740,7 +740,7 @@ try {
     "tient sur la feuille ✓": "fits on the sheet ✓", "dépasse de la feuille ✗": "overflows the sheet ✗",
     "Renommer le format ★ sélectionné": "Rename the selected ★ format", "Supprimer le format ★ sélectionné": "Delete the selected ★ format",
     "Nom du format de feuille": "Sheet format name", "Nom (ex. Rhodoïd 50 × 65)": "Name (e.g. Acetate 50 × 65)",
-    "Bordure autour du motif (mm)": "Border around the design (mm)", "= tapis": "= mat", "Prendre la taille du tapis de découpe": "Use the cutting mat size",
+    "Marge de l'image (mm)": "Image margin (mm)", "= tapis": "= mat", "Prendre la taille du tapis de découpe": "Use the cutting mat size",
     "Cotes à la règle pour tracer les croix sur le support": "Ruler dimensions to draw the crosses on the support",
     "Feuille posée sur le support : tracez au crayon les croix aux cotes indiquées, puis alignez chaque couche dessus.": "Sheet laid on the support: pencil the crosses at the given dimensions, then align each layer on them.",
     "Le pochoir déborde du support ; calage sur les angles du support (équerres) ou croix dans la marge.": "The stencil overhangs the support; register on the support corners (L-brackets) or crosses in the margin.",
