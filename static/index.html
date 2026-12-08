@@ -1494,7 +1494,7 @@
           <div class="check" style="margin:0" title="Une zone désactivée garde ses réglages et son masque mais ne trace rien"><input type="checkbox" id="zoneOn" checked><label for="zoneOn">Active</label></div>
           <button type="button" class="vt-small" id="zoneRename" title="Renommer la zone affichée">Renommer…</button>
           <button type="button" class="vt-small" id="zoneDel" title="Supprimer la zone affichée et son masque (la première zone ne se supprime pas)">Supprimer</button>
-          <button type="button" id="showDetect" class="vt-small" title="Ouvre l'onglet Masques sur cette zone avec l'aperçu de la détection">Voir la détection…</button>
+          <button type="button" id="showDetect" class="vt-small vt-ico" aria-label="Aperçu de la détection" title="Ouvre l'onglet Masques sur cette zone avec l'aperçu de la détection"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5.5 5.5"/><path d="M7 12c1.2-2.4 2.6-2.4 3.5-1s2.3 1.4 3.5-1"/></svg></button>
         </div>
         <div class="nameform" id="zoneNameForm" hidden>
           <input type="text" id="zoneName" maxlength="40" aria-label="Nom de la zone" data-noi18n>
@@ -1536,8 +1536,6 @@
           <option value="colour">la couleur (ignore les ombres)</option>
           <option value="both">la luminosité et la couleur</option>
         </select></label>
-      <label class="row">Contraste local <span class="v" id="outline_clahe_v"></span>
-        <input type="range" id="outline_clahe" min="0" max="100" step="5" value="0"></label>
       <label class="row sel" for="outline_ref" title="Ce à quoi l'image est comparée pour trouver les détails clés de la zone. Rendu des couches avant leurs effets : les traits ne bougent pas quand on ajoute ou change un effet. Après leurs effets : les traits compensent ce que les effets font disparaître. Image seule : tous les traits de l'image, choisis par la sensibilité seule, sans tenir compte des couches.">Comparer à
         <select id="outline_ref">
           <option value="layers">Rendu des couches, avant leurs effets</option>
@@ -1553,17 +1551,17 @@
       <label class="row" id="lineSensBox" hidden>Sensibilité de détection <span class="v" id="outline_line_sens_v" data-noi18n></span>
         <input type="range" id="outline_line_sens" min="0" max="100" step="1" value="50" list="lineSensTicks"></label>
       <datalist id="lineSensTicks"></datalist>
-      <label class="row sel" for="outline_close_lines" title="Deux traits plus proches que la bande de matière mini laissent entre eux une bande trop fine pour être découpée. Remplir : la règle du matériau ouvre cette bande (aplat). Sinon, à ces endroits seulement, un seul trait est gardé : au milieu des deux, ou celui le plus loin (extérieur) ou le plus près (intérieur) du centre de la zone.">Traits trop proches
+      <label class="row">Contraste local <span class="v" id="outline_clahe_v"></span>
+        <input type="range" id="outline_clahe" min="0" max="100" step="5" value="0"></label>
+      <label class="row sel" for="outline_close_lines" title="Deux traits plus proches que la bande de matière mini laissent entre eux une bande trop fine pour être découpée. Remplir : la règle du matériau ouvre cette bande (aplat). Sinon, à ces endroits seulement, un seul trait est gardé : au milieu des deux, ou celui le plus loin (extérieur) ou le plus près (intérieur) du centre de la zone.">Traits proches
         <select id="outline_close_lines">
           <option value="">remplir l'espace entre eux (règle du matériau)</option>
           <option value="median">un seul trait, au milieu</option>
           <option value="outer">garder le trait extérieur</option>
           <option value="inner">garder le trait intérieur</option>
         </select></label>
-      <div class="pair">
-        <label class="row" title="Largeur du trait découpé ; jamais plus fin que l'ouverture mini du matériau">Largeur (mm) <input type="number" id="outline_width_mm" value="0.8" min="0.2" max="10" step="0.1"></label>
-        <label class="row" title="Les traits plus courts sont ignorés">Longueur mini (mm) <input type="number" id="outline_min_length_mm" value="4" min="0" max="200" step="0.5"></label>
-      </div>
+      <label class="row" title="Largeur du trait découpé ; jamais plus fin que l'ouverture mini du matériau">Largeur (mm) <input type="number" id="outline_width_mm" value="0.8" min="0.2" max="10" step="0.1"></label>
+      <label class="row" title="Les traits plus courts sont ignorés">Longueur mini (mm) <input type="number" id="outline_min_length_mm" value="4" min="0" max="200" step="0.5"></label>
       <div id="zoneGapBox" hidden>
         <div class="pair">
           <label class="row">Interrompre tous les (mm) <input type="number" id="outline_gap_every_mm" value="0" min="0" max="1000" step="5"></label>

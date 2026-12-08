@@ -1094,7 +1094,7 @@ try {
     "la luminosité": "lightness",
     "la couleur (ignore les ombres)": "colour (ignores shadows)",
     "la luminosité et la couleur": "lightness and colour",
-    "Traits trop proches": "Lines too close",
+    "Traits proches": "Close lines",
     "Deux traits plus proches que la bande de matière mini laissent entre eux une bande trop fine pour être découpée. Remplir : la règle du matériau ouvre cette bande (aplat). Sinon, à ces endroits seulement, un seul trait est gardé : au milieu des deux, ou celui le plus loin (extérieur) ou le plus près (intérieur) du centre de la zone.": "Two lines closer than the minimum material strip leave a strip too thin to cut between them. Fill: the material limits open this strip (flat area). Otherwise, there only, one line is kept: in the middle of the two, or the one farther from (outer) or closer to (inner) the centre of the zone.",
     "remplir l'espace entre eux (règle du matériau)": "fill the space between them (material limits)",
     "un seul trait, au milieu": "one line, in the middle",
