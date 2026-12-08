@@ -196,6 +196,7 @@
   .stage[data-bg="mid"] { --view-bg: #808080; }
   .stage[data-bg="dark"] { --view-bg: #333333; }
   .stage[data-bg="black"] { --view-bg: #000000; }
+  .stage[data-bg="support"] { --view-bg: var(--support-bg, #ffffff); }   /* the support colour (syncSupportBg) */
   .stage img { max-width: 100%; max-height: var(--stage-h, 72vh); display: block; image-rendering: auto; }
   .stage canvas.pv { max-width: 100%; max-height: var(--stage-h, 72vh); display: block; }
   .compare { position: relative; display: inline-block; line-height: 0; }
@@ -1961,6 +1962,7 @@
           <option value="mid">Gris moyen</option>
           <option value="dark">Gris foncé</option>
           <option value="black">Noir</option>
+          <option value="support">Couleur du support</option>
         </select></label>
       <span class="vt-zoom" id="zoomTools" role="group" aria-label="Zoom" hidden>
         <button type="button" id="zoomOut" title="Zoom arrière (molette vers le bas)" aria-label="Zoom arrière">−</button>
@@ -4813,6 +4815,7 @@ async function init() {
   $("show_seams").addEventListener("change", () => { document.body.classList.toggle("no-seams", !$("show_seams").checked); rememberSettings(); });
   const setViewBg = () => {                        // display preference, not part of the project
     if ($("viewBg").selectedIndex < 0) $("viewBg").value = "";
+    syncSupportBg();
     if ($("viewBg").value) $("stage").dataset.bg = $("viewBg").value; else delete $("stage").dataset.bg;
   };
   $("viewBg").value = prefs().view_bg || ""; setViewBg();
@@ -4834,6 +4837,7 @@ async function init() {
   ["support_w_mm", "support_h_mm", "margin_mm"].forEach(k => $(k).addEventListener("input", syncMat));
   syncMat();
   $("support_color").addEventListener("input", schedule);
+  $("support_color").addEventListener("input", syncSupportBg);
   $("primer").addEventListener("change", () => { syncPrimer(); updateSummaries(); });
   syncPrimer();
   // Crop & layout
@@ -7568,7 +7572,10 @@ function stageH() {
   document.documentElement.style.setProperty("--stage-h", h + "px");
   return h;
 }
+// "Support colour" background of the view: follows the support colour setting
+function syncSupportBg() { $("stage").style.setProperty("--support-bg", val("support_color")); }
 function render() {
+  syncSupportBg();
   $("tabs").querySelectorAll("button[data-v]").forEach(b => b.classList.toggle("on", b.dataset.v === VIEW && SEL === null));
   const st = $("stage");
   renderCalage(); stageH();
