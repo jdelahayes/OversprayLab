@@ -1578,13 +1578,13 @@
         </select></label>
       <label class="row" title="Largeur du trait découpé ; jamais plus fin que l'ouverture mini du matériau">Largeur (mm) <input type="number" id="outline_width_mm" value="0.8" min="0.2" max="10" step="0.1"></label>
       <label class="row" title="Les traits plus courts sont ignorés">Longueur mini (mm) <input type="number" id="outline_min_length_mm" value="4" min="0" max="200" step="0.5"></label>
-      <div id="zoneGapBox" hidden>
+      <div id="zoneGapBox">
         <div class="pair">
           <label class="row">Interrompre tous les (mm) <input type="number" id="outline_gap_every_mm" value="0" min="0" max="1000" step="5"></label>
           <label class="row">sur (mm) <input type="number" id="outline_gap_mm" value="1.5" min="0.3" max="20" step="0.5"></label>
         </div>
         <label class="row">Variation de la distance (%) <input type="number" id="outline_gap_jitter" value="0" min="0" max="80" step="5"></label>
-        <p class="hint">0 = traits continus. Les interruptions tiennent les traits fermés (yeux, boucles) comme des ponts.</p>
+        <p class="hint">0 = traits continus. Les interruptions tiennent ce que les traits découpent (yeux, boucles, longues bandes) comme des ponts.</p>
       </div>
     </div>
 
@@ -3888,7 +3888,7 @@ const TIPS = {
   outline_sensitivity: "Quantité de détails retenus (bas = seulement les plus marqués). Échelle progressive : de 1 % des traits candidats à 0 jusqu'à 95 % à 100, environ 10 % à 50.",
   outline_width_mm: "Largeur du trait du pochoir de contours, en mm (jamais moins que l'ouverture mini du matériau).",
   outline_min_length_mm: "Les traits plus courts que cette longueur sont ignorés.",
-  outline_gap_every_mm: "Trait seul : coupe les traits de la zone à intervalles réguliers : chaque interruption laisse un peu de matière qui tient les traits fermés (yeux, boucles), comme un pont. 0 = traits continus.",
+  outline_gap_every_mm: "Coupe les traits de la zone à intervalles réguliers (mesurés le long de chaque trait), dans tous les styles : chaque interruption laisse un peu de matière qui tient ce que les traits découpent (yeux, boucles, longue bande entre deux traits), comme un pont. 0 = traits continus.",
   outline_gap_mm: "Longueur de matière laissée à chaque interruption. Au pistolet, la peinture passe un peu sous les petites interruptions : le trait paraît presque continu.",
   outline_gap_jitter: "Fait varier au hasard la distance entre deux interruptions, jusqu'à ce pourcentage en plus ou en moins : le trait ne paraît plus pointillé. Le tirage est fixe : les mêmes réglages donnent les mêmes pochoirs. 0 = interruptions régulières.",
   outline_subject_min_length_mm: "Les morceaux de silhouette plus courts que cette longueur sont ignorés.",
@@ -6530,7 +6530,6 @@ function syncSilhouetteSource() {
   $("silSrcBox").hidden = !val("outline_subject");
   // weak edges: compared with the render of the colour layers (none in the line style)
   $("silWeakRow").hidden = line; $("silDeRow").hidden = line || !val("outline_subject_weak");
-  $("zoneGapBox").hidden = !line;     // key-detail interruptions: line style only
   // line style: own colours of the silhouette and of the colouring-book limits
   $("silColorRow").hidden = !line;
   const sc = val("line_sil_color");

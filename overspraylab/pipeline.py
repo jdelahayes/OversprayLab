@@ -148,7 +148,7 @@ class Params:
     outline_sensitivity: float = 50.0   # 0 = only the strongest details .. 100 = many details (progressive)
     outline_width_mm: float = 0.8       # line width (at least the material's minimum opening)
     outline_min_length_mm: float = 4.0  # minimum line length
-    # line style: key-detail lines interrupted every … mm (0 = continuous), over … mm, distance
+    # key-detail lines interrupted every … mm along each line (0 = continuous), over … mm, distance
     # varying at random by … % (per zone in outline_zones: keys gap_every_mm, gap_mm, gap_jitter)
     outline_gap_every_mm: float = 0.0
     outline_gap_mm: float = 1.5
@@ -5978,38 +5978,86 @@ def _gap_spacings(n: int, jitter: float, seed: int) -> np.ndarray:
 
 def gap_lines(line: np.ndarray, ppm: float, every_mm: float, gap_mm: float,
               width_mm: float, jitter: float = 0.0) -> tuple[np.ndarray, np.ndarray | None]:
-    """Interrupts any line drawing (one-pixel lines, drawn `width_mm` wide) about every `every_mm`
-    (distance between interruptions, measured in a straight line: close to the length along smooth
-    lines; varying at random by up to `jitter` % so that the line does not look dotted) over
-    `gap_mm`, so that closed loops do not cut islands out. Returns (line, zones of the
-    interruptions)."""
+    """Interrupts any line drawing (one-pixel lines, drawn `width_mm` wide) every `every_mm`
+    measured along each line (varying at random by up to `jitter` % so that the line does not look
+    dotted) over `gap_mm`, so that long or closed lines do not cut pieces out. Returns (line, zones
+    of the interruptions).
+    Each line is followed from one of its ends (any point of a closed one): the interruptions fall
+    where the distance along the line crosses every_mm / 2, then every every_mm (each branch of a
+    fork gets its own); a closed line shorter than that gets one, opposite its start. (Measured in a
+    straight line over all the lines at once, two lines side by side shared their interruptions:
+    the two edges of an arm, a few mm apart, got one every 35 mm between them.)"""
     every = every_mm * ppm
     if every <= 0 or not line.any():
         return line, None
     r = max(1, int(round((gap_mm + width_mm) * ppm / 2)))
-    ys, xs = np.nonzero(line)
-    # greedy sampling, bucketed on a grid of cells of the largest distance: a point closer to a
-    # centre already taken than that centre's own distance is skipped
-    spac = every * _gap_spacings(len(ys), jitter, 1)    # distance of the centre each point may become
-    cell = every * (1.0 + max(jitter, 0.0) / 100.0)
-    taken: dict[tuple, list] = {}
+    m = np.ascontiguousarray(line, dtype=bool)
+    H, W = m.shape
+    ys, xs = np.nonzero(m)
+    n = len(ys)
+    idx = np.full((H + 2, W + 2), -1, np.int64)
+    idx[ys + 1, xs + 1] = np.arange(n)
+    offs = ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1))
+    nb = np.stack([idx[ys + 1 + dy, xs + 1 + dx] for dy, dx in offs], axis=1)     # (n, 8), -1 = none
+    deg = (nb >= 0).sum(axis=1)
+    ncomp, comp_img = cv2.connectedComponents(m.astype(np.uint8), connectivity=8)
+    comp = comp_img[ys, xs]
+    # start of each line: its first end in raster order, otherwise (closed line) its first point
+    seeds = {}
+    for i in np.flatnonzero(deg <= 1).tolist():
+        seeds.setdefault(int(comp[i]), i)
+    first = np.full(ncomp, -1, np.int64)
+    first[comp[::-1]] = np.arange(n)[::-1]          # first point of each line
+    for c in range(1, ncomp):
+        seeds.setdefault(c, int(first[c]))
+    # distance along the lines from the starts (Dijkstra on the line pixels, 8-connected)
+    dist = [math.inf] * n
+    heap = []
+    for i in seeds.values():
+        dist[i] = 0.0
+        heap.append((0.0, i))
+    nbl = nb.tolist()
+    steps = (1.0, 1.0, 1.0, 1.0, math.sqrt(2.0), math.sqrt(2.0), math.sqrt(2.0), math.sqrt(2.0))
+    while heap:
+        d, i = heapq.heappop(heap)
+        if d > dist[i]:
+            continue
+        for j, w in zip(nbl[i], steps):
+            if j >= 0 and d + w < dist[j]:
+                dist[j] = d + w
+                heapq.heappush(heap, (d + w, j))
+    D = np.asarray(dist)
+    D[~np.isfinite(D)] = 0.0
+    # band of each point: number of interruption distances of its line it lies beyond
+    band = np.zeros(n, np.int64)
+    order = np.argsort(comp, kind="stable")
+    bounds = np.searchsorted(comp[order], np.arange(1, ncomp + 1))
+    for c in range(1, ncomp):
+        sel = order[bounds[c - 1]:bounds[c]]
+        k = int(D[sel].max() // (every * 0.2)) + 2      # enough distances even at -80 %
+        w = _gap_spacings(k, jitter, c)
+        at = (np.cumsum(w) - 0.5 * w[0]) * every
+        band[sel] = np.searchsorted(at, D[sel], side="right")
+    # an interruption where the band goes up from a neighbour: one per crossing (cluster of points)
+    nb_band = np.where(nb >= 0, band[np.maximum(nb, 0)], np.iinfo(np.int64).max)
+    cross = band > nb_band.min(axis=1)
+    cm = np.zeros((H, W), np.uint8)
+    cm[ys[cross], xs[cross]] = 1
+    nc, cl = cv2.connectedComponents(cm, connectivity=8)
     centres = []
-    for i, (y, x) in enumerate(zip(ys.tolist(), xs.tolist())):
-        cy, cx = int(y // cell), int(x // cell)
-        near = False
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
-                for (yy, xx, e2) in taken.get((cy + dy, cx + dx), ()):
-                    if (yy - y) ** 2 + (xx - x) ** 2 < e2:
-                        near = True
-                        break
-                if near:
-                    break
-            if near:
-                break
-        if not near:
-            taken.setdefault((cy, cx), []).append((y, x, float(spac[i]) ** 2))
-            centres.append((x, y))
+    if nc > 1:
+        cidx = np.flatnonzero(cross)
+        lab = cl[ys[cidx], xs[cidx]]
+        _, pick = np.unique(lab, return_index=True)
+        centres = [(int(xs[i]), int(ys[i])) for i in cidx[pick]]
+    has = np.zeros(ncomp, bool)
+    has[comp[cross]] = True
+    for c in range(1, ncomp):                      # closed line too short: one, opposite its start
+        if not has[c] and deg[seeds[c]] >= 2:
+            sel = order[bounds[c - 1]:bounds[c]]
+            far = int(sel[np.argmax(D[sel])])
+            if D[far] * 2 >= 4 * r:                  # a real loop, not a blob
+                centres.append((int(xs[far]), int(ys[far])))
     zones = np.zeros(line.shape, np.uint8)
     for x, y in centres:
         cv2.circle(zones, (x, y), r, 1, -1)
@@ -6144,8 +6192,7 @@ def line_stencils(prep: Prepared, p: Params, entries: list, groups: dict, suppor
         g, c = gcol(dest)
         st = detect_key_details(prep, flat, pe, reg, outline_is_dark(c, support), stages=True)
         w = max(pe.outline_width_mm, p.min_opening_mm * 1.05)
-        ln, z = gap_lines(st["kept"], ppm, pe.outline_gap_every_mm, pe.outline_gap_mm, w,
-                          pe.outline_gap_jitter)
+        ln, z = st["kept"], st["gap_zones"]     # interrupted by detect_key_details
         parts.append((ln, c, "details:" + g, w))
         if z is not None:
             zones |= z
@@ -6814,10 +6861,14 @@ def detect_key_details(prep: Prepared, sim: np.ndarray, p: Params,
         e8[cv2.dilate(gaps.astype(np.uint8), disk(width * ppm / 2)) > 0] = 0
     if sil is not None:
         e8[sil] = 255
-    stroke = cv2.dilate(e8, disk(width * ppm / 2))
-    if sil is not None and silhouette_width(p) != width:     # the silhouette has its own width
-        stroke = cv2.dilate(np.where((e8 > 0) & ~sil, 255, 0).astype(np.uint8), disk(width * ppm / 2)) \
-            | cv2.dilate(sil.astype(np.uint8) * 255, disk(silhouette_width(p) * ppm / 2))
+
+    def draw(e8):
+        stroke = cv2.dilate(e8, disk(width * ppm / 2))
+        if sil is not None and silhouette_width(p) != width:     # the silhouette has its own width
+            stroke = cv2.dilate(np.where((e8 > 0) & ~sil, 255, 0).astype(np.uint8), disk(width * ppm / 2)) \
+                | cv2.dilate(np.where((e8 > 0) & sil, 255, 0).astype(np.uint8), disk(silhouette_width(p) * ppm / 2))
+        return stroke
+    stroke = draw(e8)
     if p.outline_close_lines:
         lines_1px = e8 > 0
         for _ in range(3):              # three lines close together need more than one pass
@@ -6826,7 +6877,21 @@ def detect_key_details(prep: Prepared, sim: np.ndarray, p: Params,
             if int(lines_1px.sum()) == before:
                 break
         e8 = lines_1px.astype(np.uint8) * 255
-    return result(sel, e8 > 0, short, stroke)
+    # Interruptions of the zone's lines (`outline_gap_every_mm`), in every style and destination:
+    # each one leaves material that holds what a long or closed line cuts out, like a bridge. The
+    # silhouette keeps its own interruptions.
+    gap_zones = None
+    if p.outline_gap_every_mm > 0 and e8.any():
+        own = (e8 > 0) & ~sil if sil is not None else e8 > 0
+        cut, gap_zones = gap_lines(own, ppm, p.outline_gap_every_mm, p.outline_gap_mm, width,
+                                   p.outline_gap_jitter)
+        if gap_zones is not None:
+            e8 = np.where(cut | ((e8 > 0) & sil) if sil is not None else cut, 255, 0).astype(np.uint8)
+            stroke = cv2.bitwise_and(stroke, draw(e8))
+    out = result(sel, e8 > 0, short, stroke)
+    if stages:
+        out["gap_zones"] = gap_zones
+    return out
 
 
 def outline_detection(res: Result, p: Params, region: np.ndarray | None = None) -> dict:

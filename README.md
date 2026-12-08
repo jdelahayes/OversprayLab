@@ -198,7 +198,8 @@ click (**Object** tool, Segment Anything / MobileSAM). Four masks: **subject** (
 Fine lines lost by the simplification are found again and sent to an **outline stencil** sprayed
 last, or cut into a colour layer. Five detection methods: sharp edges (Canny), drawn line (DoG),
 flowing drawn line (FDoG), thin lines (ridges) and **learned edges** (TEED, a small neural network
-shipped with the app). The search can be split into zones with their own settings. On the
+shipped with the app). The search can be split into zones with their own settings, including
+interruptions every few mm that hold what long lines cut out (an arm between two lines). On the
 detection preview of the Masks tab, the **Lines** tool forces a detected line into the stencil or
 out of it, whatever the sensitivity and the minimum length: a click takes the branch of the line
 under the pointer (up to its crossings), Ctrl + click the whole line, Shift + click excludes it. The

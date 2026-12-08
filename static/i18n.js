@@ -698,12 +698,12 @@ try {
     "Teinte calculée de la zone": "Computed tone of the zone",
     "Une autre couleur en fait un pochoir à part.": "Another colour makes it a separate stencil.",
     "0 = limites continues. Les interruptions tiennent les zones fermées comme des ponts.": "0 = continuous limits. The interruptions hold the closed zones like bridges.",
-    "Trait seul : coupe les traits de la zone à intervalles réguliers : chaque interruption laisse un peu de matière qui tient les traits fermés (yeux, boucles), comme un pont. 0 = traits continus.":
-      "Lines only: cuts the lines of the zone at regular intervals: each interruption leaves a little material that holds the closed lines (eyes, loops), like a bridge. 0 = continuous lines.",
+    "Coupe les traits de la zone à intervalles réguliers (mesurés le long de chaque trait), dans tous les styles : chaque interruption laisse un peu de matière qui tient ce que les traits découpent (yeux, boucles, longue bande entre deux traits), comme un pont. 0 = traits continus.":
+      "Cuts the lines of the zone at regular intervals (measured along each line), in every style: each interruption leaves a little material that holds what the lines cut out (eyes, loops, a long strip between two lines), like a bridge. 0 = continuous lines.",
     "Coupe les limites à intervalles réguliers : chaque interruption laisse un peu de matière qui tient les zones fermées, comme un pont. 0 = limites continues.":
       "Cuts the limits at regular intervals: each interruption leaves a little material that holds the closed zones, like a bridge. 0 = continuous limits.",
-    "0 = traits continus. Les interruptions tiennent les traits fermés (yeux, boucles) comme des ponts.":
-      "0 = continuous lines. The interruptions hold the closed lines (eyes, loops) like bridges.",
+    "0 = traits continus. Les interruptions tiennent ce que les traits découpent (yeux, boucles, longues bandes) comme des ponts.":
+      "0 = continuous lines. The interruptions hold what the lines cut out (eyes, loops, long strips) like bridges.",
     "Les morceaux de silhouette plus courts que cette longueur sont ignorés.": "Pieces of silhouette shorter than this length are ignored.",
     "Couleur du trait de la silhouette. Automatique : la teinte la plus contrastée avec le support. Une couleur différente de celle des autres traits donne un pochoir à part.":
       "Colour of the silhouette line. Automatic: the tone with the most contrast against the support. A colour different from the other lines' gives a separate stencil.",
