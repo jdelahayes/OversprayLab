@@ -334,7 +334,7 @@ class Params:
     split_guides: str = ""
     # Registration
     reg_corners: int = 4           # 0, 3 (keyed) or 4
-    reg_shape: str = "croix"       # equerre | croix | rond
+    reg_shape: str = "croix"       # equerre | croix | rond | triangle
     reg_size_mm: float = 8.0
     layer_notches: bool = True     # notches giving the layer number
     # Preview
@@ -6820,6 +6820,7 @@ def registration_shapes(res: Result, layer_index: int | None = None, part: int =
     - croix (cross): cross window -> the cross is transferred in pencil onto the support (at the
       given dimensions when the sheet is laid inside the support), then each layer is aligned on it.
     - rond (round): hole for registration pegs (diameter = size).
+    - triangle: equilateral triangle window (side = size, point up), used as the cross.
     3 corners: the bottom-right corner is omitted, which acts as a key.
     """
     p = res.params
@@ -6833,6 +6834,9 @@ def registration_shapes(res: Result, layer_index: int | None = None, part: int =
             shapes.append({"type": "poly", "pts": [(px + sx * u, py + sy * v) for u, v in rel]})
         elif shape == "rond":
             shapes.append({"type": "circle", "cx": px, "cy": py, "r": a / 2})
+        elif shape == "triangle":
+            hh = a * 3 ** 0.5 / 4                  # half the height: centred as the cross
+            shapes.append({"type": "poly", "pts": [(px, py - hh), (px + a / 2, py + hh), (px - a / 2, py + hh)]})
         else:
             half, w = a / 2, t / 2
             rel = [(-w, -half), (w, -half), (w, -w), (half, -w), (half, w), (w, w),
