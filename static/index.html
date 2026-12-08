@@ -132,13 +132,14 @@
   label.row span.v { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; }
   label.full { display: block; margin: 6px 0 2px; }
   input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
-  /* a slider row: label, slider, value on one line (the label wraps if long) */
-  label.row:has(> input[type=range]), .slrow { display: grid; grid-template-columns: minmax(0, 1fr) 34% 32px;
+  /* a slider row: label, slider, value on one line. The label column has a fixed width, enough for
+     a label of 30 characters (the longest allowed, "Computation resolution (px/mm)": 190 px at
+     13 px); the slider takes the rest and grows with the panel */
+  label.row:has(> input[type=range]), .slrow { display: grid; grid-template-columns: 14.8em minmax(0, 1fr) 32px;
          align-items: center; gap: 6px; margin: 6px 0; }
   label.row > input[type=range], .slctl > input[type=range] { grid-column: auto; order: 1; min-width: 0; margin: 0; }
   label.row:has(> input[type=range]) > span.v, .slrow > span.v { order: 2; min-width: 0; text-align: right;
          color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .slrow { grid-template-columns: minmax(0, 1fr) 50% 32px; }     /* room for the "Auto" button before the slider */
   .slctl { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .slctl > input[type=range] { flex: 1; }
   .slctl > .vt-opt { flex: none; padding: 1px 6px; font-size: 11px; }
@@ -1383,10 +1384,10 @@
       <p class="hint">Aplats : couches pleines, sans îlots d'une teinte voisine qui s'entremêlent (style affiche).</p>
       <div class="row" style="margin:6px 0 0">Zone d'aplat forcé</div>
       <div class="zonebar" id="flatTolFor" role="group" aria-label="Zone d'aplat forcé" title="Masque d'aplat dont la tolérance est réglée : Générale ou la couche où l'aplat est forcé (chaque masque garde sa tolérance ; sans réglage propre, une couche prend la tolérance générale)"></div>
-      <div class="slrow"><label for="flat_tolerance">Tolérance de la zone sélectionnée</label>
+      <div class="slrow"><label for="flat_tolerance">Tolérance de la zone choisie</label>
         <div class="slctl">
         <button type="button" id="flatTolAuto" class="vt-opt" aria-pressed="true" title="Tolérance générale : enfoncé, cet aplat suit la tolérance de l'aplat Générale (curseur grisé). Relâché (clic), il garde sa propre tolérance, réglée au curseur ; recliquer le ramène à la tolérance générale">Auto</button>
-        <input type="range" id="flat_tolerance" min="0" max="100" step="5" value="50" aria-label="Tolérance de la zone sélectionnée"></div>
+        <input type="range" id="flat_tolerance" min="0" max="100" step="5" value="50" aria-label="Tolérance de la zone choisie"></div>
         <span class="v" id="flat_tolerance_v"></span></div>
       <input type="hidden" id="flat_tolerances" value="">
       <div class="check" title="Pièces de cet aplat forcé gardées dès la surface mini d'une pièce (matériau), sans le supplément ajouté quand le niveau de détail est bas : les petites zones peintes restent dans la couche au lieu d'être absorbées par les couches voisines"><input type="checkbox" id="flatExempt"><label for="flatExempt">Garder les petites zones (sans le supplément du niveau de détail)</label></div>
@@ -3706,7 +3707,8 @@ function updateSummaries() {
 }
 
 // ---------------- Colonnes redimensionnables ----------------
-const COLS = { left: { def: 330, min: 240, max: 720 }, right: { def: 290, min: 200, max: 720 } };
+// left min: a slider row (label 14.8em + value) keeps a usable slider
+const COLS = { left: { def: 330, min: 330, max: 720 }, right: { def: 290, min: 200, max: 720 } };
 function setColWidth(side, w, save = true) {
   const c = COLS[side];
   w = Math.round(clamp(w, c.min, Math.min(c.max, innerWidth * 0.45)));

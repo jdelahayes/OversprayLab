@@ -387,7 +387,7 @@ try {
     "Image source — peignez le sujet à garder": "Source image — paint the subject to keep",
     "Image source — peignez les zones à détailler": "Source image — paint the areas to detail",
     "Image source — peignez les zones à remplir d'une seule teinte": "Source image — paint the areas to fill with a single tone",
-    "Aplats automatiques": "Automatic flat areas", "Tolérance de la zone sélectionnée": "Tolerance of the selected zone",
+    "Aplats automatiques": "Automatic flat areas", "Tolérance de la zone choisie": "Tolerance of the chosen zone",
     "Peindre les zones d'aplat…": "Paint the flat zones…", "Aucune zone d'aplat peinte.": "No flat zone painted.",
     "Aplats : couches pleines, sans îlots d'une teinte voisine qui s'entremêlent (style affiche).":
       "Flat areas: full layers, without islands of a neighbouring tone interleaved with them (poster look).",
