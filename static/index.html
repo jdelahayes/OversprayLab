@@ -257,7 +257,23 @@
     content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px;
     vertical-align: 1px; background: #2fb35a; box-shadow: 0 0 0 1.5px #fff; flex: none; }
   .fchip.painted::before { margin-right: 0; }
-  .maskwrap.select { cursor: crosshair; }
+  .maskwrap.select, .maskwrap.lines { cursor: crosshair; }
+  /* picked lines (Lines tool): forced (green) / excluded (red ring), dark centre = the point clicked; square = the
+     whole line, hollow = no line found. Small and see-through, the same size on screen whatever the zoom (the
+     view is scaled by --zoom). Drawn in SVG: HTML boxes are snapped to whole pixels before the zoom (dots went
+     oval or lost their centre at some zooms), SVG shapes are not */
+  .maskwrap svg.pickov { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+  .pickov { --pz: calc(1px / var(--zoom, 1)); }
+  /* coloured ring: green = forced, red = excluded (told apart at this size, where the fill hardly shows) */
+  .pickov .pk { fill: rgba(40,190,60,.4); stroke: #2ecc40; stroke-width: calc(1.6 * var(--pz)); }
+  .pickov .pk.minus { fill: rgba(150,150,150,.4); stroke: #ff3b30; }
+  .pickov .pk.miss { fill: none; }
+  .pickov .pko { fill: none; stroke: rgba(0,0,0,.35); stroke-width: calc(.8 * var(--pz)); }
+  .pickov .pkc { fill: rgba(0,0,0,.75); r: calc(1.1 * var(--pz)); }
+  .pickov circle.pk { r: calc(3.5 * var(--pz)); } .pickov circle.pko { r: calc(4.5 * var(--pz)); }
+  /* the dot of the line hovered (or the dot hovered): larger, white outer ring */
+  .pickov g { transform-box: fill-box; transform-origin: center; }
+  .pickov g.hot { transform: scale(1.7); } .pickov g.hot .pko { stroke: #fff; stroke-width: calc(1.2 * var(--pz)); }
   .maskwrap.select.wait { cursor: progress; }
   .seg { display: inline-flex; }
   .seg button { padding: 3px 10px; font-size: 12px; border-radius: 0; }
@@ -2043,6 +2059,7 @@
         <div class="seg" role="group" aria-label="Outil">
           <button type="button" id="mBrush" aria-pressed="true" title="Pinceau (B) : peindre une zone. Maj + clic gauche : effacer">Pinceau</button>
           <button type="button" id="mSelect" aria-pressed="false" title="Sélection d'objet (S) : cliquez sur un objet pour l'ajouter au masque, recliquez dessus pour changer de découpage (partie, objet, ensemble), Maj + clic (ou Alt + clic) pour retirer un objet. Le pinceau reste utilisable pour retoucher (Maj + clic : effacer).">Objet</button>
+          <button type="button" id="mLines" class="mdet" aria-pressed="false" title="Choisir des traits (T), masque contours, sur l'aperçu de la détection : clic = forcer la branche du trait sous le pointeur (jusqu'aux croisements), Ctrl + clic = tout le trait, Maj + clic = l'exclure (Ctrl + Maj + clic : tout le trait). Un trait forcé est gardé quels que soient la sensibilité et la longueur mini. Cliquer sur une pastille retire ce choix.">Traits</button>
         </div>
         <button type="button" class="vt-opt" id="mSmart" aria-pressed="false" title="Pinceau intelligent (M) : ne peint (ou, avec Maj, n'efface) que la zone de couleur sous le centre du pinceau, et s'arrête à ses limites (bords, changement de teinte). La couleur est comparée en continu autour du pinceau.">Intelligent</button>
       </span>
@@ -2095,7 +2112,8 @@
       <button type="button" class="vt-opt vt-ico mdet" id="optDetect" aria-pressed="false" aria-label="Aperçu de la détection"
         title="Aperçu de la détection : traits du pochoir de contours que donnent les réglages actuels, sur l'image (rouge = trait gardé, orange = trop court, bleu = détecté mais non retenu)"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5.5 5.5"/><path d="M7 12c1.2-2.4 2.6-2.4 3.5-1s2.3 1.4 3.5-1"/></svg></button>
       <input type="checkbox" id="mDetect" hidden>
-      <span class="mdet detlegend" id="detLegend" hidden><span id="detInfo"></span><i style="background:#e11e28"></i>trait du pochoir <i style="background:#ff9600"></i>trop court <i style="background:#2896eb"></i>détecté, non retenu<span id="detPresentLeg"> <i style="background:#be3cc8"></i>déjà dans la couche</span></span>
+      <span class="mdet detlegend" id="detLegend" hidden><span id="detInfo"></span><i style="background:#e11e28"></i>trait du pochoir <i style="background:#ff9600"></i>trop court <i style="background:#2896eb"></i>détecté, non retenu<span id="detPresentLeg"> <i style="background:#be3cc8"></i>déjà dans la couche</span><span id="detPickLeg" hidden> <i style="background:#28be3c"></i>forcé <i style="background:#969696"></i>exclu <span id="detPicks"></span></span>
+        <button type="button" class="vt-small" id="pickClear" hidden title="Retirer tous les traits forcés ou exclus de cette zone">Effacer les choix</button></span>
       <span class="hint" id="mInfo"></span>
     </div>
   </div>
@@ -4399,7 +4417,7 @@ function zoneAdd() {
   fieldsToZone();
   const s = zState(), z = zCur(s);
   const n = Math.max(0, ...s.zones.map(x => parseInt(x.id.slice(1), 10) || 0)) + 1;
-  const nz = { ...z, id: "z" + n, name: `Zone ${n}`, on: true };
+  const nz = { ...z, id: "z" + n, name: `Zone ${n}`, on: true, picks: [] };
   s.zones.splice(s.zones.indexOf(z) + 1, 0, nz);
   zSave(s);
   ZONE_CUR = nz.id;
@@ -4905,6 +4923,8 @@ async function init() {
   // Key-detail mask
   $("mBrush").onclick = () => setMaskTool("brush");
   $("mSelect").onclick = () => setMaskTool("select");
+  $("mLines").onclick = () => setMaskTool("lines");
+  $("pickClear").onclick = () => { setPicks([]); status("Choix de traits effacés"); };
   // mask chosen with the icons (the hidden list keeps the value read everywhere)
   document.querySelectorAll(".mkind").forEach(b => b.onclick = () => {
     $("maskKind").value = b.dataset.kind;
@@ -4918,6 +4938,10 @@ async function init() {
   };
   document.addEventListener("keydown", shiftCursor);
   document.addEventListener("keyup", shiftCursor);
+  // Lines tool: Ctrl / Shift change what a click does, shown by the cursor at once
+  const pickKeys = e => { if (["Shift", "Control", "Meta"].includes(e.key) && VIEW === "mask" && MASK_TOOL === "lines") pickCursorAt(e); };
+  document.addEventListener("keydown", pickKeys);
+  document.addEventListener("keyup", pickKeys);
   // Alt state followed by the page itself: some systems send the wheel events without altKey
   document.addEventListener("keydown", e => { if (e.key === "Alt") { ALT_DOWN = true; ALT_WHEEL = false; if (VIEW === "mask") e.preventDefault(); } });
   document.addEventListener("keyup", e => { if (e.key === "Alt") { ALT_DOWN = false; if (ALT_WHEEL || VIEW === "mask") e.preventDefault(); ALT_WHEEL = false; } });
@@ -5009,6 +5033,7 @@ async function init() {
     if (e.key === "b" || e.key === "B") setMaskTool("brush");
     else if ((e.key === "m" || e.key === "M") && MASK_TOOL !== "select") setSmart(!SMART_ON);
     else if (e.key === "s" || e.key === "S") setMaskTool("select");
+    else if ((e.key === "t" || e.key === "T") && maskKind() === "outline") setMaskTool("lines");
     else if (e.key === "[" || e.key === "]") {
       $("mSize").value = Math.max(4, Math.min(160, val("mSize") + (e.key === "]" ? 8 : -8)));
       $("mSizeV").textContent = $("mSize").value;
@@ -6615,20 +6640,27 @@ let ALT_WHEEL = false;          // Alt used with the wheel: its release must not
 let ALT_DOWN = false;           // Alt held (followed with keydown / keyup)
 function syncSmart() {
   $("mSmart").setAttribute("aria-pressed", String(SMART_ON));
-  $("mSmart").disabled = MASK_TOOL === "select";
-  $("smartOpts").hidden = $("smartSrc").hidden = !SMART_ON || MASK_TOOL === "select";
+  $("mSmart").disabled = MASK_TOOL !== "brush";
+  $("smartOpts").hidden = $("smartSrc").hidden = !SMART_ON || MASK_TOOL !== "brush";
 }
 function setSmart(on) { SMART_ON = on; savePref("smart_on", on); syncSmart(); }
 function setMaskTool(t) {
   MASK_TOOL = t;
   $("mBrush").setAttribute("aria-pressed", String(t === "brush"));
   $("mSelect").setAttribute("aria-pressed", String(t === "select"));
+  $("mLines").setAttribute("aria-pressed", String(t === "lines"));
   syncSmart();
   const w = document.querySelector("#stage .maskwrap");
-  if (w) { w.classList.toggle("select", t === "select"); const b = $("stage").querySelector(".brush"); if (b && t === "select") b.style.display = "none"; }
+  if (w) {
+    w.classList.toggle("select", t === "select"); w.classList.toggle("lines", t === "lines");
+    if (t !== "lines") w.style.cursor = "";
+    const b = $("stage").querySelector(".brush"); if (b && t !== "brush") b.style.display = "none";
+  }
   $("semOpts").hidden = t !== "select";
-  $("mSizeBox").hidden = t === "select";
+  $("mSizeBox").hidden = t !== "brush";
   if (t === "select") semanticPrepare();
+  // the lines are picked on the detection preview: shown with the tool
+  if (t === "lines" && !$("mDetect").checked) { $("mDetect").checked = true; $("mDetect").dispatchEvent(new Event("change")); }
 }
 function maskIsEmpty(c = MASK) {
   const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
@@ -6799,10 +6831,114 @@ const detectOn = () => VIEW === "mask" && SEL === null && maskKind() === "outlin
 function showDet() {
   const ov = document.querySelector("#stage .detov");
   if (!ov) return;
-  if (!detectOn() || !DET || !LAST) { ov.hidden = true; return; }
+  if (!detectOn() || !DET || !LAST) { ov.hidden = true; renderPicks(); return; }
   const [x, y, w, h] = DET.rect;
   ov.src = DET.image; ov.hidden = false;
   Object.assign(ov.style, { left: x * 100 + "%", top: y * 100 + "%", width: w * 100 + "%", height: h * 100 + "%" });
+  renderPicks();
+}
+// ---- Picked lines (Lines tool, outline mask): clicks on the detection preview that force a detected
+// line into the zone's selection or out of it, whatever the sensitivity and the minimum length
+// (pipeline.parse_picks). Kept in the zone: [[u, v, mode]], u, v in fractions of the source image;
+// mode "+" force / "-" exclude, followed by "w" for the whole line (otherwise its branch between
+// two crossings).
+const PICK_LABEL = { "+": "Branche du trait forcée", "+w": "Trait entier forcé", "-": "Branche du trait exclue", "-w": "Trait entier exclu" };
+const zPicks = () => zCur(zState()).picks || [];
+function setPicks(picks) {
+  const s = zState(); zCur(s).picks = picks; zSave(s);
+  renderPicks(); detectPreview(); enableOutline(); schedule(); historySoon();
+}
+function pickClick(e, q, CV) {
+  const picks = zPicks();
+  if (!(Number.isFinite(q.x) && Number.isFinite(q.y) && q.k > 0)) return;
+  // on a dot (5 screen px, the dot and a little around it): that choice is taken off
+  const near = picks.findIndex(([u, v]) => Math.hypot(u * CV.width - q.x, v * CV.height - q.y) / q.k <= 5);
+  if (near >= 0) { setPicks(picks.filter((_, i) => i !== near)); status("Choix de trait retiré"); return; }
+  const mode = (e.shiftKey ? "-" : "+") + (e.ctrlKey || e.metaKey ? "w" : "");
+  setPicks([...picks, [+(q.x / CV.width).toFixed(6), +(q.y / CV.height).toFixed(6), mode]]);
+  status(PICK_LABEL[mode]);
+}
+// Cursor of the Lines tool: crosshair + a badge for what a click does, as the dots: round = the
+// branch, square = the whole line (Ctrl); green + = force, red − = exclude (Shift); white × = the
+// choice under the pointer is taken off
+let PICK_HOVER = null;                // last pointer position over the view: { wrap, CV, q }
+const PICK_CUR = {};
+function pickCursor(mode) {
+  if (!PICK_CUR[mode]) {
+    const del = mode === "x", minus = mode[0] === "-", whole = mode.endsWith("w");
+    const col = del ? "#ffffff" : minus ? "#ff3b30" : "#2ecc40", arms = "M10 1v7M10 12v7M1 10h7M12 10h7";
+    const badge = whole ? `<rect x="13.5" y="13.5" width="9" height="9" rx="2" fill="${col}" stroke="#000"/>`
+      : `<circle cx="18" cy="18" r="4.8" fill="${col}" stroke="#000"/>`;
+    const sign = del ? `<path d="M16 16l4 4M20 16l-4 4" stroke="#000" stroke-width="1.6"/>`
+      : `<path d="M15.5 18h5${minus ? "" : "M18 15.5v5"}" stroke="#fff" stroke-width="1.6"/>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="${arms}" stroke="#fff" stroke-width="3"/>` +
+      `<path d="${arms}" stroke="#000"/>${badge}${sign}</svg>`;
+    PICK_CUR[mode] = `url("data:image/svg+xml,${encodeURIComponent(svg)}") 10 10, crosshair`;
+  }
+  return PICK_CUR[mode];
+}
+function pickCursorAt(e) {
+  const h = PICK_HOVER;
+  if (!h || !h.wrap.isConnected) return;
+  const { q, CV } = h;
+  const near = zPicks().some(([u, v]) => Math.hypot(u * CV.width - q.x, v * CV.height - q.y) / q.k <= 5);
+  h.wrap.style.cursor = pickCursor(near ? "x" : (e.shiftKey ? "-" : "+") + (e.ctrlKey || e.metaKey ? "w" : ""));
+}
+// Hovering a forced / excluded line (or a dot) highlights the dot of the choice that decided it:
+// the preview sends the map of the deciding pick (index + 1 in R + 256 G), read here under the pointer
+let PICK_HOT = -1;
+function loadPickOwner(j) {
+  j.ownerMap = null;
+  if (!j.owner) return;
+  const im = new Image();
+  im.onload = () => {
+    const c = document.createElement("canvas"); c.width = im.width; c.height = im.height;
+    const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(im, 0, 0);
+    j.ownerMap = { w: im.width, h: im.height, d: g.getImageData(0, 0, im.width, im.height).data };
+  };
+  im.src = j.owner;
+}
+function setPickHot(i) {
+  if (i === PICK_HOT) return;
+  PICK_HOT = i;
+  document.querySelectorAll("#stage svg.pickov g").forEach(g => g.classList.toggle("hot", +g.dataset.i === i));
+}
+function pickHover() {
+  const h = PICK_HOVER, picks = zPicks();
+  if (!h || !h.wrap.isConnected) return setPickHot(-1);
+  const { q, CV } = h;
+  let i = picks.findIndex(([u, v]) => Math.hypot(u * CV.width - q.x, v * CV.height - q.y) / q.k <= 5);
+  const m = DET && DET.ownerMap;
+  if (i < 0 && m && DET.hits && DET.hits.length === picks.length) {
+    const [rx, ry, rw, rh] = DET.rect;
+    const x = Math.floor((q.x / CV.width - rx) / rw * m.w), y = Math.floor((q.y / CV.height - ry) / rh * m.h);
+    if (x >= 0 && y >= 0 && x < m.w && y < m.h) { const o = (y * m.w + x) * 4; i = m.d[o] + 256 * m.d[o + 1] - 1; }
+  }
+  setPickHot(i);
+}
+// dots of the zone's picks (hollow: no line found there by the last preview)
+function renderPicks() {
+  const wrap = document.querySelector("#stage .maskwrap");
+  const picks = detectOn() ? zPicks() : [];
+  $("pickClear").hidden = $("detPickLeg").hidden = !picks.length;
+  if (!wrap) return;
+  wrap.querySelector("svg.pickov")?.remove();
+  const hits = DET && Array.isArray(DET.hits) && DET.hits.length === picks.length ? DET.hits : null;
+  if (picks.length) {
+    // square (whole line): x / y as CSS calc of the point (%) minus half its size (px / zoom)
+    const sq = (u, v, h, cls) => `<rect class="${cls}" style="x: calc(${u}% - ${h} * var(--pz)); y: calc(${v}% - ${h} * var(--pz)); ` +
+      `width: calc(${2 * h} * var(--pz)); height: calc(${2 * h} * var(--pz)); rx: calc(${h / 2.5} * var(--pz))"/>`;
+    const body = picks.map(([u, v, m], i) => {
+      const x = (u * 100).toFixed(4), y = (v * 100).toFixed(4);
+      const cls = `pk ${m[0] === "+" ? "plus" : "minus"}${hits && !hits[i] ? " miss" : ""}`;
+      return `<g data-i="${i}"${i === PICK_HOT ? ' class="hot"' : ""}>` + (m.endsWith("w") ? sq(x, y, 4.5, "pko") + sq(x, y, 3.5, cls)
+        : `<circle class="pko" cx="${x}%" cy="${y}%"/><circle class="${cls}" cx="${x}%" cy="${y}%"/>`) +
+        `<circle class="pkc" cx="${x}%" cy="${y}%"/></g>`;
+    }).join("");
+    wrap.insertAdjacentHTML("beforeend", `<svg class="pickov" aria-hidden="true">${body}</svg>`);
+  }
+  const nf = picks.filter(p => p[2][0] === "+").length, miss = hits ? hits.filter(h => !h).length : 0;
+  $("detPicks").textContent = picks.length ? `(${nf} · ${picks.length - nf}${miss ? ` · ${miss} sans trait` : ""})` : "";
 }
 function detectPreview() {
   document.querySelectorAll(".mdet").forEach(e => e.hidden = maskKind() !== "outline");
@@ -6816,11 +6952,11 @@ function detectPreview() {
     const id = ++DET_REQ;
     try {
       const r = await fetch("/api/outline_preview", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: SID, params: params(), zone: ZONE_CUR }) });
+        body: JSON.stringify({ id: SID, params: { ...params(), outline_picks: JSON.stringify(zPicks()) }, zone: ZONE_CUR }) });
       const j = await r.json();
       if (id !== DET_REQ) return;
       if (!r.ok) { $("detInfo").textContent = j.error || "Erreur de l'aperçu de la détection"; return; }
-      DET = j; showDet();
+      loadPickOwner(j); DET = j; showDet();
       $("detInfo").textContent = j.present == null ? `Traits retenus : ${j.lines}`
         : `Traits ajoutés : ${j.lines - j.present} · déjà découpés : ${j.present}`;
     } catch (e) { status("Serveur injoignable : " + e.message, true); }
@@ -7029,6 +7165,7 @@ function maskEditor(st) {
   if (!SUBJ) createSubj();
   if (!SIL) createSil();
   const kind = maskKind(), CV = maskCv(kind);
+  if (MASK_TOOL === "lines" && kind !== "outline") setMaskTool("brush");   // lines: outline mask only
   // copy targets: the masks, one entry per key-detail zone and per flat mask (general, each layer,
   // bare support...)
   const cur = kind === "flat" ? flatKey(FLAT_CUR) : kind === "outline" ? zkey(ZONE_CUR) : kind;
@@ -7040,7 +7177,7 @@ function maskEditor(st) {
   $("mColor").value = MASK_COLORS[kind];
   syncMaskKinds();
   const wrap = document.createElement("div");
-  wrap.className = "maskwrap" + (MASK_TOOL === "select" ? " select" : "");
+  wrap.className = "maskwrap" + (MASK_TOOL === "select" ? " select" : MASK_TOOL === "lines" ? " lines" : "");
   wrap.innerHTML = `<img src="${IMG.src}" alt="Image source — ${kind === "subject" ? "peignez le sujet à garder" : kind === "silhouette" ? "peignez la zone dont le contour sera tracé" : kind === "flat" ? "peignez les zones à remplir d'une seule teinte" : "peignez les zones à détailler"}" draggable="false">
     <canvas class="mbg" aria-hidden="true" hidden></canvas>
     <img class="fgov" alt="" ${kind === "subject" && FG_OVERLAY ? `src="${FG_OVERLAY}"` : "hidden"}>
@@ -7066,7 +7203,7 @@ function maskEditor(st) {
              sx: e.clientX - r.left, sy: e.clientY - r.top };
   };
   const moveBrush = e => {
-    if (MASK_TOOL === "select") { brush.style.display = "none"; return; }
+    if (MASK_TOOL !== "brush") { brush.style.display = "none"; return; }
     const size = val("mSize"), sr = st.getBoundingClientRect();
     Object.assign(brush.style, { display: "block", left: e.clientX - sr.left - st.clientLeft + "px",
       top: e.clientY - sr.top - st.clientTop + "px", width: size + "px", height: size + "px" });
@@ -7095,6 +7232,7 @@ function maskEditor(st) {
   wrap.onpointerdown = e => {
     if (e.button !== 0) return;
     e.preventDefault();
+    if (MASK_TOOL === "lines") { pickClick(e, toMask(e), CV); return; }
     if (MASK_TOOL === "select") {
       if (!$("mShow").checked) { $("mShow").checked = true; CV.style.display = ""; }
       const q = toMask(e);
@@ -7114,15 +7252,18 @@ function maskEditor(st) {
     }
     paint(q0);
   };
-  wrap.onpointermove = e => { moveBrush(e); if (DRAGGING && last) paint(toMask(e)); };
+  wrap.onpointermove = e => {
+    if (MASK_TOOL === "lines") { PICK_HOVER = { wrap, CV, q: toMask(e) }; pickCursorAt(e); pickHover(); return; }
+    moveBrush(e); if (DRAGGING && last) paint(toMask(e));
+  };
   wrap.onpointerup = wrap.onpointercancel = e => { if (DRAGGING) { DRAGGING = false; last = null; smart = null; erasing = false; moveBrush(e); sendMask(); } };
-  wrap.onpointerleave = () => { if (!DRAGGING) brush.style.display = "none"; };
+  wrap.onpointerleave = () => { if (!DRAGGING) brush.style.display = "none"; setPickHot(-1); };
 }
 // Ctrl + wheel (or Alt + wheel where the system passes it on) anywhere over the view of the Masks
 // tab: brush size, instead of the zoom of the image and of the browser page. Some systems turn
 // Alt + wheel into a horizontal scroll: deltaX is used when there is no deltaY.
 function brushWheel(e) {
-  if (!(e.ctrlKey || e.metaKey || e.altKey || ALT_DOWN) || VIEW !== "mask" || SEL !== null || MASK_TOOL === "select") return false;
+  if (!(e.ctrlKey || e.metaKey || e.altKey || ALT_DOWN) || VIEW !== "mask" || SEL !== null || MASK_TOOL !== "brush") return false;
   e.preventDefault(); e.stopPropagation();
   const d = e.deltaY || e.deltaX;
   if (!d) return true;

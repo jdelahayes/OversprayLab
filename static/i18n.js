@@ -943,6 +943,15 @@ try {
     "Peignez grossièrement le sujet (en débordant un peu) : le fond autour est détecté et supprimé.": "Roughly paint the subject (overlapping a little): the surrounding background is detected and removed.",
     "Cliquez sur le sujet avec l'outil Objet, ou peignez-le grossièrement (en débordant un peu) : le fond autour est détecté et supprimé.": "Click the subject with the Object tool, or roughly paint it (overlapping a little): the surrounding background is detected and removed.",
     "Objet": "Object",
+    // picked lines (Lines tool of the Masks tab)
+    "Traits": "Lines",
+    "Choisir des traits (T), masque contours, sur l'aperçu de la détection : clic = forcer la branche du trait sous le pointeur (jusqu'aux croisements), Ctrl + clic = tout le trait, Maj + clic = l'exclure (Ctrl + Maj + clic : tout le trait). Un trait forcé est gardé quels que soient la sensibilité et la longueur mini. Cliquer sur une pastille retire ce choix.":
+      "Pick lines (T), outline mask, on the detection preview: click = force the branch of the line under the pointer (up to the crossings), Ctrl + click = the whole line, Shift + click = exclude it (Ctrl + Shift + click: the whole line). A forced line is kept whatever the sensitivity and the minimum length. Clicking a dot takes that choice off.",
+    "forcé": "forced", "exclu": "excluded", "Effacer les choix": "Clear the choices",
+    "Retirer tous les traits forcés ou exclus de cette zone": "Take off every forced or excluded line of this zone",
+    "Branche du trait forcée": "Line branch forced", "Trait entier forcé": "Whole line forced",
+    "Branche du trait exclue": "Line branch excluded", "Trait entier exclu": "Whole line excluded",
+    "Choix de trait retiré": "Line choice taken off", "Choix de traits effacés": "Line choices cleared",
     "Sélection d'objet (S) : cliquez sur un objet pour l'ajouter au masque, recliquez dessus pour changer de découpage (partie, objet, ensemble), Maj + clic (ou Alt + clic) pour retirer un objet. Le pinceau reste utilisable pour retoucher (Maj + clic : effacer).": "Object selection (S): click an object to add it to the mask, click it again for another cut (part, object, whole), Shift + click (or Alt + click) to remove an object. The brush can still be used to touch up (Shift + click: erase).",
     "Analyse de l'image pour la sélection d'objet…": "Analysing the image for object selection…",
     "Sélection d'objet indisponible": "Object selection unavailable",
@@ -1792,6 +1801,7 @@ try {
     [/^Objet retiré du masque \(([\d.]+) % de l'image\)$/, (m, p) => `Object removed from the mask (${p} % of the image)`],
     [/^Téléchargement du modèle de sélection impossible \((.*)\)$/, (m, e) => `Cannot download the selection model (${e})`],
     [/^Traits retenus : (\d+)$/, (m, n) => `Lines kept: ${n}`],
+    [/^\((\d+) · (\d+) · (\d+) sans trait\)$/, (m, a, b, c) => `(${a} · ${b} · ${c} without a line)`],
     [/^Traits ajoutés : (\d+) · déjà découpés : (\d+)$/, (m, a, b) => `Lines added: ${a} · already cut: ${b}`],
     [/^Traits dans les couches : aucun détail clé ajouté( dans les zones peintes du masque)?\. Augmentez la sensibilité \(actuellement (\d+)\) ou réduisez la longueur mini d'un trait\.$/,
       (m, z, s) => `Lines in the layers: no key detail added${z ? " in the painted areas of the mask" : ""}. Increase the sensitivity (currently ${s}) or reduce the minimum line length.`],

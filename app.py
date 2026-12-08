@@ -693,6 +693,8 @@ def compute(sess, data):
         sess["prep"] = pl.prepare(sess["img"], p, lay, sess.get("fg") if p.pre_remove_bg else None,
                                   sess.get("flatmask"), flat_forced(sess))
         sess["prep_key"] = key
+    # where the computed area lies in the source: brings the picked lines (source fractions) to it
+    sess["prep"].src_map = (lay.src_rect, (sess["img"].shape[1], sess["img"].shape[0]))
     # Key-detail mask (painted in the Masks tab, outline mask), brought to the computed image area
     regions = zone_regions(sess, lay, sess["prep"].labels.shape) if p.outline else {}
     sess["prep"].subject = subject_area(sess, lay, sess["prep"].labels.shape, p.outline_subject_mask)
@@ -1012,6 +1014,7 @@ def api_outline_preview():
     H, W = res.prepared.labels.shape
     region = zone_regions(sess, lay, (H, W)).get(str(data.get("zone") or "z1"))
     res.prepared.subject = subject_area(sess, lay, (H, W), p.outline_subject_mask)
+    res.prepared.src_map = (lay.src_rect, (sess["img"].shape[1], sess["img"].shape[0]))
     try:
         st = pl.outline_detection(res, p, region)
     except teed.TeedError as e:
@@ -1029,6 +1032,9 @@ def api_outline_preview():
         layers.append((cv2.dilate(st["present"].astype(np.uint8), np.ones((3, 3), np.uint8)) > 0,
                        (200, 60, 190, 225), True))
     layers.append((st["stroke"], (40, 30, 225, 215), False))
+    # lines picked by a click: forced (green, over the stroke), excluded (grey)
+    if st.get("excluded") is not None:
+        layers += [(st["excluded"], (150, 150, 150, 230), True), (st["forced"], (60, 190, 40, 240), True)]
     for m, col, thick in layers:
         if thick:
             m = cv2.dilate(m.astype(np.uint8), grow) > 0
@@ -1036,6 +1042,16 @@ def api_outline_preview():
     small = cv2.resize(rgba, size, interpolation=cv2.INTER_AREA)
     ok, buf = cv2.imencode(".png", small, [cv2.IMWRITE_PNG_COMPRESSION, 6])
     n_lines = cv2.connectedComponents(st["kept"].astype(np.uint8), connectivity=8)[0] - 1
+    # pick that decided each line pixel (index + 1 in R + 256 G, 0 = none), at the preview size and
+    # widened a little (thin lines easy to hover): the browser highlights the dot of the line hovered
+    owner_png = None
+    if st.get("pick_owner") is not None and st["pick_owner"].any():
+        own = cv2.dilate(st["pick_owner"], np.ones((max(1, round(3 / k)),) * 2, np.uint8))
+        own = cv2.resize(own, size, interpolation=cv2.INTER_NEAREST)
+        rgb = np.zeros(own.shape + (3,), np.uint8)
+        rgb[..., 2], rgb[..., 1] = own & 255, own >> 8          # BGR: R = low byte, G = high byte
+        ok2, buf2 = cv2.imencode(".png", rgb, [cv2.IMWRITE_PNG_COMPRESSION, 6])
+        owner_png = "data:image/png;base64," + base64.b64encode(buf2.tobytes()).decode()
     return jsonify(
         image="data:image/png;base64," + base64.b64encode(buf.tobytes()).decode(),
         rect=[x0 / w, y0 / h, (x1 - x0) / w, (y1 - y0) / h],
@@ -1043,6 +1059,8 @@ def api_outline_preview():
         present=int(cv2.connectedComponents(st["present"].astype(np.uint8), connectivity=8)[0] - 1)
         if st.get("present") is not None else None,
         stroke_pct=round(100 * float(st["stroke"].mean()), 1),
+        hits=[bool(h) for h in st.get("hits") or []],      # per picked line: found a line
+        owner=owner_png,
     )
 
 
@@ -1717,7 +1735,7 @@ def running_here(port: int) -> bool:
 timings.instrument(vars(pl), (
     "prepare", "preprocess_image", "flatten_auto", "majority_filter", "tone_histogram", "resolve_layout",
     "build", "recolor", "rebridge", "clean_mask", "exclusive_layers", "trim_taken", "fill_gaps", "outline_entries",
-    "lines_into_layers", "merge_line_islands", "subject_silhouette", "detect_key_details", "_line_candidates",
+    "lines_into_layers", "merge_line_islands", "subject_silhouette", "detect_key_details", "_picked_lines", "_line_candidates",
     "_compute_candidates", "_image_grad", "_line_response", "_along_contours", "_crest", "_fdog_strength",
     "run_layer_jobs", "layer_job", "_parts_job", "strict_again", "fill_specks", "apply_manual_bridges", "merge_zones", "hold_material", "add_bridges",
     "add_struct_bridges", "_ray_bridge", "_held_dist", "_enclosed", "_prune_struct", "_prune_check", "_still_weak", "late_manual",

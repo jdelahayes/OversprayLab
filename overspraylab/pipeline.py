@@ -177,6 +177,9 @@ class Params:
     # local contrast (CLAHE, 0..100) of the image the zone's lines are looked for in, on top of the
     # preprocessing: brings out lines in shadows and flat areas without touching the layers
     outline_clahe: float = 0.0
+    # detected lines forced into / out of the zone's selection by a click in the detection preview
+    # (JSON, see parse_picks): [[u, v, mode]], u, v in fractions of the source image
+    outline_picks: str = ""
     outline_subject: bool = False       # also draw the outline of a mask (silhouette of the subject)
     outline_subject_mask: str = "subject"   # mask whose outline is drawn: subject | outline | silhouette
     outline_subject_weak: bool = False      # silhouette only where the edge stands out poorly in the render
@@ -515,6 +518,7 @@ class Params:
         p.merge_amount = float(np.clip(p.merge_amount, 0, 150))
         p.merge_channel_mm = float(np.clip(p.merge_channel_mm, 0.3, 30))
         p.outline_min_length_mm = float(np.clip(p.outline_min_length_mm, 0, 200))
+        p.outline_picks = picks_text(parse_picks(p.outline_picks))
         p.primer_color = _hex(p.primer_color, "#ffffff")
         p.primer_inset_mm = float(np.clip(p.primer_inset_mm, 0, 5))
         return p
@@ -924,6 +928,9 @@ class Prepared:
     # area the colouring-book limits are limited to (option `line_zones_mask`), computed image size
     # (set by the server for each computation; None = the whole image)
     zones_area: np.ndarray | None = None
+    # ((x0, y0, x1, y1) part of the source image computed, (width, height) of the source), set by
+    # the server: brings the picked lines (`outline_picks`, source fractions) to the image area
+    src_map: tuple | None = None
     # painted flat zones, computed image size (shown on the layer views): "auto" zones (main tone)
     # and the zones forced into the layer of a tone {tone: mask}
     flat_zones: np.ndarray | None = None
@@ -5376,7 +5383,7 @@ def outline_plan(p: Params) -> tuple[list, dict, str]:
                   ref=p.outline_ref, whole=bool(p.outline_whole_lines), line_sens=p.outline_line_sens,
                   close=p.outline_close_lines, channel=p.outline_channel, follow_mm=p.outline_follow_mm,
                   clahe=p.outline_clahe, excl="", gap_every_mm=p.outline_gap_every_mm,
-                  gap_mm=p.outline_gap_mm, gap_jitter=p.outline_gap_jitter)]
+                  gap_mm=p.outline_gap_mm, gap_jitter=p.outline_gap_jitter, picks=p.outline_picks)]
     sil = legacy
     try:
         data = json.loads(p.outline_zones) if p.outline_zones else None
@@ -5417,7 +5424,8 @@ def outline_plan(p: Params) -> tuple[list, dict, str]:
                           gap_every_mm=gap_every(num("gap_every_mm", 0, 1000, 0.0)),
                           gap_mm=num("gap_mm", 0.3, 20, 1.5),
                           gap_jitter=num("gap_jitter", 0, GAP_JITTER_MAX, 0.0),
-                          excl=z.get("excl") if z.get("excl") in ("on", "off") else ""))
+                          excl=z.get("excl") if z.get("excl") in ("on", "off") else "",
+                          picks=picks_text(parse_picks(z.get("picks")))))
     if not zones:
         return outline_plan(replace(p, outline_zones=""))
     sil = data.get("sil_dest") if ok_dest(data.get("sil_dest")) else zones[0]["dest"]
@@ -5428,6 +5436,98 @@ def outline_plan(p: Params) -> tuple[list, dict, str]:
     return zones, groups, sil
 
 
+# Picked lines of a zone: clicks in the detection preview (Masks tab) that force a detected line
+# into the selection ("+") or out of it ("-"), whatever the sensitivity, the lost contrast and the
+# minimum length. Without "w": the branch of the candidate line under the click, between two
+# crossings; with "w": the whole candidate line (all its branches). The point is kept in fractions
+# of the source image (it follows the crop, scale and position); at each detection it takes the
+# candidate line within PICK_TOL_MM, or nothing (a point that no longer hits a line is kept).
+PICK_MODES = ("+", "+w", "-", "-w")
+PICK_TOL_MM = 1.5
+MAX_PICKS = 300
+
+
+def parse_picks(v) -> list[list]:
+    """Valid picks [[u, v, mode]] of a JSON text (or list), others dropped."""
+    try:
+        data = json.loads(v) if isinstance(v, str) and v else (v or [])
+    except ValueError:
+        return []
+    out = []
+    for e in data if isinstance(data, list) else []:
+        if not isinstance(e, (list, tuple)) or len(e) != 3 or e[2] not in PICK_MODES:
+            continue
+        try:
+            u, w = float(e[0]), float(e[1])
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(u) and math.isfinite(w) and -1 <= u <= 2 and -1 <= w <= 2:
+            out.append([round(u, 6), round(w, 6), e[2]])
+    return out[:MAX_PICKS]
+
+
+def picks_text(picks: list) -> str:
+    return json.dumps(picks, separators=(",", ":")) if picks else ""
+
+
+def _picked_lines(edges: np.ndarray, p: Params, prep: "Prepared") -> tuple:
+    """(forced, excluded, hits, owner) of the zone's picks (`p.outline_picks`) on the candidate
+    lines `edges`: masks of the lines forced into / out of the selection (None without picks), per
+    pick whether it found a line, and the pick (index + 1, 0 = none) that decided each pixel (the
+    detection preview highlights the pick of the line under the pointer). An exclusion wins over a
+    forcing on the same pixels."""
+    picks = parse_picks(p.outline_picks)
+    if not picks or prep.src_map is None:
+        return None, None, [False] * len(picks), None
+    (sx0, sy0, sx1, sy1), (sw, sh) = prep.src_map
+    H, W = edges.shape
+    fx, fy = W / max(1e-9, sx1 - sx0), H / max(1e-9, sy1 - sy0)
+    e8 = edges.view(np.uint8) if edges.dtype == bool else (edges > 0).astype(np.uint8)
+    # branches = candidate lines cut at their crossings: pixels from which 3 lines or more leave
+    # (crossing number: 0 -> 1 transitions around the pixel; a step of a diagonal line has 2)
+    P = np.pad(e8, 1)
+    ring = [P[:-2, 1:-1], P[:-2, 2:], P[1:-1, 2:], P[2:, 2:], P[2:, 1:-1], P[2:, :-2], P[1:-1, :-2], P[:-2, :-2]]
+    cross = sum(((ring[i] == 0) & (ring[(i + 1) % 8] == 1)).astype(np.uint8) for i in range(8))
+    k3 = np.ones((3, 3), np.uint8)
+    # (with its neighbours: the arms of a crossing also touch each other diagonally around it)
+    junction = edges & (cv2.dilate((edges & (cross >= 3)).view(np.uint8), k3) > 0)
+    branch = edges & ~junction
+    lab_w = lab_b = None
+    tol = max(3, int(round(PICK_TOL_MM * p.px_per_mm)))
+    forced, excluded = np.zeros((H, W), bool), np.zeros((H, W), bool)
+    own_f, own_x = np.zeros((H, W), np.uint16), np.zeros((H, W), np.uint16)
+    hits = []
+    for u, v, mode in picks:
+        whole = mode.endswith("w")
+        x, y = (u * sw - sx0) * fx, (v * sh - sy0) * fy
+        xa, xb = max(0, int(x) - tol), min(W, int(x) + tol + 2)
+        ya, yb = max(0, int(y) - tol), min(H, int(y) + tol + 2)
+        ys, xs = np.nonzero((edges if whole else branch)[ya:yb, xa:xb]) if xa < xb and ya < yb else ((), ())
+        if not len(ys):
+            hits.append(False)
+            continue
+        d = (ys + ya - y) ** 2 + (xs + xa - x) ** 2
+        k = int(np.argmin(d))
+        if d[k] > tol * tol:
+            hits.append(False)
+            continue
+        py, px = int(ys[k] + ya), int(xs[k] + xa)
+        if whole:
+            if lab_w is None:
+                lab_w = cv2.connectedComponents(e8, connectivity=8)[1]
+            m = lab_w == lab_w[py, px]
+        else:
+            if lab_b is None:
+                lab_b = cv2.connectedComponents(branch.astype(np.uint8), connectivity=8)[1]
+            m = lab_b == lab_b[py, px]
+            m |= junction & (cv2.dilate(m.view(np.uint8), k3) > 0)   # its ends
+        (forced if mode.startswith("+") else excluded)[m] = True
+        (own_f if mode.startswith("+") else own_x)[m] = len(hits) + 1
+        hits.append(True)
+    owner = np.where(excluded, own_x, np.where(forced, own_f, 0)).astype(np.uint16)
+    return forced & ~excluded, excluded, hits, owner
+
+
 def zone_params(p: Params, z: dict) -> Params:
     """Settings of the key-detail search of one zone (the silhouette is a separate entry)."""
     return replace(p, outline=True, outline_subject=False, outline_method=z["method"],
@@ -5436,7 +5536,7 @@ def zone_params(p: Params, z: dict) -> Params:
                    outline_line_sens=z["line_sens"], outline_close_lines=z["close"], outline_channel=z["channel"],
                    outline_follow_mm=z["follow_mm"], outline_clahe=z["clahe"],
                    outline_gap_every_mm=z["gap_every_mm"], outline_gap_mm=z["gap_mm"],
-                   outline_gap_jitter=z["gap_jitter"],
+                   outline_gap_jitter=z["gap_jitter"], outline_picks=z.get("picks", ""),
                    outline_exclusive=p.outline_exclusive if not z.get("excl") else z["excl"] == "on",
                    outline_target="stencil" if _GROUP.match(z["dest"]) else z["dest"])
 
@@ -6636,11 +6736,15 @@ def detect_key_details(prep: Prepared, sim: np.ndarray, p: Params,
     edges[:b, :] = False; edges[-b:, :] = False; edges[:, :b] = False; edges[:, -b:] = False
     if region is not None:               # mask painted by the user: search only inside
         edges &= region.astype(bool)
+    # lines picked in the detection preview: forced into / out of the selection
+    forced, excluded, hits, owner = _picked_lines(edges, p, prep)
+    has_forced = forced is not None and bool(forced.any())
 
     def result(sel, kept, short, stroke):
         if not stages:
             return stroke
-        return dict(detected=edges, selected=sel, kept=kept, short=short, stroke=stroke > 0, sil=sil)
+        return dict(detected=edges, selected=sel, kept=kept, short=short, stroke=stroke > 0, sil=sil,
+                    forced=forced, excluded=excluded, hits=hits, pick_owner=owner)
 
     # 2. Loss of sharpness: share of the original's local contrast missing from the simulated render
     loss = np.clip((g_orig - g_sim) / (g_orig + 1e-3), 0, 1)
@@ -6658,13 +6762,14 @@ def detect_key_details(prep: Prepared, sim: np.ndarray, p: Params,
     check_cancel()
     sil, gaps = subject_silhouette(prep, p, sim, gaps=True)   # selected subject's outline, always kept
     check_cancel()
-    if not cand.any():
+    if not cand.any() and not has_forced:
         z = np.zeros(ref.shape[:2], bool)
         if sil is None:
             return result(z, z, z, np.zeros(ref.shape[:2], np.uint8))
         return result(z, sil, z, cv2.dilate(sil.astype(np.uint8) * 255, disk(silhouette_width(p) * ppm / 2)))
     score = strength * loss
-    thr = float(np.percentile(score[cand], 100 * (1 - hyst_seed_share(method, keep_share))))
+    thr = (float(np.percentile(score[cand], 100 * (1 - hyst_seed_share(method, keep_share))))
+           if cand.any() else np.inf)     # only forced lines
     sel = cand & (score >= thr)
     # Hysteresis along the lines: a selected point extends along its candidate line (up to
     # HYST_MM; DoG / FDoG / TEED: the zone setting outline_follow_mm) where the line stays nearly as
@@ -6689,6 +6794,8 @@ def detect_key_details(prep: Prepared, sim: np.ndarray, p: Params,
         # marked lines of the zone
         sel, counts = _whole_lines(cand, score, p.outline_line_sens, ppm, p.outline_min_length_mm)
         object.__setattr__(p, "_line_counts", counts)
+    if forced is not None:               # picked lines: whatever the sensitivity and the lost contrast
+        sel = (sel | forced) & ~excluded
     # rejoin small gaps along a same line, then remove pieces that are too short
     e8 = cv2.morphologyEx(sel.astype(np.uint8) * 255, cv2.MORPH_CLOSE, disk(max(1.0, 0.3 * ppm)))
     n, lab_e, stats, _ = cv2.connectedComponentsWithStats(e8, connectivity=8)
@@ -6699,6 +6806,10 @@ def detect_key_details(prep: Prepared, sim: np.ndarray, p: Params,
     keep[0] = False
     short = (e8 > 0) & ~keep[lab_e]
     e8 = keep[lab_e].astype(np.uint8) * 255
+    if forced is not None:               # forced lines: whatever their length; excluded ones stay out
+        e8[forced] = 255
+        e8[excluded] = 0
+        short &= ~forced & ~excluded
     if gaps is not None:                # interruptions of the silhouette: no other line there either
         e8[cv2.dilate(gaps.astype(np.uint8), disk(width * ppm / 2)) > 0] = 0
     if sil is not None:
