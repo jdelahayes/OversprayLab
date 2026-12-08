@@ -1956,13 +1956,13 @@
       </span>
       <label class="vt-bg" title="Couleur du fond de la vue, autour de l'image et sous ses parties transparentes">Fond
         <select id="viewBg">
-          <option value="" selected>Damier</option>
+          <option value="">Damier</option>
           <option value="white">Blanc</option>
           <option value="light">Gris clair</option>
           <option value="mid">Gris moyen</option>
           <option value="dark">Gris foncé</option>
           <option value="black">Noir</option>
-          <option value="support">Couleur du support</option>
+          <option value="support" selected>Couleur du support</option>
         </select></label>
       <span class="vt-zoom" id="zoomTools" role="group" aria-label="Zoom" hidden>
         <button type="button" id="zoomOut" title="Zoom arrière (molette vers le bas)" aria-label="Zoom arrière">−</button>
@@ -4814,11 +4814,11 @@ async function init() {
   $("show_reg").addEventListener("change", () => { render(); rememberSettings(); });
   $("show_seams").addEventListener("change", () => { document.body.classList.toggle("no-seams", !$("show_seams").checked); rememberSettings(); });
   const setViewBg = () => {                        // display preference, not part of the project
-    if ($("viewBg").selectedIndex < 0) $("viewBg").value = "";
+    if ($("viewBg").selectedIndex < 0) $("viewBg").value = "support";
     syncSupportBg();
     if ($("viewBg").value) $("stage").dataset.bg = $("viewBg").value; else delete $("stage").dataset.bg;
   };
-  $("viewBg").value = prefs().view_bg || ""; setViewBg();
+  $("viewBg").value = prefs().view_bg ?? "support"; setViewBg();   // default: support colour ("" = checkerboard, chosen)
   $("viewBg").addEventListener("change", () => { setViewBg(); savePref("view_bg", $("viewBg").value); });
   [["optSupport", "show_support"], ["optMat", "show_mat"], ["optStock", "show_stock"], ["optReg", "show_reg"], ["optSeams", "show_seams"],
    ["optSim", "preview_sim"], ["optNoBridges", "preview_nobridges"]].forEach(([b, c]) => $(b).onclick = () => {
