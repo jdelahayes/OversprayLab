@@ -103,6 +103,9 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   by that of the reference piece (`mech_piece_mm`, one side bridge). `add_struct_bridges`: one
   bridge per mobile area (mobility >= 0.5 around a peak >= 1) per round, then the whole sheet is
   solved again (MECH_ROUNDS). The support map and `_still_weak` reuse the cached last analysis.
+- A bridge lands first on material that is not mobile itself, away from the structural bridges
+  already placed: a bridge between two loose parts (two pieces of a glasses rim) holds neither, and
+  each round put another one next to it.
 - The bridges already cut must be passed to the analysis (`sim_grid(..., bridges)`): a bridge
   narrower than two elements falls in the void forced along the core of the opening, the analysis
   does not see it and new bridges pile up side by side at the same place.

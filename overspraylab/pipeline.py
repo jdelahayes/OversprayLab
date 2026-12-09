@@ -7,6 +7,7 @@ in mm.
 from __future__ import annotations
 
 import contextvars
+import functools
 import heapq
 import io
 import json
@@ -2577,6 +2578,7 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
         Ma = [cv2.dilate(np.where(mob.cells, mob.M[c], -inf), _K8) for c in range(2)]
         Ml = [cv2.erode(np.where(mob.cells, mob.M[c], inf), _K8) for c in range(2)]
         Ja = cv2.dilate(np.where(mob.cells, mob.idx, -inf).astype(np.float32), _K8)
+        Jl = cv2.erode(np.where(mob.cells, mob.idx, inf).astype(np.float32), _K8)
         placed = []
         # one bridge per mobile area in a round (the most mobile point of it): a bridge holds the
         # whole area, often; what it does not is seen at the next round
@@ -2593,10 +2595,19 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
                 keep = Ja[mob.cell(ex, ey)] >= 0.5 * v
                 ex, ey = ex[keep], ey[keep]
 
-            def ok(ax, ay, qx, qy, ln, Mac=Ma[c], Mlc=Ml[c], v=v):
-                return ((onb[ay, ax] == 0) & (onb[qy, qx] == 0)
-                        & (Mlc[mob.cell(qx, qy)] <= Mac[mob.cell(ax, ay)] - MECH_LAND_SHARE * v))
-            b = _ray_bridge(work, ex, ey, maxlen, ok, hidden, bw, focus=(x, y), forbid=forbid)
+            def ok(ax, ay, qx, qy, ln, Mac=Ma[c], Mlc=Ml[c], v=v, steady=True):
+                lq = mob.cell(qx, qy)
+                good = ((onb[ay, ax] == 0) & (onb[qy, qx] == 0)
+                        & (Mlc[lq] <= Mac[mob.cell(ax, ay)] - MECH_LAND_SHARE * v))
+                return good & (Jl[lq] < MECH_AREA_LEVEL) if steady else good
+            # onto material that is not mobile itself first (a bridge between two loose parts
+            # often holds neither: the next round put another one next to it, and again), away
+            # from the structural bridges already there
+            near = (bridges, MECH_ANCHOR_MM * ppm)
+            b = _ray_bridge(work, ex, ey, maxlen, ok, hidden, bw, focus=(x, y), forbid=forbid, avoid=near)
+            if b is None:
+                b = _ray_bridge(work, ex, ey, maxlen, functools.partial(ok, steady=False), hidden, bw,
+                                focus=(x, y), forbid=forbid, avoid=near)
             if b is None:
                 given.append((x, y, peak_r / 2))
                 continue
