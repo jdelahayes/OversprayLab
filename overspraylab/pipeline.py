@@ -277,8 +277,6 @@ class Params:
     min_strip_mm: float = 1.0      # minimum width of a material strip
     bridge_width_mm: float = 1.5
     min_area_mm2: float = 2.5
-    double_bridge_area_mm2: float = 400.0
-    min_bridges: int = 1           # minimum number of bridges per island (1 to 4)
     bridges: bool = True           # automatic bridges: island and structural bridges
     island_bridges: bool = True    # off: the islands are left loose on purpose (see hold_material)
     # Structural bridges (see add_struct_bridges): the material as mobile as a square piece of
@@ -472,7 +470,6 @@ class Params:
         p.image_height_factor = float(np.clip(p.image_height_factor, 0.1, 10))
         p.image_pos_x = float(np.clip(p.image_pos_x, -100, 200))
         p.image_pos_y = float(np.clip(p.image_pos_y, -100, 200))
-        p.min_bridges = int(np.clip(p.min_bridges, 1, 4))
         # (settings of earlier versions: a spacing of 0 turned the structural bridges off)
         if "struct_bridges" not in d and d.get("bridge_spacing_mm") is not None and float(d["bridge_spacing_mm"]) <= 0:
             p.struct_bridges = False
@@ -2097,19 +2094,27 @@ def _crosses(forbid: np.ndarray | None, a, q) -> bool:
 
 
 def add_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None = None,
-                forbid: np.ndarray | None = None) -> list[tuple]:
+                forbid: np.ndarray | None = None, extra: list | None = None, land=None,
+                per_island: int = 1) -> list[tuple]:
     """Connects every material island to the frame. Modifies `opening` in place.
 
     `hidden`: mask of the areas repainted by a later layer;
     a bridge running there will be invisible in the final result -> preferred.
     `forbid`: mask no bridge may touch (automatic bridges removed by hand); an island with no
     other place is left without a bridge (counted as short).
+    `per_island`: bridges each island gets (spread around it; 2 for the seams of `parts.py`). Further
+    bridges, where an island moves too much, are structural (`add_struct_bridges`).
+    `extra`: a list given -> one bridge per island only; each island owed more is appended as
+    (x0, y0, mask of the island in its box, bridges still owed), for `add_struct_bridges` to place
+    them from the far end of the island.
+    `land(qx, qy)`: added to a bridge's score (px, as its length) for landing on the frame at
+    (qx, qy) (`_steady_cost`: the bridges land on solid material); landing on another island costs
+    its most.
     Returns (bridges [(x1, y1, x2, y2)] in pixels, number of islands, islands short of bridges).
     """
     ppm = p.px_per_mm
     bw = max(1, int(round(p.bridge_width_mm * ppm)))
     bridges = []
-    double_px = p.double_bridge_area_mm2 * ppm * ppm
     n_islands = None
     short_islands = 0  # islands that could not get the requested number of bridges
     abandoned = []     # a pixel of each island left without a bridge (every place forbidden)
@@ -2155,7 +2160,11 @@ def add_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None = None
             if i in touched:
                 continue
             check_cancel()
-            want = max(p.min_bridges, 2 if stats[i, cv2.CC_STAT_AREA] > double_px else 1)
+            want = per_island
+            if extra is not None and want > 1:
+                x0, y0, w0, h0 = (int(v) for v in stats[i, :4])
+                extra.append((x0, y0, lab[y0:y0 + h0, x0:x0 + w0] == i, want - 1))
+                want = 1
             def allowed(cs):
                 # not through a removed bridge, nor landing on an island left without a bridge
                 if forbid is None:
@@ -2170,6 +2179,9 @@ def add_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None = None
                                           wide=want > 1, bw=bw, unlimited=True))
                 if far and min(c[0] for c in far) < 1e6:
                     cands = far
+            if land is not None and cands:
+                cands = [(sc + (land(*q) if lab[q[1], q[0]] == main else land.most), a_, q, an)
+                         if q is not None and sc < 1e6 else (sc, a_, q, an) for sc, a_, q, an in cands]
             if not cands:
                 q = near(px, py, dv)
                 if q:
@@ -2384,6 +2396,7 @@ MECH_PEAK_MM = 10.0        # mobility peaks at least this far apart each get a b
 MECH_ANCHOR_MM = 3.0       # a bridge leaves the material within this distance of its peak
 MECH_LAND_SHARE = 0.5      # it lands on material moving less, by this share of the peak's mobility
 MECH_AREA_LEVEL = 0.5      # a mobile area: joined elements at least this mobile (one bridge a round)
+MECH_STEADY_MM = 10.0      # island bridges: bridge length a landing moving as much as the limit costs
 SPAN_BRIDGE_MAX_MM = 15.0  # longest structural bridge by default (setting `bridge_max_mm`)
 SPAN_MAX_BRIDGES = 150     # per layer (safety)
 _K8 = np.ones((3, 3), np.uint8)
@@ -2540,14 +2553,16 @@ def support_map(res: "Result", L: "Layer") -> np.ndarray | None:
 
 
 def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None = None,
-                       forbid: np.ndarray | None = None, supports: list | None = None) -> tuple[list, list]:
+                       forbid: np.ndarray | None = None, supports: list | None = None,
+                       owed: list | None = None) -> tuple[list, list, int]:
     """Structural bridges (see above), after the island and manual bridges (`supports`, already cut
     in `opening`: they hold as any material). Modifies `opening` in place. `forbid`: mask no bridge
-    may touch (bridges removed by hand).
+    may touch (bridges removed by hand). `owed`: island bridges still to place (`add_bridges` with
+    `extra`): one per island and per round, from where the island moves most, before the others.
     Returns (bridges [(x1, y1, x2, y2)] in pixels, weak spots still mobile after the last round
-    [(x, y, radius)] in pixels)."""
+    [(x, y, radius)] in pixels, islands still owed a bridge, number of owed island bridges placed)."""
     if not p.bridges or not p.struct_bridges:
-        return [], []
+        return [], [], len(owed or ()), 0
     ppm = p.px_per_mm
     bw = max(1, int(round(p.bridge_width_mm * ppm)))
     maxlen = p.bridge_max_mm * ppm
@@ -2565,12 +2580,16 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
         cv2.line(onb, a, q, 1, thickness=bw + 4)
         bridges.append((a[0], a[1], q[0], q[1]))
 
+    owed = [list(o) for o in owed or ()]
+    short = n_owed = 0
     mob = None
-    for rnd in range(MECH_ROUNDS + 1):
+    rounds = MECH_ROUNDS + max([o[3] for o in owed] + [0])
+    for rnd in range(rounds + 1):
         check_cancel()
         mob = mech.mobility(work, p, list(supports or ()) + bridges)
         peaks = mob.peaks(1.0, peak_r)
-        if rnd == MECH_ROUNDS or not peaks:
+        owing = [o for o in owed if o[3] > 0]
+        if rnd == rounds or not (peaks or owing):
             break
         # per load case, the displacement of an anchor (the most around its element) and of a
         # landing point (the least: the first material pixel may fall just off the grid's material)
@@ -2583,40 +2602,172 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
         # one bridge per mobile area in a round (the most mobile point of it): a bridge holds the
         # whole area, often; what it does not is seen at the next round
         claimed = np.zeros(mob.cells.shape, bool)
-        for x, y, v, c in peaks:
+        f = mob.f
+        todo = []
+        for o in owing:
+            # an island owed a bridge: from its most mobile point, even below the limit
+            x0, y0, m, _n = o
+            ox, oy = x0 % f, y0 % f            # aligned on the elements
+            hh, ww = -(-(m.shape[0] + oy) // f) * f, -(-(m.shape[1] + ox) // f) * f
+            al = np.zeros((hh, ww), np.uint8)
+            al[oy:oy + m.shape[0], ox:ox + m.shape[1]] = m
+            cells = al.reshape(hh // f, f, ww // f, f).max(axis=(1, 3))
+            ey_, ex_ = np.nonzero(cells)
+            cy, cx = ey_ + y0 // f, ex_ + x0 // f
+            ok_ = (cy < mob.cells.shape[0]) & (cx < mob.cells.shape[1])
+            cy, cx = cy[ok_], cx[ok_]
+            ok_ = mob.cells[cy, cx]
+            if not ok_.any():
+                o[3] = 0
+                short += 1
+                continue
+            cy, cx = cy[ok_], cx[ok_]
+            k = int(np.argmax(mob.idx[cy, cx]))
+            v = float(mob.idx[cy[k], cx[k]])
+            area = np.zeros(mob.cells.shape, bool)
+            area[cy, cx] = True
+            todo.append(((cx[k] + 0.5) * f, (cy[k] + 0.5) * f, v, int(mob.case[cy[k], cx[k]]), o, area))
+        todo += [(x, y, v, c, None, None) for x, y, v, c in peaks]
+        for x, y, v, c, o, island in todo:
             if len(bridges) >= SPAN_MAX_BRIDGES:
                 break
-            if any(math.hypot(x - gx, y - gy) < gr for gx, gy, gr in given) or claimed[mob.cell(x, y)]:
+            if o is None and (any(math.hypot(x - gx, y - gy) < gr for gx, gy, gr in given)
+                              or claimed[mob.cell(x, y)]):
                 continue
-            area = mob.region(x, y, MECH_AREA_LEVEL)
+            area = mob.region(x, y, MECH_AREA_LEVEL) if v >= MECH_AREA_LEVEL else np.zeros_like(claimed)
+            if island is not None:
+                area |= island
             claimed |= area
+            focus = (x, y)
+            if o is not None:
+                # an island: the most mobile point is often at its bridge (the hinge); from the end
+                # of the island farthest from its bridges
+                x0, y0, m, _n = o
+                pivot = [b for b in list(supports or ()) + bridges if _on_mask(m, x0, y0, b)]
+                area = island
+            else:
+                # a bridge near the peak holding the mobile area: the area turns on it (an island
+                # on one bridge, a piece held there and by a part that moves itself), the mobility
+                # peaks at that hinge; another bridge next to it would hold little
+                pivot = [b for b in list(supports or ()) + bridges
+                         if _seg_dist(x, y, b) <= peak_r and _touches(area, b, mob.f)]
+            tries = []                         # (anchors x, y, focus), in order
+            if pivot:
+                # from the far end of the area instead
+                fx, fy = _edge_in(work, area, mob.f)
+                if len(fx):
+                    d = np.min([_seg_dist(fx, fy, b) for b in pivot], axis=0)
+                    keep = d >= max(anchor_r, 0.6 * float(d.max()))
+                    f_ = int(np.argmax(d))
+                    tries.append((fx[keep], fy[keep], (float(fx[f_]), float(fy[f_]))))
+            # next to the peak (no room at the far end: better than nothing)
             ex, ey = _edge_near(work, x, y, anchor_r)
             if len(ex):                        # on the moving side
                 keep = Ja[mob.cell(ex, ey)] >= 0.5 * v
                 ex, ey = ex[keep], ey[keep]
+            tries.append((ex, ey, focus))
 
-            def ok(ax, ay, qx, qy, ln, Mac=Ma[c], Mlc=Ml[c], v=v, steady=True):
+            def ok(ax, ay, qx, qy, ln, Mac=Ma[c], Mlc=Ml[c], v=v, steady=True, o=o):
                 lq = mob.cell(qx, qy)
                 good = ((onb[ay, ax] == 0) & (onb[qy, qx] == 0)
                         & (Mlc[lq] <= Mac[mob.cell(ax, ay)] - MECH_LAND_SHARE * v))
+                if o is not None:              # off the island itself
+                    x0, y0, m, _n = o
+                    rx, ry = qx - x0, qy - y0
+                    inb = (rx >= 0) & (ry >= 0) & (rx < m.shape[1]) & (ry < m.shape[0])
+                    self_ = np.zeros(len(qx), bool)
+                    self_[inb] = m[ry[inb], rx[inb]]
+                    good &= ~self_
                 return good & (Jl[lq] < MECH_AREA_LEVEL) if steady else good
             # onto material that is not mobile itself first (a bridge between two loose parts
             # often holds neither: the next round put another one next to it, and again), away
             # from the structural bridges already there
             near = (bridges, MECH_ANCHOR_MM * ppm)
-            b = _ray_bridge(work, ex, ey, maxlen, ok, hidden, bw, focus=(x, y), forbid=forbid, avoid=near)
+            # an island's own bridge: below the limit nothing is mobile, and the nearest material
+            # is often a part that moves with the island (the mouth for a chin): onto solid
+            # material (as `_steady_cost`)
+            cost = None if o is None else functools.partial(_land_cost, Ml[c], mob, MECH_STEADY_MM * ppm)
+            b = None
+            for ex, ey, focus in tries:
+                b = _ray_bridge(work, ex, ey, maxlen, ok, hidden, bw, focus=focus, forbid=forbid, avoid=near,
+                                cost=cost)
+                if b is None:
+                    b = _ray_bridge(work, ex, ey, maxlen, functools.partial(ok, steady=False), hidden, bw,
+                                    focus=focus, forbid=forbid, avoid=near, cost=cost)
+                if b is not None:
+                    break
             if b is None:
-                b = _ray_bridge(work, ex, ey, maxlen, functools.partial(ok, steady=False), hidden, bw,
-                                focus=(x, y), forbid=forbid, avoid=near)
-            if b is None:
-                given.append((x, y, peak_r / 2))
+                if o is not None:
+                    short += 1
+                    o[3] = 0
+                else:
+                    given.append((x, y, peak_r / 2))
                 continue
             draw(*b)
             placed.append(bridges[-1])
-        if not placed:
+            if o is not None:
+                o[3] -= 1
+                n_owed += 1
+        if not placed and not any(o[3] > 0 for o in owed):
             break
+    short += sum(1 for o in owed if o[3] > 0)
     weak = [(float(x), float(y), float(peak_r / 2)) for x, y, _v, _c in mob.peaks(1.0, peak_r)] if mob else []
-    return bridges, weak
+    return bridges, weak, short, n_owed
+
+
+def _land_cost(Ml, mob, most, ax, ay, qx, qy):
+    return most * np.clip(Ml[mob.cell(qx, qy)], 0, 1)
+
+
+def _touches(area: np.ndarray, b, f: int) -> bool:
+    """Does an end of the bridge `b` (pixels) fall in or next to the elements `area` (bool, analysis
+    grid of `f` pixels an element)?"""
+    h, w = area.shape
+    for ex, ey in ((b[0], b[1]), (b[2], b[3])):
+        cy, cx = int(ey) // f, int(ex) // f
+        if area[max(0, cy - 1):min(h, cy + 2), max(0, cx - 1):min(w, cx + 2)].any():
+            return True
+    return False
+
+
+def _on_mask(m: np.ndarray, x0: int, y0: int, b, r: int = 2) -> bool:
+    """Does an end of the bridge `b` touch (within `r` px) the mask `m` placed at (x0, y0)?"""
+    for ex, ey in ((b[0], b[1]), (b[2], b[3])):
+        cx, cy = int(round(ex)) - x0, int(round(ey)) - y0
+        sub = m[max(0, cy - r):max(0, cy + r + 1), max(0, cx - r):max(0, cx + r + 1)]
+        if sub.size and sub.any():
+            return True
+    return False
+
+
+def _seg_dist(x, y, b) -> np.ndarray:
+    """Distance from the point(s) (x, y) to the segment of the bridge `b`."""
+    ax, ay, qx, qy = (float(v) for v in b[:4])
+    dx, dy = qx - ax, qy - ay
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 == 0 else np.clip(((np.asarray(x) - ax) * dx + (np.asarray(y) - ay) * dy) / L2, 0, 1)
+    return np.hypot(np.asarray(x) - (ax + t * dx), np.asarray(y) - (ay + t * dy))
+
+
+def _edge_in(work: np.ndarray, area: np.ndarray, f: int, most: int = 200) -> tuple:
+    """Edge pixels of the material `work` in the elements `area` (bool, analysis grid of `f`
+    pixels an element), at most `most` (evenly picked)."""
+    ys, xs = np.nonzero(area)
+    if not len(ys):
+        return np.zeros(0, int), np.zeros(0, int)
+    H, W = work.shape
+    x0, x1 = max(0, xs.min() * f - 1), min(W, (xs.max() + 1) * f + 1)
+    y0, y1 = max(0, ys.min() * f - 1), min(H, (ys.max() + 1) * f + 1)
+    sub = work[y0:y1, x0:x1]
+    e = (sub > 0) & (cv2.erode(sub, _K8, borderType=cv2.BORDER_REPLICATE) == 0)
+    ey, ex = np.nonzero(e)
+    ex, ey = ex + x0, ey + y0
+    keep = area[np.clip(ey // f, 0, area.shape[0] - 1), np.clip(ex // f, 0, area.shape[1] - 1)]
+    ex, ey = ex[keep], ey[keep]
+    if len(ex) > most:
+        sel = np.linspace(0, len(ex) - 1, most).astype(int)
+        ex, ey = ex[sel], ey[sel]
+    return ex, ey
 
 
 def _edge_near(work: np.ndarray, x: float, y: float, r: float, most: int = 200) -> tuple:
@@ -2675,16 +2826,39 @@ def cut_screen_bridges(opening: np.ndarray, segs: list | None, p: Params,
     return out
 
 
+def _steady_cost(opening: np.ndarray, p: Params, supports=None):
+    """Landing cost of the island bridges (`add_bridges`, `land`): the sheet without its islands is
+    analysed; landing on material that moves as much as the limit (a large piece barely held, the
+    mouth around a chin) costs MECH_STEADY_MM of bridge, on solid material almost nothing.
+    Returns cost(qx, qy) -> px, with `.most` the highest cost, or None (no island)."""
+    material = (opening == 0).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(material, connectivity=4)
+    main = _frame_label(lab, st)
+    if n <= 2 or not main:
+        return None
+    mob = mech.mobility((lab == main).astype(np.uint8), p, list(supports or ()))
+    Mx = cv2.erode(np.where(mob.cells, np.maximum(mob.M[0], mob.M[1]), np.inf).astype(np.float32), _K8)
+    most = MECH_STEADY_MM * p.px_per_mm
+
+    def cost(qx, qy):
+        return most * float(min(1.0, Mx[mob.cell(qx, qy)]))
+    cost.most = most
+    return cost
+
+
 def hold_material(opening: np.ndarray, p: Params, hidden: np.ndarray | None = None,
-                  forbid: np.ndarray | None = None, supports: list | None = None) -> tuple:
+                  forbid: np.ndarray | None = None, supports: list | None = None, per_island: int = 1) -> tuple:
     """Island bridges, then structural bridges. Modifies `opening` in place. `forbid`: mask no
     bridge may touch (automatic bridges removed by hand). `supports`: manual bridges already cut.
+    `per_island`: bridges each island gets at least (`add_bridges`).
     Returns (bridges, islands, short islands, structural bridges, weak spots without a bridge
     [(x, y, radius)] in pixels)."""
     if not p.bridges:
         return [], 0, 0, 0, []
+    owed = [] if p.struct_bridges else None   # further bridges of the islands: from the analysis
     if p.island_bridges:
-        bridges, n_isl, n_short = add_bridges(opening, p, hidden, forbid)
+        land = _steady_cost(opening, p, supports) if p.struct_bridges else None
+        bridges, n_isl, n_short = add_bridges(opening, p, hidden, forbid, owed, land, per_island)
         work = opening
     else:
         # island bridges off: the islands stay loose on purpose. The structural bridges are searched
@@ -2698,11 +2872,12 @@ def hold_material(opening: np.ndarray, p: Params, hidden: np.ndarray | None = No
         work = opening.copy()
         work[isl] = 255
     before = work.copy() if work is not opening else None
-    sb, weak = add_struct_bridges(work, p, hidden, forbid, list(supports or []) + bridges)
+    sb, weak, short, n_owed = add_struct_bridges(work, p, hidden, forbid, list(supports or []) + bridges, owed)
+    n_short += short
     if before is not None:
         cut = work != before
         opening[cut] = work[cut]
-    return bridges + sb, n_isl, n_short, len(sb), weak
+    return bridges + sb, n_isl, n_short, len(sb) - n_owed, weak
 
 
 # --------------------------------------------------------------------------

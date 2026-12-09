@@ -218,7 +218,9 @@ side) – a long thin strip, a piece pivoting on one bridge, a large piece hangi
 attachment – gets a short bridge from its most mobile point onto steadier material; the simulation
 is then made again with the new bridges, a few rounds. Small pieces move much less than large
 ones, so a fine motif is not covered with bridges. A face surrounded by hair may need long bridges
-across it (their longest length is a setting). A **support map** on the cards shows that mobility (how well each part is held). You can
+across it (their longest length is a setting). Each island gets one bridge, landing on solid
+material (a large piece barely held, as a mouth above a chin, is avoided); an island that moves too
+much, as a large one turning on that bridge, gets a structural bridge from its far end. A **support map** on the cards shows that mobility (how well each part is held). You can
 also **draw bridges by hand** or remove automatic ones; a hand-drawn bridge only strengthens its
 stencil (cut after the merges): it never changes what the layers paint once the bridges are retouched.
 

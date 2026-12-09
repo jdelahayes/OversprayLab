@@ -5,9 +5,8 @@
     "min_strip_mm": 1.5,
     "bridge_width_mm": 2.0,
     "min_area_mm2": 4.0,
-    "double_bridge_area_mm2": 300,
-    "min_bridges": 2,
-    "bridge_spacing_mm": 60,
+    "struct_bridges": true,
+    "mech_piece_mm": 8,
     "bridge_max_mm": 15,
     "sheet_color": "#e9dfc8"
   },
@@ -17,9 +16,8 @@
     "min_strip_mm": 0.8,
     "bridge_width_mm": 1.0,
     "min_area_mm2": 1.5,
-    "double_bridge_area_mm2": 600,
-    "min_bridges": 1,
-    "bridge_spacing_mm": 0,
+    "struct_bridges": false,
+    "mech_piece_mm": 10,
     "bridge_max_mm": 15,
     "sheet_color": "#d9dde2"
   },
@@ -29,9 +27,8 @@
     "min_strip_mm": 1.0,
     "bridge_width_mm": 1.5,
     "min_area_mm2": 2.5,
-    "double_bridge_area_mm2": 400,
-    "min_bridges": 1,
-    "bridge_spacing_mm": 80,
+    "struct_bridges": true,
+    "mech_piece_mm": 10,
     "bridge_max_mm": 15,
     "sheet_color": "#cfe0e6"
   }

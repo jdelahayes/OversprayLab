@@ -874,7 +874,7 @@ try {
     "Ponts de trame": "Screen bridges", "Ponts des îlots": "Island bridges",
     "Ponts des îlots : attachent à la feuille chaque îlot de matière (centre d'un O, d'un A…). Décoché : les îlots restent sans pont, à tenir autrement (recollés, maintenus à la pulvérisation) ; les ponts structurels ne les tiennent pas non plus.":
       "Island bridges: join each island of material (centre of an O, an A…) to the sheet. Unticked: the islands get no bridge and must be held some other way (glued back, held while spraying); the structural bridges do not hold them either.",
-    "Largeur des ponts (mm)": "Bridge width (mm)", "Ponts minimum par îlot": "Minimum bridges per island", "2 ponts au-delà de (mm²)": "2 bridges above (mm²)",
+    "Largeur des ponts (mm)": "Bridge width (mm)",
     "Pour les ponts automatiques et les ponts dessinés à la main (les ponts de trame ont leur propre largeur). Les réglages des ponts, sauf la case Ponts automatiques, font partie du matériau : ils sont enregistrés avec lui (section « Découpe »).":
       "For the automatic bridges and the bridges drawn by hand (the screen bridges have their own width). The bridge settings, except the Automatic bridges checkbox, are part of the material: they are saved with it (“Cutting” section).",
     "Pont structurel le plus long (mm)": "Longest structural bridge (mm)",
@@ -891,7 +891,7 @@ try {
       "Parts still too mobile, with no room for a bridge. Click the icon to show them on the layer (circled in red on the support map).",
     "Longueur maximale d'un pont structurel, en mm. Une grande pièce entourée d'une large ouverture (un visage au milieu des cheveux) ne peut être tenue tout autour que par des ponts longs à travers l'ouverture : augmenter cette longueur (30 à 50 mm) pour que le pontage automatique les place. Le pont le plus court possible reste toujours préféré.":
       "Longest structural bridge, in mm. A large piece surrounded by a wide opening (a face in the middle of the hair) can only be held all around by long bridges across the opening: raise this length (30 to 50 mm) for the automatic bridges to place them. The shortest possible bridge is always preferred.",
-    "Les ponts d'un même îlot sont répartis tout autour. Plus de ponts = îlots mieux tenus (papier, grands îlots), mais plus de traces à retoucher.": "An island's bridges are spread all around it. More bridges = better-held islands (paper, large islands), but more marks to touch up.",
+    "Un pont par îlot, posé vers la matière la plus solide. Avec les ponts structurels, un îlot qui bouge trop (grand îlot, pièce qui pivote sur son pont) en reçoit d'autres, depuis son extrémité la plus éloignée.": "One bridge per island, onto the most solid material. With structural bridges, an island that moves too much (a large island, a piece turning on its bridge) gets more, from its far end.",
     "Papier épais / carte (160-300 g/m²)": "Heavy paper / card (160-300 gsm)", "Vinyle adhésif": "Adhesive vinyl", "Mylar (0,1-0,19 mm)": "Mylar (0.1-0.19 mm)",
     "Le papier se déchire facilement : préférez des ponts larges et des bandes de matière généreuses.": "Paper tears easily: prefer wide bridges and generous material strips.",
     // Vectorisation
@@ -1409,8 +1409,6 @@ try {
     "Couleur de la matière sur les vues des couches (aperçu seulement : la découpe ne change pas). Enregistrée avec le matériau.":
       "Colour of the material on the layer views (preview only: the cut does not change). Saved with the material.",
     "Couleur dans la vue des couches": "Colour on the layer views",
-    "Nombre minimal de ponts par îlot (2 ou plus = îlot mieux tenu, mais plus de ponts visibles).": "Minimum number of bridges per island (2 or more = better-held island, but more visible bridges).",
-    "Au-delà de cette surface (mm²), un îlot reçoit au moins 2 ponts.": "Above this area (mm²), an island gets at least 2 bridges.",
     "Tolérance de simplification des contours : plus haut = moins de nœuds, contours moins fidèles.": "Outline simplification tolerance: higher = fewer nodes, less faithful outlines.",
     "Contours en courbes de Bézier (coupe plus douce) plutôt qu'en segments droits.": "Outlines as Bézier curves (smoother cut) rather than straight segments.",
     "Flou de l'aérographe utilisé par le rendu simulé, en mm.": "Airbrush blur used by the simulated render, in mm.",
@@ -1694,7 +1692,7 @@ try {
       (m, a, b, c, d, e) => `${a} paths · ${b} nodes · ${plural(c, "island")} · ${d} bridges${e ? ` · ${plural(e, "merge")}` : ""}`],
     [/^Fusion acceptée jusqu'à ([\d.]+) mm² modifiés \(zone visible\), sinon un pont\.$/,
       (m, a) => `Merge accepted up to ${a} mm² changed (visible area), otherwise a bridge.`],
-    [/^⚠ (\d+) îlot\(s\) sans place pour (\d+) ponts$/, (m, a, b) => `⚠ ${a} island(s) without room for ${b} bridges`],
+    [/^⚠ (\d+) îlot\(s\) sans place pour un pont$/, (m, a) => `⚠ ${a} island(s) without room for a bridge`],
     [/^⚠ (\d+) pièce\(s\) de matière libre\(s\), tenue\(s\) par aucun pont : elle\(s\) tombe\(nt\) à la découpe \(en rouge sur la carte du maintien\)$/,
       (m, n) => `⚠ ${n} loose piece(s) of material, held by no bridge: they fall when cut (red on the support map)`],
     [/^⚠ (\d+) partie\(s\) de matière tombent une fois découpée\(s\) en morceaux$/, (m, n) => `⚠ ${n} part(s) of material fall once cut into pieces`],

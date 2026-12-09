@@ -106,6 +106,15 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
 - A bridge lands first on material that is not mobile itself, away from the structural bridges
   already placed: a bridge between two loose parts (two pieces of a glasses rim) holds neither, and
   each round put another one next to it.
+- A bridge within MECH_PEAK_MM of a mobility peak and touching its mobile area is a hinge: the area
+  turns on it and the jump peaks there (an island on one bridge). The new bridge leaves from the far
+  end of the area (`_edge_in`), not next to it; next to the peak only if the far end has no room.
+- Island bridges: one per island (author's choice: the settings "2 bridges above an area" and
+  "minimum bridges per island" were removed; an island that moves too much gets structural
+  bridges). With the structural bridges on, its landing is costed by `_steady_cost` (the sheet
+  without its islands analysed: material moving as much as the limit costs MECH_STEADY_MM of
+  bridge). The seams of `parts.py` need two per island (`hold_material(per_island=2)`): the second
+  one goes to `add_struct_bridges` (`owed`), placed first in a round from the far end of the island.
 - The bridges already cut must be passed to the analysis (`sim_grid(..., bridges)`): a bridge
   narrower than two elements falls in the void forced along the core of the opening, the analysis
   does not see it and new bridges pile up side by side at the same place.

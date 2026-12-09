@@ -78,7 +78,7 @@ def parse_layer_parts(txt: str) -> dict[int, tuple[int, float, float, bool]]:
 def _key(opening: np.ndarray, p, n: int, seam_mm: float, overlap_mm: float, relaxed: bool = False) -> bytes:
     h = hashlib.blake2b(digest_size=20)
     h.update(repr((opening.shape, n, seam_mm, overlap_mm, relaxed, p.px_per_mm, p.min_opening_mm, p.min_strip_mm,
-                   p.min_area_mm2, p.double_bridge_area_mm2, p.min_bridges, p.struct_bridges, p.mech_piece_mm)).encode())
+                   p.min_area_mm2, p.struct_bridges, p.mech_piece_mm)).encode())
     h.update(np.ascontiguousarray(opening).tobytes())
     return h.digest()
 
@@ -107,10 +107,10 @@ def split_layer(opening: np.ndarray, p, n: int, seam_mm: float = PART_SEAM_MM,
 def _seams(opening: np.ndarray, p, width_mm: float) -> tuple[np.ndarray, list]:
     """(opening without the seam bands, seams [(x1, y1, x2, y2)] in pixels): placed like the bridges,
     `width_mm` wide, at least two per island, structural ones where the material is held from one side."""
-    q = replace(p, bridges=True, island_bridges=True, bridge_width_mm=width_mm, min_bridges=max(2, int(p.min_bridges)),
+    q = replace(p, bridges=True, island_bridges=True, bridge_width_mm=width_mm,
                 bridge_max_mm=pl.SPAN_BRIDGE_MAX_MM, struct_bridges=True)
     work = opening.copy()
-    seams, *_ = pl.hold_material(work, q)
+    seams, *_ = pl.hold_material(work, q, per_island=2)
     return work, [tuple(int(round(v)) for v in b[:4]) for b in seams]
 
 
