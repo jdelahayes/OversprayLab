@@ -2396,6 +2396,7 @@ MECH_PEAK_MM = 10.0        # mobility peaks at least this far apart each get a b
 MECH_ANCHOR_MM = 3.0       # a bridge leaves the material within this distance of its peak
 MECH_LAND_SHARE = 0.5      # it lands on material moving less, by this share of the peak's mobility
 MECH_AREA_LEVEL = 0.5      # a mobile area: joined elements at least this mobile (one bridge a round)
+MECH_HINGE_MM = 40.0       # a piece held by a single bridge: looked for this far from it
 MECH_STEADY_MM = 10.0      # island bridges: bridge length a landing moving as much as the limit costs
 SPAN_BRIDGE_MAX_MM = 15.0  # longest structural bridge by default (setting `bridge_max_mm`)
 SPAN_MAX_BRIDGES = 150     # per layer (safety)
@@ -2639,22 +2640,36 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
                 area |= island
             claimed |= area
             focus = (x, y)
+            fx = fy = np.zeros(0, int)         # edge of the piece turning on a bridge (`pivot`)
+            pivot = []
             if o is not None:
                 # an island: the most mobile point is often at its bridge (the hinge); from the end
                 # of the island farthest from its bridges
                 x0, y0, m, _n = o
                 pivot = [b for b in list(supports or ()) + bridges if _on_mask(m, x0, y0, b)]
                 area = island
+                if pivot:
+                    fx, fy = _edge_in(work, area, mob.f)
             else:
-                # a bridge near the peak holding the mobile area: the area turns on it (an island
-                # on one bridge, a piece held there and by a part that moves itself), the mobility
-                # peaks at that hinge; another bridge next to it would hold little
-                pivot = [b for b in list(supports or ()) + bridges
-                         if _seg_dist(x, y, b) <= peak_r and _touches(area, b, mob.f)]
+                # a hinge: a bridge near the peak that alone holds a piece (cut, the piece is loose:
+                # an island on one bridge). The mobility peaks there; another bridge next to it would
+                # hold little: from the far end of that piece instead
+                near_b = sorted((b for b in list(supports or ()) + bridges if _seg_dist(x, y, b) <= peak_r),
+                                key=lambda b: float(_seg_dist(x, y, b)))
+                for b in near_b:
+                    fx, fy = _hanging(work, b, bw, MECH_HINGE_MM * ppm)
+                    if len(fx):
+                        pivot = [b]
+                        break
+                else:
+                    # or a bridge tying the mobile area to steadier material (a piece held there and by
+                    # a part that moves itself); not one inside the area (a small piece hung at the
+                    # free end of a strip: the strip itself needs holding there)
+                    pivot = [b for b in near_b if _touches(area, b, mob.f) and not _inside(area, b, mob.f)]
+                    if pivot:
+                        fx, fy = _edge_in(work, area, mob.f)
             tries = []                         # (anchors x, y, focus), in order
             if pivot:
-                # from the far end of the area instead
-                fx, fy = _edge_in(work, area, mob.f)
                 if len(fx):
                     d = np.min([_seg_dist(fx, fy, b) for b in pivot], axis=0)
                     keep = d >= max(anchor_r, 0.6 * float(d.max()))
@@ -2717,6 +2732,45 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
 
 def _land_cost(Ml, mob, most, ax, ay, qx, qy):
     return most * np.clip(Ml[mob.cell(qx, qy)], 0, 1)
+
+
+def _hanging(work: np.ndarray, b, bw: int, r: float, most: int = 300) -> tuple:
+    """Edge pixels (x, y) of the piece of material the bridge `b` alone holds (cut, the piece is loose
+    within `r` px of the bridge), or empty arrays (the material is held elsewhere too, or the piece
+    is larger than that)."""
+    H, W = work.shape
+    mx, my = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    x0, x1, y0, y1 = max(0, int(mx - r)), min(W, int(mx + r)), max(0, int(my - r)), min(H, int(my + r))
+    sub = (work[y0:y1, x0:x1] > 0).astype(np.uint8)
+    a, q = np.array(b[:2], float), np.array(b[2:4], float)
+    u = q - a
+    u = u / max(1e-9, float(np.hypot(*u)))
+    cv2.line(sub, (int(round(a[0])) - x0, int(round(a[1])) - y0), (int(round(q[0])) - x0, int(round(q[1])) - y0),
+             0, thickness=bw)
+    n, lab = cv2.connectedComponents(sub, connectivity=4)
+    h, w = sub.shape
+    for e in (a - u * bw, q + u * bw):           # the material just past each end
+        ex, ey = int(round(e[0])) - x0, int(round(e[1])) - y0
+        r0 = bw + 2
+        win = lab[max(0, ey - r0):ey + r0 + 1, max(0, ex - r0):ex + r0 + 1]
+        ks = np.unique(win[win > 0])
+        for k in ks:
+            comp = lab == k
+            if comp[0].any() or comp[-1].any() or comp[:, 0].any() or comp[:, -1].any():
+                continue                         # reaches the window: held elsewhere
+            e_ = comp & (cv2.erode(comp.astype(np.uint8), _K8) == 0)
+            py, px = np.nonzero(e_)
+            if len(px) > most:
+                sel = np.linspace(0, len(px) - 1, most).astype(int)
+                px, py = px[sel], py[sel]
+            return px + x0, py + y0
+    return np.zeros(0, int), np.zeros(0, int)
+
+
+def _inside(area: np.ndarray, b, f: int) -> bool:
+    """Are both ends of the bridge `b` in the elements `area`?"""
+    h, w = area.shape
+    return all(area[min(h - 1, int(ey) // f), min(w - 1, int(ex) // f)] for ex, ey in ((b[0], b[1]), (b[2], b[3])))
 
 
 def _touches(area: np.ndarray, b, f: int) -> bool:

@@ -106,9 +106,12 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
 - A bridge lands first on material that is not mobile itself, away from the structural bridges
   already placed: a bridge between two loose parts (two pieces of a glasses rim) holds neither, and
   each round put another one next to it.
-- A bridge within MECH_PEAK_MM of a mobility peak and touching its mobile area is a hinge: the area
-  turns on it and the jump peaks there (an island on one bridge). The new bridge leaves from the far
-  end of the area (`_edge_in`), not next to it; next to the peak only if the far end has no room.
+- The jump peaks at a hinge: a bridge near a mobility peak that alone holds a piece (`_hanging`: cut,
+  the piece is loose within MECH_HINGE_MM). The new bridge leaves from the far end of that piece,
+  not next to the hinge. Otherwise a bridge tying the mobile area to steadier material counts as a
+  hinge of the area; one with both ends in the area does not (a small island hung at the free end
+  of a strip: the strip needs its bridge there, at its free end, not at its attached end). Next to
+  the peak only if the far end has no room.
 - Island bridges: one per island (author's choice: the settings "2 bridges above an area" and
   "minimum bridges per island" were removed; an island that moves too much gets structural
   bridges). With the structural bridges on, its landing is costed by `_steady_cost` (the sheet
