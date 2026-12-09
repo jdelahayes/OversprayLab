@@ -122,9 +122,16 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   is wrong – a bridge often steadies a whole large piece; plate bending (out of plane) is dominated
   by the sag of the whole sheet; AMG + CG ~250 iterations (thin strips), slower than SuperLU;
   PARDISO (MKL) 2-3x faster on 16 cores but 600 MB of dependency; GPU not worth it.
-- Speed: full material deeper than MECH_DEEP_MM is solved by 4x4 blocks (`_reduction`), ~1.5 s a
-  solve for an A3 layer. SuperLU releases the GIL (layers solve in parallel threads);
-  MECH_PARALLEL bounds the factorisations at the same time (memory).
+- Speed: full material deeper than MECH_DEEP_MM is solved by 4x4 blocks (`_reduction`), each
+  assembled directly as one bilinear element (same result as its 16 elements interpolated), ~1 s a
+  solve for an A3 layer, 0.6 s of it the factorisation. SuperLU releases the GIL (layers, and the
+  stencils of a layer cut into several, solve in parallel threads); MECH_PARALLEL (from the cores)
+  bounds the factorisations at the same time: SuperLU reserves ~2 GB an A3 layer, ~0.3 GB resident.
+  The cache keeps the displacement fields by memory (MECH_CACHE_MB), keyed without the reference
+  piece (it only scales them): the support maps hit it, a new piece size reuses the first analyses.
+  Tried and slower: orderings COLAMD, RCM, a nested dissection (MMD_AT_PLUS_A is best); coarser
+  blocks closer to the openings would stiffen the thin strips (bilinear elements lock in bending).
+  Skipping the solid-landing analysis for the seams of `parts.py` placed them worse.
 
 ## Layers cut into several stencils
 

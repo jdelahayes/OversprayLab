@@ -23,6 +23,7 @@ aggregation + CG) takes about 250 iterations here (thin strips), 7x slower than 
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 from collections import OrderedDict
 
@@ -37,8 +38,13 @@ MECH_RHO_MIN = 0.1      # elements with less material are void
 MECH_JUMP_MM = 3.0      # the jump of a point: against the material within this distance
 MECH_REF_GAP_MM = 1.5   # reference piece: width of the opening around it (its bridge's length)
 MECH_REF_MARGIN_MM = 15.0  # reference piece: material around the opening
-MECH_PARALLEL = 3       # factorisations at the same time (about 1 GB each for an A3 sheet)
-MECH_CACHE = 8          # mobility maps kept (support map, weak spots: the same stencil again)
+# factorisations at the same time: SuperLU reserves about 2 GB for an A3 layer but uses about
+# 0.3 GB of it (resident), the rest stays untouched
+MECH_PARALLEL = max(2, min(8, (os.cpu_count() or 4) // 2))
+# mobility maps kept, by memory (support map, weak spots: the same stencil again). A build makes
+# about 4 analyses a layer, in parallel: a few entries only would lose the last ones of most layers
+# (about 5 MB an entry for an A3 sheet)
+MECH_CACHE_MB = 256
 MECH_COARSE = 4         # deep in full material: blocks of this many elements a side solved as one
 MECH_DEEP_MM = 2.5      # ... all of them at least this far from any void
 
@@ -112,8 +118,10 @@ def sim_grid(work: np.ndarray, ppm: float, min_opening_mm: float, bridges=(),
 
 
 def _reduction(rho: np.ndarray, cells: np.ndarray, used: np.ndarray) -> tuple:
-    """Unknowns of the solve: (T, number of unknown nodes) with T (2 x used nodes, 2 x unknown
-    nodes) giving the displacement of every used node from the unknowns. Blocks of MECH_COARSE x
+    """Unknowns of the solve: (T, uid, number of unknown nodes, coarse blocks, mid) with T (2 x used
+    nodes, 2 x unknown nodes) giving the displacement of every used node from the unknowns, uid /
+    mid the index of each node among the used nodes / the unknowns (-1: none), coarse blocks (bool,
+    per block of MECH_COARSE x MECH_COARSE elements). Blocks of MECH_COARSE x
     MECH_COARSE elements all of full material at least MECH_DEEP_MM from any void are one bilinear
     element: their other nodes, and those on their sides, follow their corners (deep in the
     material the displacement is smooth; most of a sheet is such material, this divides the
@@ -123,6 +131,7 @@ def _reduction(rho: np.ndarray, cells: np.ndarray, used: np.ndarray) -> tuple:
     I, J = np.mgrid[0:h + 1, 0:w + 1]
     owner = np.full((h + 1, w + 1), -1, np.int64)
     hb, wb = h // B, w // B
+    blk = np.zeros((hb, wb), bool)
     if hb and wb:
         full = (cells & (rho >= 0.999)).astype(np.uint8)
         deep = cv2.distanceTransform(full, cv2.DIST_L2, 3) >= MECH_DEEP_MM * MECH_PPM
@@ -157,7 +166,7 @@ def _reduction(rho: np.ndarray, cells: np.ndarray, used: np.ndarray) -> tuple:
     n_u, n_m = len(uy), len(my)
     T = sp.csr_matrix((np.concatenate([v, v]), (np.concatenate([2 * r, 2 * r + 1]), np.concatenate([2 * c, 2 * c + 1]))),
                       shape=(2 * n_u, 2 * n_m))
-    return T, uid, n_m
+    return T, uid, n_m, blk, mid
 
 
 def solve(rho: np.ndarray, cells: np.ndarray) -> np.ndarray:
@@ -174,27 +183,53 @@ def solve(rho: np.ndarray, cells: np.ndarray) -> np.ndarray:
     used = np.zeros((h + 1, w + 1), bool)
     for cy, cx in corners:
         used[cy, cx] = True
-    T, uid, n_m = _reduction(rho, cells, used)
+    T, uid, n_m, blk, mid = _reduction(rho, cells, used)
     if not n_m:
         return node
+    # the elements of a coarse block are assembled as one bilinear element (below): only the others
+    # one by one, on the used nodes, then brought to the unknowns by T
+    B = MECH_COARSE
+    hb, wb = blk.shape
+    if blk.any():
+        inblk = np.zeros((h, w), bool)
+        inblk[:hb * B, :wb * B] = np.repeat(np.repeat(blk, B, 0), B, 1)
+        ey, ex = np.nonzero(cells & ~inblk)
+        corners = ((ey + 1, ex), (ey + 1, ex + 1), (ey, ex + 1), (ey, ex))
     edof = np.stack([d for cy, cx in corners for d in (2 * uid[cy, cx], 2 * uid[cy, cx] + 1)], 1)
     st = rho[ey, ex].astype(np.float64)
-    iK = np.repeat(edof, 8, axis=1).ravel()
-    jK = np.tile(edof, (1, 8)).ravel()
-    sK = (_KE.ravel()[None, :] * st[:, None]).ravel()
-    Nu = T.shape[0]
-    K = sp.csr_matrix((sK, (iK, jK)), shape=(Nu, Nu))
+    Nu, Nr = T.shape
+    K = sp.csr_matrix(((_KE.ravel()[None, :] * st[:, None]).ravel(),
+                       (np.repeat(edof, 8, axis=1).ravel(), np.tile(edof, (1, 8)).ravel())), shape=(Nu, Nu))
     F = np.zeros((Nu, 2))
     load = st / 4
     for c in range(4):
         for case, comp in ((0, 1), (1, 0)):
             np.add.at(F[:, case], edof[:, 2 * c + comp], load)
     Tt = T.T.tocsr()
-    Kr = (Tt @ K @ T).tocsc()
+    Kr = Tt @ K @ T
+    Fr = Tt @ F
+    by, bx = np.nonzero(blk)
+    if len(by):
+        # a coarse block: one bilinear element on its corners (in the plane, the stiffness of a
+        # square element does not depend on its size; its weight goes a quarter to each corner).
+        # The same as its elements interpolated from the corners, without assembling them.
+        y0, x0 = by * B, bx * B
+        rb = rho[:hb * B, :wb * B].reshape(hb, B, wb, B).mean(axis=(1, 3))[by, bx].astype(np.float64)
+        cm = [mid[y0 + B, x0], mid[y0 + B, x0 + B], mid[y0, x0 + B], mid[y0, x0]]
+        cdof = np.stack([d for m in cm for d in (np.where(m >= 0, 2 * m, -1), np.where(m >= 0, 2 * m + 1, -1))], 1)
+        i_, j_ = np.repeat(cdof, 8, axis=1).ravel(), np.tile(cdof, (1, 8)).ravel()
+        v_ = (_KE.ravel()[None, :] * rb[:, None]).ravel()
+        k = (i_ >= 0) & (j_ >= 0)
+        Kr = Kr + sp.csr_matrix((v_[k], (i_[k], j_[k])), shape=(Nr, Nr))
+        cl = rb * (B * B / 4)
+        for c in range(4):
+            for case, comp in ((0, 1), (1, 0)):
+                dd = cdof[:, 2 * c + comp]
+                np.add.at(Fr[:, case], dd[dd >= 0], cl[dd >= 0])
+    Kr = Kr.tocsc()
     # a piece hinged at one node only is a mechanism: a tiny spring everywhere keeps K regular (it
     # then moves a lot: very mobile, as it is)
     Kr = (Kr + sp.identity(Kr.shape[0], format="csc") * (1e-9 * float(Kr.diagonal().max()))).tocsc()
-    Fr = Tt @ F
     with _SEM:
         lu = spla.splu(Kr, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0,
                        options=dict(SymmetricMode=True))
@@ -264,9 +299,9 @@ class Mobility:
     load case divided by the reference jump, `cells`: elements of material, `f`: full-resolution
     pixels per element."""
 
-    def __init__(self, node, cells, ref, ppm):
+    def __init__(self, M, J, cells, ref, ppm):
+        """`M`, `J`: `_fields` of the solve (not divided by the reference jump `ref`)."""
         self.cells, self.ref, self.f = cells, ref, pool(ppm)
-        M, J = _fields(node, cells, ppm)
         self.M = (M / ref).astype(np.float32)
         Jn = J / ref
         self.case = np.argmax(Jn, axis=0).astype(np.uint8)
@@ -310,7 +345,8 @@ class Mobility:
 
 def _key(work: np.ndarray, p, bridges) -> bytes:
     h = hashlib.blake2b(digest_size=20)
-    h.update(repr((work.shape, p.px_per_mm, p.min_opening_mm, p.mech_piece_mm, p.bridge_width_mm,
+    # not the reference piece: it only scales the result (a new size reuses the analyses)
+    h.update(repr((work.shape, p.px_per_mm, p.min_opening_mm, p.bridge_width_mm,
                    sorted(tuple(round(float(v), 1) for v in b) for b in bridges))).encode())
     h.update(np.ascontiguousarray(work > 0).tobytes())
     return h.digest()
@@ -320,11 +356,11 @@ def _grid(work: np.ndarray, p, bridges) -> tuple:
     return sim_grid(work, p.px_per_mm, p.min_opening_mm, bridges, p.bridge_width_mm * p.px_per_mm)
 
 
-def _keep(key: bytes, mob: Mobility) -> None:
+def _keep(key: bytes, raw: tuple) -> None:
     with _LOCK:
-        _CACHE[key] = mob
+        _CACHE[key] = raw
         _CACHE.move_to_end(key)
-        while len(_CACHE) > MECH_CACHE:
+        while len(_CACHE) > 1 and sum(sum(a.nbytes for a in r) for r in _CACHE.values()) > MECH_CACHE_MB * 2**20:
             _CACHE.popitem(last=False)
 
 
@@ -334,11 +370,12 @@ def mobility(work: np.ndarray, p, bridges=()) -> Mobility:
     structural bridges left."""
     key = _key(work, p, bridges)
     with _LOCK:
-        if key in _CACHE:
+        raw = _CACHE.get(key)
+        if raw is not None:
             _CACHE.move_to_end(key)
-            return _CACHE[key]
-    ref = reference(p)
-    rho, cells = _grid(work, p, bridges)
-    out = Mobility(solve(rho, cells), cells, ref, p.px_per_mm)
-    _keep(key, out)
-    return out
+    if raw is None:
+        rho, cells = _grid(work, p, bridges)
+        M, J = _fields(solve(rho, cells), cells, p.px_per_mm)
+        raw = (M.astype(np.float32), J.astype(np.float32), cells)
+        _keep(key, raw)
+    return Mobility(*raw, reference(p), p.px_per_mm)

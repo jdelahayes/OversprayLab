@@ -3467,8 +3467,8 @@ def _parts_job(s: np.ndarray, split: tuple, hidden: np.ndarray | None, p: Params
     drawn, states), bridge_cut)] of each stencil, report of the split)."""
     shares, report = split
     paints = [m > 0 for m in shares]
-    out = []
-    for k, m in enumerate(shares):
+
+    def stencil(k, m):
         check_cancel()
         others = np.logical_or.reduce([x for j, x in enumerate(paints) if j != k])
         hid = others if hidden is None else (hidden | others)
@@ -3478,7 +3478,16 @@ def _parts_job(s: np.ndarray, split: tuple, hidden: np.ndarray | None, p: Params
         pre = o.copy() if needs_pre(segs) else None
         held = hold_material(o, p, hid, forbid, m_drawn)
         held, l_drawn, l_states = late_manual(o, pre, held, segs, p, m_drawn)
-        out.append((o, held, vectorize(o, p), (m_drawn + l_drawn, m_states + l_states), _bridge_cut(m, o)))
+        return o, held, vectorize(o, p), (m_drawn + l_drawn, m_states + l_states), _bridge_cut(m, o)
+    if PARALLEL == "none" or len(shares) < 2:
+        out = [stencil(k, m) for k, m in enumerate(shares)]
+    else:
+        # the stencils in parallel (their structural bridges: mostly the factorisations, which
+        # release the GIL); own threads, not run_threads' pool (this runs inside a layer job)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(len(shares), thread_name_prefix="stencil") as ex:
+            futures = [ex.submit(contextvars.copy_context().run, stencil, k, m) for k, m in enumerate(shares)]
+            out = [f.result() for f in futures]
     union = np.zeros_like(s)
     for o, *_ in out:
         union |= o
