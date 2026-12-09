@@ -3,3 +3,4 @@ opencv-python-headless>=4.10
 flask>=3.0
 onnxruntime>=1.17
 pillow>=11.3
+scipy>=1.14

@@ -47,7 +47,6 @@ from . import pipeline as pl
 PART_MAX = 3               # stencils per layer
 PART_SEAM_MM = 3.0         # default width of the seams (material tab held across another stencil)
 PART_OVERLAP_MM = 0.5      # default overlap of the stencils of a layer (painted twice)
-PART_SPACING_MM = 80.0     # seams of the parts held from one side only, when the structural bridges are off
 PART_THIN_MM = 3.0         # material thinner than this between two pieces: best in different stencils
 SEAM_WEIGHT_MM = 10.0      # weight of a seam between two pieces (as that length of thin material)
 STRIP_WEIGHT = 20.0        # relaxed: material narrower than the minimum strip weighs this much more
@@ -79,7 +78,7 @@ def parse_layer_parts(txt: str) -> dict[int, tuple[int, float, float, bool]]:
 def _key(opening: np.ndarray, p, n: int, seam_mm: float, overlap_mm: float, relaxed: bool = False) -> bytes:
     h = hashlib.blake2b(digest_size=20)
     h.update(repr((opening.shape, n, seam_mm, overlap_mm, relaxed, p.px_per_mm, p.min_opening_mm, p.min_strip_mm,
-                   p.min_area_mm2, p.double_bridge_area_mm2, p.min_bridges, p.bridge_spacing_mm)).encode())
+                   p.min_area_mm2, p.double_bridge_area_mm2, p.min_bridges, p.struct_bridges, p.mech_piece_mm)).encode())
     h.update(np.ascontiguousarray(opening).tobytes())
     return h.digest()
 
@@ -109,8 +108,7 @@ def _seams(opening: np.ndarray, p, width_mm: float) -> tuple[np.ndarray, list]:
     """(opening without the seam bands, seams [(x1, y1, x2, y2)] in pixels): placed like the bridges,
     `width_mm` wide, at least two per island, structural ones where the material is held from one side."""
     q = replace(p, bridges=True, island_bridges=True, bridge_width_mm=width_mm, min_bridges=max(2, int(p.min_bridges)),
-                bridge_max_mm=pl.SPAN_BRIDGE_MAX_MM, struct_bridges=True, struct_rigid_mm=pl.SPAN_RIGID_MM,
-                bridge_spacing_mm=p.bridge_spacing_mm if p.bridge_spacing_mm > 0 else PART_SPACING_MM)
+                bridge_max_mm=pl.SPAN_BRIDGE_MAX_MM, struct_bridges=True)
     work = opening.copy()
     seams, *_ = pl.hold_material(work, q)
     return work, [tuple(int(round(v)) for v in b[:4]) for b in seams]

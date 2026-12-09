@@ -96,6 +96,24 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   smoothed logits (a skeleton gave the same lines 5x slower). Uses `outline_follow_mm`
   (advised 8 mm); the zone's channel setting is ignored (hidden in the UI).
 
+## Structural bridges (mechanical analysis)
+
+- `overspraylab/mechanics.py` (scipy): plane-stress finite elements at MECH_PPM (2/mm), the frame
+  held, own weight along y and x; mobility = displacement minus the least one within 3 mm, divided
+  by that of the reference piece (`mech_piece_mm`, one side bridge). `add_struct_bridges`: one
+  bridge per mobile area (mobility >= 0.5 around a peak >= 1) per round, then the whole sheet is
+  solved again (MECH_ROUNDS). The support map and `_still_weak` reuse the cached last analysis.
+- The bridges already cut must be passed to the analysis (`sim_grid(..., bridges)`): a bridge
+  narrower than two elements falls in the void forced along the core of the opening, the analysis
+  does not see it and new bridges pile up side by side at the same place.
+- Tried and rejected: a local update (solving again only around the new bridges, the rest kept)
+  is wrong – a bridge often steadies a whole large piece; plate bending (out of plane) is dominated
+  by the sag of the whole sheet; AMG + CG ~250 iterations (thin strips), slower than SuperLU;
+  PARDISO (MKL) 2-3x faster on 16 cores but 600 MB of dependency; GPU not worth it.
+- Speed: full material deeper than MECH_DEEP_MM is solved by 4x4 blocks (`_reduction`), ~1.5 s a
+  solve for an A3 layer. SuperLU releases the GIL (layers solve in parallel threads);
+  MECH_PARALLEL bounds the factorisations at the same time (memory).
+
 ## Layers cut into several stencils
 
 - `overspraylab/parts.py`, setting `layer_parts` ("3=2:3:0.5:1", set on the layer cards, flat-colour

@@ -24,6 +24,7 @@ from overspraylab import projects
 from overspraylab import timings
 from overspraylab import split as splitmod
 from overspraylab import parts as partsmod
+from overspraylab import mechanics as mechmod
 from overspraylab.svg_export import _LANG, export_zip, project_files
 
 ROOT = Path(__file__).parent
@@ -1738,7 +1739,7 @@ timings.instrument(vars(pl), (
     "lines_into_layers", "merge_line_islands", "subject_silhouette", "detect_key_details", "_picked_lines", "gap_lines", "_line_candidates",
     "_compute_candidates", "_image_grad", "_line_response", "_along_contours", "_crest", "_fdog_strength",
     "run_layer_jobs", "layer_job", "_parts_job", "strict_again", "fill_specks", "apply_manual_bridges", "merge_zones", "hold_material", "add_bridges",
-    "add_struct_bridges", "_ray_bridge", "_held_dist", "_enclosed", "_prune_struct", "_prune_check", "_still_weak", "late_manual",
+    "add_struct_bridges", "_ray_bridge", "_still_weak", "late_manual",
     "loose_pieces", "vectorize", "image_sim", "simulate_sheet", "delta_e",
     "layer_view", "layer_overlays", "opening_without_bridges", "registration_shapes", "positioning"))
 # stencil pieces: a layer's split (_make: seam search, lost material, crossings, holes), the crosses
@@ -1747,6 +1748,8 @@ timings.instrument(vars(splitmod), ("layer_split", "_make", "_search", "_lost", 
                                      "piece_crosses", "split_json", "piece_cuts"))
 # layers cut into several stencils: the share (seams, graph of the pieces, their colouring)
 timings.instrument(vars(partsmod), ("split_layer", "_split", "_seams", "_tip_seams", "_graph", "colour_pieces"))
+# mechanical analysis (structural bridges, support map): the grid, the factorisation and its solve
+timings.instrument(vars(mechmod), ("mobility", "reference", "sim_grid", "solve"))
 timings.instrument(globals(), ("compute", "pre_view", "png_b64", "rgba_b64", "zone_regions", "subject_area"))
 
 

@@ -210,13 +210,15 @@ with optional interruptions to hold it like bridges.
 
 Material presets set the minimum opening, strip and piece area, and the colour of the material on
 the layer views (preview only). Bridges are short, kept away from
-other edges and placed where possible under darker paint. **Structural bridges** hold long thin
-strips and large pieces (*Bridges* section: their spacing, their longest length – a face
-surrounded by hair needs long bridges across it – and the width of attachment that holds a piece:
-raised, a piece narrower than it gets bridges even when widely joined on one side). Each opening
-is bridged for itself: a bridge joining a piece to itself (across an eye of a face held from one
-side only) does not count as holding that piece, and a piece held by a single bridge that reaches
-far from it gets a second one. A **support map** on the cards shows how well each part is held. You can
+other edges and placed where possible under darker paint. **Structural bridges** come from a
+**mechanical simulation** of the sheet (finite elements in its plane, held by its frame, under its
+own weight both ways, with scipy): the material that moves relative to the material next to it as
+much as a reference piece (*Bridges* section: a square of that size held by a single bridge on its
+side) – a long thin strip, a piece pivoting on one bridge, a large piece hanging from a narrow
+attachment – gets a short bridge from its most mobile point onto steadier material; the simulation
+is then made again with the new bridges, a few rounds. Small pieces move much less than large
+ones, so a fine motif is not covered with bridges. A face surrounded by hair may need long bridges
+across it (their longest length is a setting). A **support map** on the cards shows that mobility (how well each part is held). You can
 also **draw bridges by hand** or remove automatic ones; a hand-drawn bridge only strengthens its
 stencil (cut after the merges): it never changes what the layers paint once the bridges are retouched.
 
