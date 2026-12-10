@@ -1216,6 +1216,9 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     k = p.n_layers + (1 if p.skip_support else 0)
     lab = cv2.cvtColor(sm, cv2.COLOR_BGR2LAB).astype(np.float32)
     L100 = lab[..., 0] * (100.0 / 255.0)
+    # thin strokes protected from the majority filter: searched while the tones are computed
+    prot_job = (_inner_pool().submit(contextvars.copy_context().run, thin_features, L100, p.px_per_mm)
+                if p.protect_lines and PARALLEL != "none" else None)
     if gray:
         feat = lab[..., :1]
     else:
@@ -1278,7 +1281,7 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     check_cancel()
     if p.protect_lines:
         # thin strokes (dark or light) keep their own tone instead of being swallowed by the area around
-        prot = thin_features(L100, p.px_per_mm)
+        prot = prot_job.result() if prot_job is not None else thin_features(L100, p.px_per_mm)
         if fg is not None:
             prot &= fg
         labels = np.where(prot, before, labels)
@@ -1732,6 +1735,7 @@ def exclusive_layers(masks: list, targets: list, p: Params, extra_area_mm2: floa
     for k in range(n):                       # the layer of its tone (targets are disjoint)
         owner[multi & (masks[k] > 0) & (targets[k] > 0)] = k
     out = list(masks)
+    todo = []
     for k in range(n):
         take = multi & (masks[k] > 0) & (owner != k)
         if p.under_darker:
@@ -1739,7 +1743,13 @@ def exclusive_layers(masks: list, targets: list, p: Params, extra_area_mm2: floa
         if keep and k in keep:
             take &= ~(keep[k] > 0)
         if take.any():
-            out[k] = trim_taken(masks[k], take, p, extra_area_mm2, exempts[k] if exempts else None)
+            todo.append((k, take))
+    # each layer gives up its own spots: trimmed in parallel
+    trimmed = run_inner([(lambda k=k, take=take: trim_taken(masks[k], take, p, extra_area_mm2,
+                                                            exempts[k] if exempts else None))
+                         for k, take in todo])
+    for (k, _), m in zip(todo, trimmed):
+        out[k] = m
     return out
 
 
@@ -4294,6 +4304,29 @@ def run_threads(funcs: list) -> list:
     return [f.result() for f in futures]
 
 
+_INNER = None
+_INNER_LOCK = threading.Lock()
+
+
+def _inner_pool():
+    global _INNER
+    with _INNER_LOCK:
+        if _INNER is None:
+            from concurrent.futures import ThreadPoolExecutor
+            _INNER = ThreadPoolExecutor(max(2, min(8, (os.cpu_count() or 2) - 1)), thread_name_prefix="inner")
+    return _INNER
+
+
+def run_inner(funcs: list) -> list:
+    """run_threads for the small independent steps of one function (a layer each, a band of the
+    sheet each): its own pool, so it may be called from anywhere, a run_threads function or a layer
+    job included. The functions must not call run_inner themselves."""
+    if PARALLEL == "none" or len(funcs) < 2:
+        return [f() for f in funcs]
+    futures = [_inner_pool().submit(contextvars.copy_context().run, f) for f in funcs]
+    return [f.result() for f in futures]
+
+
 # Results of the last layer jobs, by content of their inputs: a change that leaves a layer as it
 # was (e.g. an effect of another layer) does not recompute its merges, bridges and paths.
 _JOB_CACHE: dict = {}
@@ -4342,7 +4375,7 @@ def _run_jobs(jobs: list) -> list:
 
 
 def run_layer_jobs(jobs: list) -> list:
-    keys = [_job_key(j) for j in jobs]
+    keys = run_inner([(lambda j=j: _job_key(j)) for j in jobs])     # (hashlib releases the GIL)
     todo = [i for i, k in enumerate(keys) if k not in _JOB_CACHE]
     done = _run_jobs([jobs[i] for i in todo])
     for i, r in zip(todo, done):
@@ -4497,8 +4530,10 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
                 if excl and pe.outline_exclusive:
                     alone[li] = stroke if li not in alone else (alone[li] | stroke)
         detect_painted = painted
+        cleaned_lines = {}                # layer -> (stroke, its line cleaned): not cleaned twice
         for li, stroke in strokes.items():
             line = clean_mask(stroke, p)
+            cleaned_lines[li] = (stroke, line)
             targets[li] = targets[li] | stroke
             before = cleaned_all[li]
             cleaned_all[li] = clean_mask(cleaned_all[li] | line, p, relaxed=li in relax)
@@ -4514,12 +4549,17 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
                         if extra_k.any():
                             cleaned_all[li] = trim_taken(cleaned_all[li], extra_k, p)
         for li, stroke in alone.items():  # only their layer paints these lines
-            line = (clean_mask(stroke, p) > 0) & (cleaned_all[li] > 0)
-            for k in range(len(cleaned_all)):
-                if k != li and (cleaned_all[k][line] > 0).any():
-                    cleaned_all[k] = trim_taken(cleaned_all[k], line, p, extra_area, exempts[k])
-                    targets[k] = np.where(line, np.uint8(0), targets[k])
-                    pre_fx[k] = np.where(line, np.uint8(0), pre_fx[k])
+            s0, l0 = cleaned_lines.get(li, (None, None))
+            same = s0 is not None and (s0 is stroke or np.array_equal(s0, stroke))
+            line = ((l0 if same else clean_mask(stroke, p)) > 0) & (cleaned_all[li] > 0)
+            others = [k for k in range(len(cleaned_all)) if k != li and (cleaned_all[k][line] > 0).any()]
+            # each of the other layers gives up the lines on its own: trimmed in parallel
+            trimmed = run_inner([(lambda k=k: trim_taken(cleaned_all[k], line, p, extra_area, exempts[k]))
+                                 for k in others])
+            for k, m in zip(others, trimmed):
+                cleaned_all[k] = m
+                targets[k] = np.where(line, np.uint8(0), targets[k])
+                pre_fx[k] = np.where(line, np.uint8(0), pre_fx[k])
 
     # Each layer (bridges + vectorisation) is independent of the others: computed in parallel
     by_layer = manual.assign("color", [(li + 1, prep.palette[ci]) for li, ci in enumerate(color_ids)])
@@ -4709,8 +4749,10 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
                 img_part = _retouched_opening(layers[li].opening, layers[li].bridge_cut)[Y0:Y0 + H, X0:X0 + W] > 0
                 if (img_part & excluded).any() or (cleaned_all[li][excluded] > 0).any():
                     redo.append(li)
-            for li in redo:
-                cleaned_all[li] = trim_taken(cleaned_all[li], excluded, p, extra_area, exempts[li])
+            trimmed = run_inner([(lambda li=li: trim_taken(cleaned_all[li], excluded, p, extra_area, exempts[li]))
+                                 for li in redo])
+            for li, m in zip(redo, trimmed):
+                cleaned_all[li] = m
                 targets[li] = np.where(excluded, np.uint8(0), targets[li])
                 pre_fx[li] = np.where(excluded, np.uint8(0), pre_fx[li])
         todo = list(range(len(color_ids))) if p_first is not None else sorted(set(redo) | alone)
@@ -5339,8 +5381,23 @@ def thin_features(L100: np.ndarray, ppm: float, floor: float = 6.0) -> np.ndarra
     """Thin dark or light strokes (~0.5 to ~2.5 mm wide: eyes, eyebrows, nostrils, strands) that
     the majority filter would swallow: band of strong Hessian ridge response, small specks removed."""
     scales = (0.25, 0.5, 0.9)
-    r = np.maximum(_line_response(L100, ppm, "ridge", True, scales),
-                   _line_response(L100, ppm, "ridge", False, scales))
+    # = max of _line_response(L100, ppm, "ridge", dark, scales) for dark True and False: the same
+    # operations, the Hessian and the slope computed once for both
+    dark, light = np.zeros(L100.shape, np.float32), np.zeros(L100.shape, np.float32)
+    for smm in scales:
+        sig = max(0.8, smm * ppm)
+        g = cv2.GaussianBlur(L100, (0, 0), sig)
+        dxx = cv2.Sobel(g, cv2.CV_32F, 2, 0, ksize=3)
+        dyy = cv2.Sobel(g, cv2.CV_32F, 0, 2, ksize=3)
+        dxy = cv2.Sobel(g, cv2.CV_32F, 1, 1, ksize=3)
+        tr, root = dxx + dyy, np.sqrt((dxx - dyy) ** 2 + 4 * dxy * dxy)
+        gx = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3) / 8
+        gy = cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3) / 8
+        slope = np.sqrt(gx * gx + gy * gy) * sig
+        for lam, resp in (((tr + root) / 2, dark), (-(tr - root) / 2, light)):
+            r = np.maximum(lam, 0) * sig * sig
+            np.maximum(resp, r * np.exp(-(slope / (r + 1e-3)) ** 2 / 2), out=resp)
+    r = np.maximum(dark, light)
     m = (r > floor).astype(np.uint8) * 255
     return remove_small(m, max(4, int(1.0 * ppm * ppm))) > 0
 
@@ -6606,6 +6663,7 @@ def positioning(res: Result) -> dict:
 # so their ids cannot be reused while it lives.
 _SIM_PREFIX: list = []
 _SIM_LOCK = threading.Lock()
+SIM_BANDS = 8              # the render paints each layer in this many bands of rows, in parallel
 
 
 def simulate_sheet(res: Result, keep: bool = False) -> np.ndarray:
@@ -6638,6 +6696,20 @@ def simulate_sheet(res: Result, keep: bool = False) -> np.ndarray:
     # canvas * (1 - a) + colour * a, in place.
     r = (int(round(sig * 8 + 1)) | 1) // 2 + 2
     H, W = shape
+    bands = np.linspace(0, H, SIM_BANDS + 1).astype(int)
+
+    def paint(mask, x0, y0, x1, y1, col, b0, b1):
+        """The layer over the rows b0..b1 of the canvas. canvas * (1 - a) + colour * a with OpenCV on
+        3-channel copies of a: the same float32 operations as numpy, without its slow broadcast of
+        a over the 3 channels."""
+        r0, r1 = max(y0, b0), min(y1, b1)
+        if r0 >= r1:
+            return
+        a = 0.97 * mask[r0 - y0:r1 - y0]
+        sub = canvas[r0:r1, x0:x1]
+        cv2.multiply(sub, cv2.merge([1 - a] * 3), dst=sub)
+        cv2.add(sub, cv2.multiply(cv2.merge([a] * 3), col), dst=sub)
+
     for L in layers[start:]:
         check_cancel()
         x, y, w, h = cv2.boundingRect(L.opening)
@@ -6646,14 +6718,15 @@ def simulate_sheet(res: Result, keep: bool = False) -> np.ndarray:
         x0, y0, x1, y1 = max(0, x - r), max(0, y - r), min(W, x + w + r), min(H, y + h + r)
         mask = cv2.GaussianBlur(L.opening[y0:y1, x0:x1].astype(np.float32) / 255.0, (0, 0), sig)
         check_cancel()
-        # canvas * (1 - a) + colour * a with OpenCV on 3-channel copies of a: the same float32
-        # operations as numpy, without its slow broadcast of a over the 3 channels
-        a = 0.97 * mask
-        sub = canvas[y0:y1, x0:x1]
-        cv2.multiply(sub, cv2.merge([1 - a] * 3), dst=sub)
         col = tuple(float(c) for c in np.asarray(L.color, np.float32)) + (0.0,)
-        cv2.add(sub, cv2.multiply(cv2.merge([a] * 3), col), dst=sub)
-    out = np.clip(canvas, 0, 255).astype(np.uint8)
+        # each pixel goes through the same operations: painted band by band, in parallel
+        run_inner([functools.partial(paint, mask, x0, y0, x1, y1, col, b0, b1)
+                   for b0, b1 in zip(bands[:-1], bands[1:])])
+    out = np.empty(canvas.shape, np.uint8)
+
+    def to_bytes(b0, b1):
+        out[b0:b1] = np.clip(canvas[b0:b1], 0, 255).astype(np.uint8)
+    run_inner([functools.partial(to_bytes, b0, b1) for b0, b1 in zip(bands[:-1], bands[1:])])
     if keep and layers:
         with _SIM_LOCK:
             _SIM_PREFIX[:] = [(setting, [(L.opening, np.array(L.color)) for L in layers], canvas)]

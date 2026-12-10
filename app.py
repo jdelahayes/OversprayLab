@@ -1737,7 +1737,7 @@ timings.instrument(vars(pl), (
     "prepare", "preprocess_image", "flatten_auto", "majority_filter", "tone_histogram", "resolve_layout",
     "build", "recolor", "rebridge", "clean_mask", "exclusive_layers", "trim_taken", "fill_gaps", "outline_entries",
     "lines_into_layers", "merge_line_islands", "subject_silhouette", "detect_key_details", "_picked_lines", "gap_lines", "_line_candidates",
-    "_compute_candidates", "_image_grad", "_line_response", "_along_contours", "_crest", "_fdog_strength",
+    "_compute_candidates", "_image_grad", "_line_response", "thin_features", "_along_contours", "_crest", "_fdog_strength",
     "run_layer_jobs", "layer_job", "_parts_job", "strict_again", "fill_specks", "apply_manual_bridges", "merge_zones", "hold_material", "add_bridges",
     "add_struct_bridges", "_ray_bridge", "_still_weak", "late_manual",
     "loose_pieces", "vectorize", "image_sim", "simulate_sheet", "delta_e",
