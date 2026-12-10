@@ -76,9 +76,10 @@ def parse_layer_parts(txt: str) -> dict[int, tuple[int, float, float, bool]]:
 
 
 def _key(opening: np.ndarray, p, n: int, seam_mm: float, overlap_mm: float, relaxed: bool = False) -> bytes:
+    # (not the bridge settings that _seams forces: switching the structural bridges does not share again)
     h = hashlib.blake2b(digest_size=20)
     h.update(repr((opening.shape, n, seam_mm, overlap_mm, relaxed, p.px_per_mm, p.min_opening_mm, p.min_strip_mm,
-                   p.min_area_mm2, p.struct_bridges, p.mech_piece_mm)).encode())
+                   p.min_area_mm2, p.mech_piece_mm)).encode())
     h.update(np.ascontiguousarray(opening).tobytes())
     return h.digest()
 
