@@ -1208,6 +1208,7 @@
         <select id="crop_ratio" style="flex:1">
           <option value="free">Libre</option>
           <option value="support">Proportions du support</option>
+          <option value="image">Proportions de l'image</option>
           <option value="1">Carré 1:1</option>
           <option value="1.3333">4:3</option>
           <option value="0.75">3:4</option>
@@ -2623,6 +2624,7 @@ function cropRatio() {
   const v = $("crop_ratio").value;
   if (v === "free") return null;
   if (v === "support") return val("support_w_mm") / val("support_h_mm");
+  if (v === "image") return IMG ? IMG.w / IMG.h : null;      // the whole source image's
   return parseFloat(v);
 }
 function applyCropRatio() {
@@ -3835,7 +3837,7 @@ const TIPS = {
   support_w_mm: "Largeur réelle de la surface à peindre, en millimètres.",
   support_h_mm: "Hauteur réelle de la surface à peindre, en millimètres.",
   support_color: "Couleur de la surface avant peinture. Elle sert de fond à l'aperçu ; la teinte de l'image la plus proche peut rester « nue » (sans pochoir).",
-  crop_ratio: "Proportions imposées au cadre de recadrage (onglet Cadrage) : libres, celles du support, ou un rapport fixe.",
+  crop_ratio: "Proportions imposées au cadre de recadrage (onglet Cadrage) : libres, celles du support, celles de l'image entière, ou un rapport fixe.",
   cropReset: "Revient à l'image entière, sans recadrage.",
   image_scale: "Taille de l'image en % de la taille « ajustée au support » (100 % = l'image tient dans le support, marge autour de l'image ajustée comprise).",
   img_width_mm: "Largeur de l'image sur le support, en mm (la hauteur suit si « Garder les proportions » est coché).",
