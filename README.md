@@ -69,7 +69,8 @@ English or French (**Preferences**, sliders icon under the project buttons).
 3. **Simplification**: number of stencils (3 is a good start).
 4. **Cutting**: your Cameo, mat and material (e.g. Mylar), or
    **Hand cutting** when you cut the stencils yourself with a craft knife (no cutting width or mat to check).
-5. Check the **Preview** and the stencil cards on the right, then **Export the project**.
+5. Check the **Preview** and the stencil cards on the right (the button above them switches their
+   thumbnails between small, medium and large), then **Export the project**.
 
 Open the SVG files in Silhouette Studio, cut, and spray layer 1, 2, 3… in order.
 
