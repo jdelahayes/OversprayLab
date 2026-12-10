@@ -1753,56 +1753,60 @@ def exclusive_layers(masks: list, targets: list, p: Params, extra_area_mm2: floa
     return out
 
 
-def _grow_layers(grown: list, gained: list, todo: np.ndarray, refused: list, tone: np.ndarray,
-                 dist: np.ndarray) -> np.ndarray:
+def _grow_layers(grown_f: list, gained: list, todo_f: np.ndarray, refused_f: list, tone_f: np.ndarray,
+                 dist: np.ndarray, w: int) -> None:
     """Grows the layers together into the `todo` pixels, one pixel (4-neighbours) per step, until
     none can grow: a pixel reached by several layers in the same step goes to the one whose tone is
     the closest to its own (lowest layer index on a tie); a layer never takes the pixels `refused`
-    to it. Updates `grown` (uint8 masks) and `gained` (bool) in place, returns what is left to fill.
-    Only the front of each layer is followed (the gaps are a small part of the image): the steps
-    work on pixel indices in a copy padded by one pixel, so that neighbours never wrap."""
-    h, w = todo.shape
+    to it. Only the front of each layer is followed (the gaps are a small part of the image): the
+    steps work on pixel indices of arrays padded by one pixel (`*_f`: flat, `w` the width without the
+    padding), so that neighbours never wrap. Updates `grown_f` (uint8), `todo_f` and `gained` (bool,
+    not padded) in place."""
     W = w + 2
-    pad = lambda a: np.pad(a, 1).ravel()                # noqa: E731
-    todo_f, tone_f = pad(todo), pad(tone)
-    refused_f = [pad(r) for r in refused]
+    K = len(grown_f)
     steps = np.array([-W, -1, 1, W])
-    kernel = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
-    # first step from the whole masks, then from the pixels each layer just received
-    fronts = [np.flatnonzero(pad((cv2.dilate(m, kernel) > 0) & todo)) for m in grown]
+    # every candidate for a pixel has the pixel's tone: (tone distance, layer) orders them as the
+    # rank of the layer for that tone, so one sort of pixel * K + rank picks the winners
+    order = np.lexsort((np.broadcast_to(np.arange(K), dist.shape), dist), axis=1)   # per tone, best first
+    rank = np.empty_like(order)
+    np.put_along_axis(rank, order, np.broadcast_to(np.arange(K), order.shape), axis=1)
+    # first step from the whole masks (the pixels to fill next to them), then from the pixels each
+    # layer just received
+    ti = np.flatnonzero(todo_f)
+    fronts = []
+    for g in grown_f:
+        near = (g[ti] > 0) | (g[ti - W] > 0) | (g[ti - 1] > 0) | (g[ti + 1] > 0) | (g[ti + W] > 0)
+        fronts.append(ti[near])
     first = True
-    won = [[] for _ in grown]
+    won = [[] for _ in grown_f]
     while True:
-        idx, dd, kk = [], [], []
+        keys = []
         for k, f in enumerate(fronts):
             if not len(f):
                 continue
-            c = f if first else np.unique((f[:, None] + steps).ravel())
+            c = f if first else (f[:, None] + steps).ravel()
             c = c[todo_f[c] & ~refused_f[k][c]]
             if len(c):
-                idx.append(c)
-                dd.append(dist[tone_f[c], k])
-                kk.append(np.full(len(c), k, np.int32))
+                keys.append(c * K + rank[tone_f[c], k])
         first = False
-        if not idx:
+        if not keys:
             break
-        idx, dd, kk = np.concatenate(idx), np.concatenate(dd), np.concatenate(kk)
-        o = np.lexsort((kk, dd, idx))       # by pixel, then closest tone, then lowest layer
-        idx, kk = idx[o], kk[o]
+        key = np.concatenate(keys)
+        key.sort()                          # by pixel, then closest tone, then lowest layer
+        idx = key // K
         keep = np.ones(len(idx), bool)
         keep[1:] = idx[1:] != idx[:-1]
-        idx, kk = idx[keep], kk[keep]
+        idx = idx[keep]
+        kk = order[tone_f[idx], key[keep] % K]
         todo_f[idx] = False
-        fronts = [idx[kk == k] for k in range(len(grown))]
+        fronts = [idx[kk == k] for k in range(K)]
         for k, f in enumerate(fronts):
             won[k].append(f)
     for k, parts in enumerate(won):
         if parts:
             f = np.concatenate(parts)
-            r, c = f // W - 1, f % W - 1
-            grown[k][r, c] = 255
-            gained[k][r, c] = True
-    return todo_f.reshape(h + 2, W)[1:-1, 1:-1].copy()
+            grown_f[k][f] = 255
+            gained[k][f // W - 1, f % W - 1] = True
 
 
 def fill_gaps(masks: list, targets: list, labels: np.ndarray, palette: np.ndarray,
@@ -1822,44 +1826,57 @@ def fill_gaps(masks: list, targets: list, labels: np.ndarray, palette: np.ndarra
     r_open, r_close = p.min_opening_mm * p.px_per_mm / 2, p.min_strip_mm * p.px_per_mm / 2
     margin = int(max(r_open, r_close)) + 3
     ys, xs = np.nonzero(todo)
-    y0, y1 = max(int(ys.min()) - margin, 0), int(ys.max()) + margin + 1
-    x0, x1 = max(int(xs.min()) - margin, 0), int(xs.max()) + margin + 1
-    todo, area = todo[y0:y1, x0:x1], zone[y0:y1, x0:x1]
-    tone = labels[y0:y1, x0:x1]
+    y0, y1 = max(int(ys.min()) - margin, 0), min(int(ys.max()) + margin + 1, todo.shape[0])
+    x0, x1 = max(int(xs.min()) - margin, 0), min(int(xs.max()) + margin + 1, todo.shape[1])
+    h, w = y1 - y0, x1 - x0
+    area = zone[y0:y1, x0:x1]
     lab = _lab(palette)
     dist = np.linalg.norm(lab[:, None] - lab[tones][None], axis=2)      # tone x layer
-    grown = [m[y0:y1, x0:x1].copy() for m in masks]
-    gained = [np.zeros_like(todo) for _ in masks]
-    refused = [np.zeros_like(todo) for _ in masks]      # too thin for this layer
+
+    def padded(a, dtype):
+        """(flat copy of `a` padded by one pixel, view of `a` in it): kept from one growth to the next"""
+        f = np.zeros((h + 2) * (w + 2), dtype)
+        v = f.reshape(h + 2, w + 2)[1:-1, 1:-1]
+        v[:] = a
+        return f, v
+    todo_f, todo_v = padded(todo[y0:y1, x0:x1], bool)
+    tone_f = padded(labels[y0:y1, x0:x1], labels.dtype)[0]
+    grown_f, grown = map(list, zip(*[padded(m[y0:y1, x0:x1], np.uint8) for m in masks]))
+    refused_f, refused = map(list, zip(*[padded(False, bool) for _ in masks]))   # too thin for this layer
+    gained = [np.zeros((h, w), bool) for _ in masks]
+
+    def thin(k):
+        """What layer k received that is too thin for it, or None."""
+        if r_open < .5 or not gained[k].any():
+            return None
+        t = gained[k] & ~(cv2.morphologyEx(grown[k], cv2.MORPH_OPEN, disk(r_open)) > 0)
+        return t if t.any() else None
     for _ in range(4):
-        todo = _grow_layers(grown, gained, todo, refused, tone, dist)
+        _grow_layers(grown_f, gained, todo_f, refused_f, tone_f, dist, w)
         again = False
-        for k, m in enumerate(grown):
-            if r_open < .5 or not gained[k].any():
-                continue
-            thin = gained[k] & ~(cv2.morphologyEx(m, cv2.MORPH_OPEN, disk(r_open)) > 0)
-            if thin.any():
-                grown[k] = np.where(thin, 0, m).astype(np.uint8)
-                gained[k] &= ~thin
-                refused[k] |= thin
-                todo = todo | thin
+        # (each layer tested on its own: in parallel)
+        for k, t in enumerate(run_inner([functools.partial(thin, k) for k in range(len(masks))])):
+            if t is not None:
+                grown[k][t] = 0
+                gained[k] &= ~t
+                refused[k] |= t
+                todo_v |= t
                 again = True
         if not again:
             break
-    masks, targets = list(masks), list(targets)
-    for k, m in enumerate(grown):
+
+    def final(k):
         if not gained[k].any():
-            continue
+            return masks[k], targets[k]
         add = gained[k]
         if r_close >= .5:                # no material strip too narrow between the old and new parts
-            add = add | ((cv2.morphologyEx(m, cv2.MORPH_CLOSE, disk(r_close)) > 0) & area)
-        full = np.zeros_like(masks[k])
-        full[y0:y1, x0:x1] = np.where(add, 255, 0).astype(np.uint8)
-        masks[k] = masks[k] | full
-        got = np.zeros_like(masks[k])
-        got[y0:y1, x0:x1] = np.where(gained[k], 255, 0).astype(np.uint8)
-        targets[k] = targets[k] | got
-    return masks, targets
+            add = add | ((cv2.morphologyEx(grown[k], cv2.MORPH_CLOSE, disk(r_close)) > 0) & area)
+        m, t = masks[k].copy(), targets[k].copy()
+        m[y0:y1, x0:x1][add] = 255
+        t[y0:y1, x0:x1][gained[k]] = 255
+        return m, t
+    out = run_inner([functools.partial(final, k) for k in range(len(masks))])
+    return [m for m, _ in out], [t for _, t in out]
 
 
 def merge_area_mm2(amount: float) -> float:
