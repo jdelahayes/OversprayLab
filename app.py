@@ -1739,7 +1739,7 @@ timings.instrument(vars(pl), (
     "lines_into_layers", "merge_line_islands", "subject_silhouette", "detect_key_details", "_picked_lines", "gap_lines", "_line_candidates",
     "_compute_candidates", "_image_grad", "_line_response", "thin_features", "_along_contours", "_crest", "_fdog_strength",
     "run_layer_jobs", "layer_job", "_parts_job", "strict_again", "fill_specks", "apply_manual_bridges", "merge_zones", "hold_material", "add_bridges",
-    "add_struct_bridges", "_ray_bridge", "_still_weak", "late_manual",
+    "add_struct_bridges", "_thin_close", "_ray_bridge", "_still_weak", "late_manual",
     "loose_pieces", "vectorize", "image_sim", "simulate_sheet", "delta_e",
     "layer_view", "layer_overlays", "opening_without_bridges", "registration_shapes", "positioning"))
 # stencil pieces: a layer's split (_make: seam search, lost material, crossings, holes), the crosses

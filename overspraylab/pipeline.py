@@ -2425,6 +2425,7 @@ MECH_LAND_SHARE = 0.5      # it lands on material moving less, by this share of 
 MECH_AREA_LEVEL = 0.5      # a mobile area: joined elements at least this mobile (one bridge a round)
 MECH_HINGE_MM = 40.0       # a piece held by a single bridge: looked for this far from it
 MECH_STEADY_MM = 10.0      # island bridges: bridge length a landing moving as much as the limit costs
+MECH_CLOSE_MM = 6.0        # two structural bridges this close (middles): the later one, if not needed
 SPAN_BRIDGE_MAX_MM = 15.0  # longest structural bridge by default (setting `bridge_max_mm`)
 SPAN_MAX_BRIDGES = 150     # per layer (safety)
 _K8 = np.ones((3, 3), np.uint8)
@@ -2595,6 +2596,7 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
     bw = max(1, int(round(p.bridge_width_mm * ppm)))
     maxlen = p.bridge_max_mm * ppm
     H, W = opening.shape
+    start = opening.copy()
     work = (opening == 0).astype(np.uint8)
     onb = np.zeros((H, W), np.uint8)          # no bridge starts or lands on another one
     for b in supports or ():
@@ -2610,6 +2612,7 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
 
     owed = [list(o) for o in owed or ()]
     short = n_owed = 0
+    kept = set()                              # bridges never taken off (owed island bridges)
     mob = None
     rounds = MECH_ROUNDS + max([o[3] for o in owed] + [0])
     for rnd in range(rounds + 1):
@@ -2750,11 +2753,77 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
             if o is not None:
                 o[3] -= 1
                 n_owed += 1
+                kept.add(len(bridges) - 1)
         if not placed and not any(o[3] > 0 for o in owed):
             break
+    if mob is not None:
+        bridges, mob = _thin_close(opening, start, bridges, kept, list(supports or ()), p, mob)
     short += sum(1 for o in owed if o[3] > 0)
     weak = [(float(x), float(y), float(peak_r / 2)) for x, y, _v, _c in mob.peaks(1.0, peak_r)] if mob else []
     return bridges, weak, short, n_owed
+
+
+def _thin_close(opening, start, bridges, kept, supports, p, mob):
+    """Close pairs of structural bridges (middles within MECH_CLOSE_MM): the bridges of a round are
+    placed together, one per mobile area, and a later round adds one next to an earlier bridge
+    for what still moves there; the bridges placed elsewhere on the same piece often hold it
+    already in the end. The later bridge of each pair is taken off (not those in `kept`) and the
+    sheet analysed again: one is needed where the material within MECH_PEAK_MM of it is then
+    mobile beyond the limit (and more than with it). Those are put back and the sheet checked
+    once more (all bridges kept if that check fails: no new weak spot). Tried: taking off the
+    earlier bridge of a pair instead when the later one is needed (1 bridge less on 5 projects,
+    20 % slower than this pass). `opening` (`start` + the bridges) is redrawn. Returns (bridges, mobility of the
+    final sheet)."""
+    ppm = p.px_per_mm
+    mids = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in bridges]
+    close = MECH_CLOSE_MM * ppm
+    drop = []
+    for j in range(len(bridges)):
+        if j in kept:
+            continue
+        if any(i not in drop and math.hypot(mids[i][0] - mids[j][0], mids[i][1] - mids[j][1]) < close
+               for i in range(j)):
+            drop.append(j)
+    if not drop:
+        return bridges, mob
+    bw = max(1, int(round(p.bridge_width_mm * ppm)))
+
+    def sheet(bs):
+        opening[:] = start
+        for b in bs:
+            cv2.line(opening, b[:2], b[2:4], 0, thickness=bw)
+        return (opening == 0).astype(np.uint8)
+
+    def worst(m, k):
+        x, y = mids[k]
+        r = MECH_PEAK_MM * ppm / m.f
+        cy, cx = m.cell(x, y)
+        y0, y1 = max(0, int(cy - r)), int(cy + r) + 1
+        x0, x1 = max(0, int(cx - r)), int(cx + r) + 1
+        Y, X = np.mgrid[y0:min(y1, m.cells.shape[0]), x0:min(x1, m.cells.shape[1])]
+        near = ((Y - cy) ** 2 + (X - cx) ** 2 <= r * r) & m.cells[Y, X]
+        return float(m.idx[Y, X][near].max()) if near.any() else 0.0
+
+    def needed(m, ks):
+        return [k for k in ks if worst(m, k) >= 1.0 and worst(m, k) > worst(mob, k) + 0.01]
+
+    def analyse(off):
+        check_cancel()
+        bs = [b for k, b in enumerate(bridges) if k not in off]
+        return bs, mech.mobility(sheet(bs), p, supports + bs)
+
+    off = set(drop)
+    bs, m = analyse(off)
+    back = needed(m, drop)
+    if not back:
+        return bs, m
+    off -= set(back)
+    if off:                                    # what is needed put back, checked once more
+        bs, m = analyse(off)
+        if not needed(m, sorted(off)):
+            return bs, m
+    sheet(bridges)
+    return bridges, mob
 
 
 def _land_cost(Ml, mob, most, ax, ay, qx, qy):

@@ -112,6 +112,17 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   hinge of the area; one with both ends in the area does not (a small island hung at the free end
   of a strip: the strip needs its bridge there, at its free end, not at its attached end). Next to
   the peak only if the far end has no room.
+- Close pairs (`_thin_close`, middles within MECH_CLOSE_MM): all come from a later round adding a
+  bridge next to an earlier one for what still moves there, and in about half of them the later
+  bridge is useless in the end – mostly held by a bridge placed in the same round elsewhere on the
+  same piece (Hendrix chin: 30 mm away). After the rounds, the later bridge of each pair is taken
+  off, the sheet analysed, the needed ones put back and checked (all kept if that check fails): on
+  5 projects 9 bridges and 10 of 36 pairs fewer, no new weak spot, bridges ~10 % slower. The owed
+  island bridges are never taken off. Tried and rejected: letting such a bridge wait a round (no
+  extra analysis, but a new weak spot); taking off the earlier bridge when the later one is needed
+  (1 bridge less, 20 % slower); predicting a bridge's effect without solving again, as a spring
+  between its ends (Woodbury rank 2 on the kept factor, ~0.1 s): off by 1 to 4 next to it, where
+  the jump also measures against the bridge's own material.
 - Island bridges: one per island (author's choice: the settings "2 bridges above an area" and
   "minimum bridges per island" were removed; an island that moves too much gets structural
   bridges). With the structural bridges on, its landing is costed by `_steady_cost` (the sheet

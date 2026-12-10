@@ -217,7 +217,8 @@ own weight both ways, with scipy and qdldl): the material that moves relative to
 much as a reference piece (*Bridges* section: a square of that size held by a single bridge on its
 side) – a long thin strip, a piece pivoting on one bridge, a large piece hanging from a narrow
 attachment – gets a short bridge from its most mobile point onto steadier material; the simulation
-is then made again with the new bridges, a few rounds. Small pieces move much less than large
+is then made again with the new bridges, a few rounds. A bridge added next to an earlier one is
+taken off again if a last simulation shows the sheet holds without it. Small pieces move much less than large
 ones, so a fine motif is not covered with bridges. A face surrounded by hair may need long bridges
 across it (their longest length is a setting). Each island gets one bridge, landing on solid
 material (a large piece barely held, as a mouth above a chin, is avoided); an island that moves too
