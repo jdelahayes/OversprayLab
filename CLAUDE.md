@@ -123,6 +123,11 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   (1 bridge less, 20 % slower); predicting a bridge's effect without solving again, as a spring
   between its ends (Woodbury rank 2 on the kept factor, ~0.1 s): off by 1 to 4 next to it, where
   the jump also measures against the bridge's own material.
+- Off for some stencils: `Params.layer_struct_off` ("2;4", numbers of the cards, 0 the primer; button
+  in each card), applied by `layer_params` wherever a stencil's bridges are made (colour layer jobs
+  and `rebridge`, outline and line stencils, primer). The job's own settings carry it (the field is
+  in `_JOB_KEY_SKIP`): only the stencils toggled are computed again. A new place making a stencil's
+  bridges must go through `layer_params`.
 - Island bridges: one per island (author's choice: the settings "2 bridges above an area" and
   "minimum bridges per island" were removed; an island that moves too much gets structural
   bridges). With the structural bridges on, its landing is costed by `_steady_cost` (the sheet

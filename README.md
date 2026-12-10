@@ -218,7 +218,8 @@ much as a reference piece (*Bridges* section: a square of that size held by a si
 side) – a long thin strip, a piece pivoting on one bridge, a large piece hanging from a narrow
 attachment – gets a short bridge from its most mobile point onto steadier material; the simulation
 is then made again with the new bridges, a few rounds. A bridge added next to an earlier one is
-taken off again if a last simulation shows the sheet holds without it. Small pieces move much less than large
+taken off again if a last simulation shows the sheet holds without it. The bridge button of a card
+turns the structural bridges off for that stencil alone (its islands keep their bridges). Small pieces move much less than large
 ones, so a fine motif is not covered with bridges. A face surrounded by hair may need long bridges
 across it (their longest length is a setting). Each island gets one bridge, landing on solid
 material (a large piece barely held, as a mouth above a chin, is avoided); an island that moves too

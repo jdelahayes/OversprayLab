@@ -262,6 +262,9 @@ class Params:
     # -> stencils : seam width mm : overlap mm : finer details, 1 = cleaned relaxed, see clean_mask);
     # layers not listed are cut as one stencil
     layer_parts: str = ""
+    # Stencils without structural bridges (numbers of their cards, 0 the primer): "2;4" (see
+    # layer_params); their islands still get their bridges, the manual bridges stay
+    layer_struct_off: str = ""
     # Primer stencil (layer 0, sprayed first): what the layers paint, e.g. in white so that the
     # colours stay bright on a dark support (see primer_opening). Shrunk by `primer_inset_mm` (an edge
     # of the primer showing past a colour is far more visible than a colour edge on the support);
@@ -474,6 +477,7 @@ class Params:
         if "struct_bridges" not in d and d.get("bridge_spacing_mm") is not None and float(d["bridge_spacing_mm"]) <= 0:
             p.struct_bridges = False
         p.mech_piece_mm = float(np.clip(p.mech_piece_mm, 2, 100))
+        p.layer_struct_off = ";".join(str(n) for n in sorted(struct_off(p)))   # canonical form
         p.bridge_max_mm = float(np.clip(p.bridge_max_mm, 1, 300))
         mb = parse_manual_bridges(p.manual_bridges)        # canonical form (also the cache key)
         p.manual_bridges = json.dumps(mb, separators=(",", ":")) if mb else ""
@@ -3655,6 +3659,17 @@ def _parts_job(s: np.ndarray, split: tuple, hidden: np.ndarray | None, p: Params
             (out, report))
 
 
+def struct_off(p: Params) -> set:
+    """Numbers of the stencils without structural bridges (Params.layer_struct_off)."""
+    return {int(t) for t in re.split(r"[;,\s]+", p.layer_struct_off or "") if t.strip().isdigit()}
+
+
+def layer_params(p: Params, n: int) -> Params:
+    """Settings of the bridges of the stencil numbered `n` (its card; 0 the primer): without
+    structural bridges when it is in Params.layer_struct_off."""
+    return replace(p, struct_bridges=False) if p.struct_bridges and n in struct_off(p) else p
+
+
 def layer_shares(p: Params) -> dict:
     """{layer number: (stencils, seam mm, overlap mm, relaxed)} of the colour layers cut into several stencils
     (Params.layer_parts); only in the flat-colour style."""
@@ -4418,7 +4433,7 @@ def run_inner(funcs: list) -> list:
 _JOB_CACHE: dict = {}
 _JOB_CACHE_MAX = 24
 # fields with no influence on layer_job (or already reflected in its masks)
-_JOB_KEY_SKIP = {"layer_colors", "layer_effects", "layer_parts", "spray_mm", "manual_bridges",
+_JOB_KEY_SKIP = {"layer_colors", "layer_effects", "layer_parts", "layer_struct_off", "spray_mm", "manual_bridges",
                  "primer", "primer_color", "primer_inset_mm", "primer_lines"}
 
 
@@ -4679,7 +4694,8 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
         # layer cut into several stencils: (stencils, seam, overlap, relaxed, detail supplement)
         share = (*shares[li + 1][:3], li in relax, extra_area) if li + 1 in shares else None
         more = [screen or None, share] if share else ([screen] if screen else [])
-        return (place(cleaned), hidden, pj, float(np.clip(de / 40.0, 0.15, 1.0)), protect,
+        # (the layer's own settings: its structural bridges may be off)
+        return (place(cleaned), hidden, layer_params(pj, li + 1), float(np.clip(de / 40.0, 0.15, 1.0)), protect,
                 manual.segments(by_layer.get(li + 1, [])), others, *more)
 
     place_off = (X0, Y0)
@@ -4722,7 +4738,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
     # again strictly.
     alone = {li for li, j in enumerate(jobs1) if two_pass and len(j) > 8 and not j[8][3]}
     # layer_job changes the opening of its job: jobs1 kept as is for the second computation
-    results = run_layer_jobs([(j[0].copy(), j[1], p_first or pj, *(j[3:8] if li in alone else j[3:]))
+    results = run_layer_jobs([(j[0].copy(), j[1], p_first or j[2], *(j[3:8] if li in alone else j[3:]))
                               for li, j in enumerate(jobs1)])
     layers = [color_layer(li, ci, r) for (li, ci), r in zip(enumerate(color_ids), results)]
     if halftone and ht_covered:
@@ -4739,7 +4755,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
             targets[li] = targets[li] | u
             jobs1[li] = layer_job_of(li, color_ids[li])
             j = jobs1[li]
-            layers[li] = color_layer(li, color_ids[li], run_layer_jobs([(j[0].copy(), j[1], p_first or pj, *j[3:])])[0])
+            layers[li] = color_layer(li, color_ids[li], run_layer_jobs([(j[0].copy(), j[1], p_first or j[2], *j[3:])])[0])
     res = make_result(layers, detect_sim=detect_sim, detect_painted=detect_painted, lines_added=lines_added,
                       detect_sim_pre=detect_sim_pre, zone_lines=_zone_lines(entries))
 
@@ -4762,7 +4778,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
         def finish():
             m_drawn, forbid = mb.apply(opening, n_out, mine)
             pre = opening.copy() if needs_pre(mb.segments(mine)) else None
-            held = hold_material(opening, p, None, forbid, m_drawn)
+            held = hold_material(opening, layer_params(p, n_out), None, forbid, m_drawn)
             held, l_drawn = mb.late(opening, pre, n_out, mine, held, m_drawn)
             bridges, n_isl, n_short, n_struct, n_weak, n_loose = held
             drawn = m_drawn + l_drawn
@@ -4930,7 +4946,7 @@ def primer_layer(layers: list, p: Params, mb: "ManualBridges", painted: np.ndarr
     if base is None:
         return None
     mine = mb.assign("primer", [(0, PRIMER_REF)]).get(0, [])
-    job = (base, None, replace(p, merge_amount=0.0), 1.0, None, mb.segments(mine), None)
+    job = (base, None, replace(layer_params(p, 0), merge_amount=0.0), 1.0, None, mb.segments(mine), None)
     (opening, (bridges, n_isl, n_short, n_struct, n_weak, n_loose), paths, _merged, _n,
      (m_drawn, m_states), cut) = run_layer_jobs([job])[0]
     mb.record(0, m_states)
@@ -4979,7 +4995,7 @@ def rebridge(old: Result, p: Params, ctx: dict) -> tuple | None:
         segs = mb.segments(by_layer.get(li + 1, []))
         if segs != j[5]:
             changed.append(li)
-            jobs[li] = (j[0], j[1], pj, j[3], j[4], segs, j[6], *j[7:])
+            jobs[li] = (j[0], j[1], layer_params(pj, li + 1), j[3], j[4], segs, j[6], *j[7:])
     if any(k < li for k in ctx["ht_under"] for li in changed):
         return None
     outlines, redo_out = [], []
@@ -5938,7 +5954,7 @@ def line_stencils(prep: Prepared, p: Params, entries: list, groups: dict, suppor
         s = opening.copy()                 # manual bridges after the merges (see layer_job)
         m_drawn, forbid = manual.apply(opening, i + 1, mine) if manual else ([], None)
         pre = opening.copy() if manual and needs_pre(manual.segments(mine)) else None
-        held = hold_material(opening, p, None, forbid, m_drawn)
+        held = hold_material(opening, layer_params(p, i + 1), None, forbid, m_drawn)
         if manual:
             held, l_drawn = manual.late(opening, pre, i + 1, mine, held, m_drawn)
             m_drawn = m_drawn + l_drawn

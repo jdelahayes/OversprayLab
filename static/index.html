@@ -610,6 +610,9 @@
                      align-items: center; gap: 2px; }
   .card .lpartsbtn.on { color: var(--accent); }
   .card .lpartsbtn .lpcount { font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums; }
+  /* structural bridges of the stencil (on by default; off: amber, crossed out) */
+  .card .lstructbtn { padding: 2px 5px; line-height: 0; border-radius: 999px; color: var(--muted); }
+  .card .lstructbtn.off { color: #d97706; }
   .partspop .prow { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
   .partspop .prow input[type=number], .partspop .prow select { width: 5em; flex: none; }
   .partspop .prow.fine { justify-content: flex-start; }
@@ -2175,6 +2178,7 @@
     <input type="hidden" id="layer_colors" value="">
     <input type="hidden" id="layer_locks" value="">
     <input type="hidden" id="layer_parts" value="">
+    <input type="hidden" id="layer_struct_off" value="">
     <input type="hidden" id="manual_bridges" value="">
     <input type="hidden" id="split_guides" value="">
   </div>
@@ -2212,7 +2216,7 @@ const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_m
   "stock_w_mm", "stock_h_mm", "split_mode", "split_overlap_mm", "split_margin_mm", "split_more", "split_whole_sheet", "split_align_x", "split_align_y", "split_guides", "reg_corners", "reg_shape", "reg_size_mm", "layer_notches", "sheet_outline",
   "pre_invert", "pre_auto_levels", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_curve",
   "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg",
-  "layer_colors", "layer_effects", "layer_parts", "manual_bridges",
+  "layer_colors", "layer_effects", "layer_parts", "layer_struct_off", "manual_bridges",
   "n_layers", "detail", "detail_mode", "smooth_passes", "smooth_strength", "simplify_mm", "detail_area_mm2", "hue_weight", "color_vividness", "flat_auto", "flat_tolerance", "flat_tolerances", "flat_exempt", "color_mode", "layering", "skip_support", "fill_gaps", "under_darker", "protect_lines",
   "outline", "outline_target", "outline_exclusive", "outline_method", "outline_sensitivity", "outline_width_mm", "outline_min_length_mm", "outline_gap_every_mm", "outline_gap_mm", "outline_gap_jitter", "outline_subject", "outline_subject_mask", "outline_subject_pos", "outline_subject_width_mm", "outline_subject_min_length_mm", "outline_subject_weak", "outline_subject_de", "outline_subject_gap_every_mm", "outline_subject_gap_mm", "outline_subject_gap_jitter", "stencil_style", "halftone_shape", "halftone_pitch_mm", "halftone_angle", "halftone_dmin_mm", "halftone_gap_mm", "halftone_join", "halftone_hue_guard", "halftone_trim", "halftone_trim_pct", "halftone_bridges", "halftone_bridge_w_mm", "halftone_bridge_max_mm", "halftone_bridge_stagger", "halftone_flat_pct", "halftone_flat_under", "halftone_overlap", "halftone_mod", "halftone_cover_margin_mm", "halftone_under_bridges", "line_zones", "line_zones_color", "line_zones_width_mm", "line_zones_min_length_mm", "line_zones_gap_every_mm", "line_zones_gap_mm", "line_zones_gap_jitter", "line_zones_width_max_mm", "line_zones_min_de", "line_zones_min_area_mm2", "line_zones_smooth_mm", "line_zones_pos", "line_zones_mask", "line_zones_frame", "line_sil_color", "outline_auto_color", "outline_color", "outline_zones", "outline_ref", "outline_whole_lines", "outline_line_sens", "outline_close_lines", "outline_channel", "outline_follow_mm", "outline_clahe",
   ...MAT_FIELDS, "bridges", "merge_amount", "merge_channel_mm", "merge_channels", "merge_islands", "merge_line_islands",
@@ -7839,12 +7843,14 @@ function render() {
             : "Verrouiller la couleur : les palettes, « Autres couleurs », Auto et l'assistant de palette n'y toucheront plus"}">${ICO_LOCK(on)}</button>`)(isLocked(L)) : ""}
           ${fxBadge(L)}
           ${partsBtn(L)}
+          ${structBtn(L)}
           ${L.kind !== "outline" && L.tone != null ? `<button type="button" class="lflat${FLAT_COVS["t" + L.tone] > 0 ? " on" : ""}" data-tone="${L.tone}" title="Peindre un aplat dans cette couche : les zones peintes (ou objets sélectionnés) prennent la couleur de cette couche, les détails francs restent (onglet Masques, masque Aplats)" aria-label="Peindre un aplat dans cette couche">${ICO_FLAT}</button>` : ""}
           <button type="button" class="linfo${L.weak_spots ? " lwarn" : ""}" aria-label="Informations sur la couche">${ICO_INFO}<span class="linfo-body" hidden>
             ${L.weak_spots ? `<span class="tipwarn">⚠ ${L.weak_spots} partie(s) fragile(s)</span><br>
             <small>Parties encore trop mobiles, sans place pour un pont. Cliquer sur l'icône pour les afficher sur la couche (cerclées en rouge sur la carte du maintien).</small><br>` : ""}
             ${L.paths} tracés · ${L.nodes} nœuds · ${L.islands} îlot${L.islands > 1 ? "s" : ""} · ${L.bridges} ponts${L.merged ? ` · ${L.merged} fusion${L.merged > 1 ? "s" : ""}` : ""}<br>
             ${L.struct_bridges ? `dont ${L.struct_bridges} pont(s) structurel(s)<br>` : ""}
+            ${structShown() && structOff().has(L.index) ? `ponts structurels désactivés sur ce pochoir<br>` : ""}
             ${L.manual_bridges ? `dont ${L.manual_bridges} pont(s) manuel(s)<br>` : ""}
             ${(n => n ? `${n} pont(s) automatique(s) supprimé(s) à la main<br>` : "")(manualBlocked(L))}
             Coupe : ${L.cut_length_m} m · détails supprimés : ${L.lost_pct} %
@@ -7880,6 +7886,7 @@ function render() {
     if (e.target.closest(".lflat")) { flatOpen("t" + e.target.closest(".lflat").dataset.tone); return; }
     if (e.target.closest(".lcolor")) return;                       // colour picker: no selection
     if (e.target.closest(".lpartsbtn")) return;                    // stencils of the layer: no selection
+    if (e.target.closest(".lstructbtn")) { toggleStructOff(+e.target.closest(".lstructbtn").dataset.idx); return; }
     const pe = e.target.closest(".lpart");                         // one stencil of a layer cut into several
     if (pe) {
       const i = +c.dataset.i, k = +pe.dataset.part;
@@ -9886,6 +9893,32 @@ function setupPartsPop() {
   document.addEventListener("pointerdown", e => { if (!pop.hidden && !e.target.closest("#partsPop, .lpartsbtn")) closePartsPop(); });
   window.addEventListener("resize", closePartsPop);
   document.querySelector(".layercol").addEventListener("scroll", closePartsPop);
+}
+
+// ---------------- Structural bridges off for some stencils ----------------
+// Field layer_struct_off: "2;4" (numbers of the cards, 0 the primer): no structural bridge in those
+// stencils (their islands keep their bridges, the manual bridges stay). A button in each card, shown
+// while the structural bridges are on.
+const structShown = () => val("bridges") && val("struct_bridges");
+function structOff() {
+  return new Set(String($("layer_struct_off").value || "").split(/[;,\s]+/).filter(t => /^\d+$/.test(t)).map(Number));
+}
+function toggleStructOff(idx) {
+  const s = structOff(), off = !s.has(idx);
+  if (off) s.add(idx); else s.delete(idx);
+  $("layer_struct_off").value = [...s].sort((a, b) => a - b).join(";");
+  const who = idx === 0 ? "Sous-couche" : `Couche ${idx}`;
+  status(off ? `${who} : ponts structurels désactivés` : `${who} : ponts structurels réactivés`);
+  schedule();
+}
+const ICO_STRUCT = off => `<svg class="ico" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8h20"/><path d="M5 8v12"/><path d="M19 8v12"/><path d="M5 16a7 6 0 0 1 14 0"/>${off ? `<path d="M3 3l18 18"/>` : ""}</svg>`;
+function structBtn(L) {
+  if (!structShown()) return "";
+  const off = structOff().has(L.index), who = L.kind === "primer" ? "de la sous-couche" : `de la couche ${L.index}`;
+  return `<button type="button" class="lstructbtn${off ? " off" : ""}" data-idx="${L.index}" aria-pressed="${!off}" ` +
+    `aria-label="Ponts structurels du pochoir" title="${off
+      ? `Ponts structurels ${who} désactivés : seuls ses ponts d'îlots et ses ponts manuels la tiennent — cliquer pour les réactiver`
+      : `Ponts structurels ${who} : placés d'après la simulation mécanique — cliquer pour les désactiver sur ce pochoir`}">${ICO_STRUCT(off)}</button>`;
 }
 
 // ---------------- Layer paint colours ----------------

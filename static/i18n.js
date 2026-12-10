@@ -1028,6 +1028,14 @@ try {
     "Recouvrement": "Overlap",
     "Couture": "Seam",
     "Un seul morceau d'ouverture : la couche reste un seul pochoir": "A single piece of opening: the layer stays one stencil",
+    "Ponts structurels du pochoir": "Structural bridges of the stencil",
+    "ponts structurels désactivés sur ce pochoir": "structural bridges off on this stencil",
+    "Sous-couche : ponts structurels désactivés": "Primer: structural bridges off",
+    "Sous-couche : ponts structurels réactivés": "Primer: structural bridges on again",
+    "Ponts structurels de la sous-couche désactivés : seuls ses ponts d'îlots et ses ponts manuels la tiennent — cliquer pour les réactiver":
+      "Structural bridges of the primer off: only its island bridges and manual bridges hold it — click to turn them back on",
+    "Ponts structurels de la sous-couche : placés d'après la simulation mécanique — cliquer pour les désactiver sur ce pochoir":
+      "Structural bridges of the primer: placed from the mechanical simulation — click to turn them off on this stencil",
     "Nombre de pochoirs pour cette couche : ses ouvertures sont réparties entre eux, pulvérisés l'un après l'autre avec la même peinture. Chaque pochoir tient sa matière par les zones que peignent les autres : beaucoup moins de ponts, et plus aucun visible aux coutures.":
       "Number of stencils for this layer: its openings are shared between them, sprayed one after the other with the same paint. Each stencil holds its material by the areas the others paint: far fewer bridges, and none visible at the seams.",
     "Détails fins": "Finer details",
@@ -1609,6 +1617,13 @@ try {
     [/^Couche (\d+) : pochoirs$/, (m, a) => `Layer ${a}: stencils`],
     [/^Couche (\d+) en (\d+) pochoirs — cliquer pour régler$/, (m, a, b) => `Layer ${a} in ${b} stencils — click to adjust`],
     [/^Découper la couche (\d+) en plusieurs pochoirs$/, (m, a) => `Cut layer ${a} into several stencils`],
+    // structural bridges off on some stencils (card button)
+    [/^Couche (\d+) : ponts structurels désactivés$/, (m, a) => `Layer ${a}: structural bridges off`],
+    [/^Couche (\d+) : ponts structurels réactivés$/, (m, a) => `Layer ${a}: structural bridges on again`],
+    [/^Ponts structurels de la couche (\d+) désactivés : seuls ses ponts d'îlots et ses ponts manuels la tiennent — cliquer pour les réactiver$/,
+      (m, a) => `Structural bridges of layer ${a} off: only its island bridges and manual bridges hold it — click to turn them back on`],
+    [/^Ponts structurels de la couche (\d+) : placés d'après la simulation mécanique — cliquer pour les désactiver sur ce pochoir$/,
+      (m, a) => `Structural bridges of layer ${a}: placed from the mechanical simulation — click to turn them off on this stencil`],
     [/^Pont manuel ajouté au pochoir (\d+\.\d+)$/, (m, a) => `Manual bridge added to stencil ${a}`],
     [/^(★ .+) \(perso\)$/, (m, n) => `${n} (custom)`],
     [/^Pochoir (\d+) \(traits\) : peinture (#[0-9a-f]{6})$/i, (m, n, c) => `Stencil ${n} (lines): paint ${c}`],
