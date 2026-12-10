@@ -4590,8 +4590,14 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
     two_pass = bool(excl and color_ids and any(group_exclusive(p, groups[g]) for g in order))
     p_first = replace(pj, bridges=False) if two_pass and p.bridges and not FIRST_PASS_BRIDGES else None
     jobs1 = [layer_job_of(li, ci) for li, ci in enumerate(color_ids)]
+    # A layer cut into several stencils is one stencil in the first computation: what it paints once
+    # its bridges are retouched is its opening after the merges either way, and it is computed again
+    # (second_jobs) with its stencils. Not when relaxed: its stencils close strips, or it is cleaned
+    # again strictly.
+    alone = {li for li, j in enumerate(jobs1) if two_pass and len(j) > 8 and not j[8][3]}
     # layer_job changes the opening of its job: jobs1 kept as is for the second computation
-    results = run_layer_jobs([(j[0].copy(), j[1], p_first or pj, *j[3:]) for j in jobs1])
+    results = run_layer_jobs([(j[0].copy(), j[1], p_first or pj, *(j[3:8] if li in alone else j[3:]))
+                              for li, j in enumerate(jobs1)])
     layers = [color_layer(li, ci, r) for (li, ci), r in zip(enumerate(color_ids), results)]
     if halftone and ht_covered:
         # a bridge of a darker line would show the bare support where the lighter line is left
@@ -4693,7 +4699,8 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
         """(colour layers computed again, their jobs). Outline stencils `excluded` (image area): only
         they paint their lines, so the colour layers painting under them are computed without them
         (bridges, merges and paths), their merges kept off the lines. A first computation without
-        the bridges: every colour layer, the others with the same masks as the first time."""
+        the bridges: every colour layer, the others with the same masks as the first time; so are
+        the layers computed as one stencil the first time (`alone`)."""
         cleaned_all[:], targets[:], pre_fx[:] = (list(v) for v in saved)
         redo, ex_sheet = [], None
         if excluded is not None:
@@ -4706,7 +4713,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
                 cleaned_all[li] = trim_taken(cleaned_all[li], excluded, p, extra_area, exempts[li])
                 targets[li] = np.where(excluded, np.uint8(0), targets[li])
                 pre_fx[li] = np.where(excluded, np.uint8(0), pre_fx[li])
-        todo = list(range(len(color_ids))) if p_first is not None else redo
+        todo = list(range(len(color_ids))) if p_first is not None else sorted(set(redo) | alone)
         finals.clear()
         for li in todo:                   # layer_job changes the opening of its job: run on a copy
             finals[li] = layer_job_of(li, color_ids[li], ex_sheet) if li in redo else jobs1[li]
