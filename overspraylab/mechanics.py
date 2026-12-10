@@ -16,9 +16,11 @@ which keeps a thin bridge about as stiff whatever its position on the grid); a n
 be blurred into a soft element that glues its two sides, so the core of every opening (the opening
 eroded down to about a pixel at the narrowest allowed width) is forced void, its cells joined by
 their sides (two elements touching at a corner only are hinged). The void is not meshed at all.
+Solve: LDL^T factorisation of the (symmetric positive definite) stiffness by qdldl, AMD ordering;
+it releases the GIL and holds little memory, so the layers solve in parallel threads.
 Found with the prototype (not used): the bending of the sheet out of its plane is dominated by the
 sag of the whole sheet and does not single out the loose pieces; an iterative solver (smoothed
-aggregation + CG) takes about 250 iterations here (thin strips), 7x slower than SuperLU.
+aggregation + CG) takes about 250 iterations here (thin strips), 7x slower than a direct solve.
 """
 from __future__ import annotations
 
@@ -29,8 +31,8 @@ from collections import OrderedDict
 
 import cv2
 import numpy as np
+import qdldl
 import scipy.sparse as sp
-import scipy.sparse.linalg as spla
 
 MECH_PPM = 2.0          # resolution of the analysis (elements per mm, rounded to an integer pooling)
 MECH_NU = 0.38          # Poisson's ratio (PET / Mylar)
@@ -38,8 +40,7 @@ MECH_RHO_MIN = 0.1      # elements with less material are void
 MECH_JUMP_MM = 3.0      # the jump of a point: against the material within this distance
 MECH_REF_GAP_MM = 1.5   # reference piece: width of the opening around it (its bridge's length)
 MECH_REF_MARGIN_MM = 15.0  # reference piece: material around the opening
-# factorisations at the same time: SuperLU reserves about 2 GB for an A3 layer but uses about
-# 0.3 GB of it (resident), the rest stays untouched
+# factorisations at the same time (about 0.2 GB each for an A3 layer)
 MECH_PARALLEL = max(2, min(8, (os.cpu_count() or 4) // 2))
 # mobility maps kept, by memory (support map, weak spots: the same stencil again). A build makes
 # about 4 analyses a layer, in parallel: a few entries only would lose the last ones of most layers
@@ -226,15 +227,14 @@ def solve(rho: np.ndarray, cells: np.ndarray) -> np.ndarray:
             for case, comp in ((0, 1), (1, 0)):
                 dd = cdof[:, 2 * c + comp]
                 np.add.at(Fr[:, case], dd[dd >= 0], cl[dd >= 0])
-    Kr = Kr.tocsc()
     # a piece hinged at one node only is a mechanism: a tiny spring everywhere keeps K regular (it
     # then moves a lot: very mobile, as it is)
-    Kr = (Kr + sp.identity(Kr.shape[0], format="csc") * (1e-9 * float(Kr.diagonal().max()))).tocsc()
+    Kr = Kr + sp.identity(Kr.shape[0], format="csr") * (1e-9 * float(Kr.diagonal().max()))
     with _SEM:
-        lu = spla.splu(Kr, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0,
-                       options=dict(SymmetricMode=True))
-        Ur = lu.solve(Fr)
-        del lu
+        f = qdldl.Solver(sp.triu(Kr, format="csc"), upper=True)
+        # one right-hand side at a time (the two load cases)
+        Ur = np.stack([f.solve(np.ascontiguousarray(Fr[:, c], np.float64)) for c in range(Fr.shape[1])], 1)
+        del f
     U = T @ Ur
     uy, ux = np.nonzero(uid >= 0)
     k = uid[uy, ux]

@@ -213,7 +213,7 @@ Material presets set the minimum opening, strip and piece area, and the colour o
 the layer views (preview only). Bridges are short, kept away from
 other edges and placed where possible under darker paint. **Structural bridges** come from a
 **mechanical simulation** of the sheet (finite elements in its plane, held by its frame, under its
-own weight both ways, with scipy): the material that moves relative to the material next to it as
+own weight both ways, with scipy and qdldl): the material that moves relative to the material next to it as
 much as a reference piece (*Bridges* section: a square of that size held by a single bridge on its
 side) – a long thin strip, a piece pivoting on one bridge, a large piece hanging from a narrow
 attachment – gets a short bridge from its most mobile point onto steadier material; the simulation

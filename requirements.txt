@@ -4,3 +4,4 @@ flask>=3.0
 onnxruntime>=1.17
 pillow>=11.3
 scipy>=1.14
+qdldl>=0.1.9

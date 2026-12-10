@@ -123,17 +123,25 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   does not see it and new bridges pile up side by side at the same place.
 - Tried and rejected: a local update (solving again only around the new bridges, the rest kept)
   is wrong – a bridge often steadies a whole large piece; plate bending (out of plane) is dominated
-  by the sag of the whole sheet; AMG + CG ~250 iterations (thin strips), slower than SuperLU;
-  PARDISO (MKL) 2-3x faster on 16 cores but 600 MB of dependency; GPU not worth it.
+  by the sag of the whole sheet; AMG + CG ~250 iterations (thin strips), slower than a direct solve;
+  PARDISO (MKL) 2-3x faster on 16 cores but 600 MB of dependency; GPU not worth it. Updating the
+  solution for one more bridge instead of solving again (Woodbury on the ~30 unknowns a bridge
+  touches): ~0.8 s a bridge, hardly cheaper; cut down to a few modes it is wrong next to the bridge
+  (mobility off by up to 0.9); CHOLMOD's factor update (GPL Modify module) has no pip wheels for
+  Windows.
 - Speed: full material deeper than MECH_DEEP_MM is solved by 4x4 blocks (`_reduction`), each
   assembled directly as one bilinear element (same result as its 16 elements interpolated), ~1 s a
-  solve for an A3 layer, 0.6 s of it the factorisation. SuperLU releases the GIL (layers, and the
-  stencils of a layer cut into several, solve in parallel threads); MECH_PARALLEL (from the cores)
-  bounds the factorisations at the same time: SuperLU reserves ~2 GB an A3 layer, ~0.3 GB resident.
+  solve for an A3 layer, 0.45 s of it the factorisation: qdldl (LDL^T, AMD ordering, one right-hand
+  side at a time). It releases the GIL (layers, and the stencils of a layer cut into several, solve
+  in parallel threads); MECH_PARALLEL (from the cores) bounds the factorisations at the same time,
+  ~0.2 GB each for an A3 layer. Measured on an A3 layer (factorisation + 2 solves): scipy's SuperLU
+  0.7 s alone, 1.5 s for 4 at once and 1.75 GB reserved each, qdldl 0.48 s / 0.62 s (same bridges
+  on 20 layers, bridges of a build 22-33 % faster); CHOLMOD supernodal 0.37 s but no Windows wheels
+  (scikit-sparse) or holding the GIL (cvxopt, GPL); cholespy, NGSolve: no gain.
   The cache keeps the displacement fields by memory (MECH_CACHE_MB), keyed without the reference
   piece (it only scales them): the support maps hit it, a new piece size reuses the first analyses.
-  Tried and slower: orderings COLAMD, RCM, a nested dissection (MMD_AT_PLUS_A is best); coarser
-  blocks closer to the openings would stiffen the thin strips (bilinear elements lock in bending).
+  Tried and rejected: coarser blocks closer to the openings would stiffen the thin strips (bilinear
+  elements lock in bending).
   Skipping the solid-landing analysis for the seams of `parts.py` placed them worse.
 
 ## Layers cut into several stencils
