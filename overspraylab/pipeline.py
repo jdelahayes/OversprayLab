@@ -2577,20 +2577,25 @@ def _seg_visible(hidden: np.ndarray, ax, ay, qx, qy, length) -> np.ndarray:
     return 1.0 - np.bincount(seg, weights=hidden[y, x].astype(np.float64), minlength=len(n)) / n
 
 
+SUPPORT_NEAR = 0.75   # support map: orange from this share of the limit of the structural bridges
+
+
 def support_map(res: "Result", L: "Layer") -> np.ndarray | None:
     """How well the material of a layer is held (BGRA overlay, sheet size; None without material):
     its mobility (see mechanics.py), against the reference piece `mech_piece_mm`: transparent where
-    it hardly moves (below 0.05), then green, yellow, orange = as mobile as the reference piece (the
-    limit of the structural bridges), red beyond (a bridge is missing there: only where none found
-    room, or when the structural bridges are off)."""
+    it hardly moves (below 0.05), then green, yellow up to SUPPORT_NEAR of the limit, orange only
+    from there to as mobile as the reference piece (the limit of the structural bridges: an orange
+    at half the limit looked like a missing bridge), red beyond (a bridge is missing there: only
+    where none found room, or when the structural bridges are off)."""
     work = (L.opening == 0).astype(np.uint8)
     if not work.any():
         return None
     mob = mech.mobility(work, res.params, list(L.bridges))
     t = np.log10(np.maximum(mob.idx, 1e-6))
-    # green (0.1) -> yellow (0.3) -> orange (limit) | red beyond -> dark red (3), BGR
-    stops = np.array([[-1.0, 60, 180, 40], [-0.5, 0, 210, 240], [0.0, 0, 140, 255], [0.0001, 30, 30, 230],
-                      [0.5, 40, 0, 120]], np.float32)
+    # green (0.1) -> yellow (0.3 to SUPPORT_NEAR) -> orange (limit) | red beyond -> dark red (3), BGR
+    near = float(np.log10(SUPPORT_NEAR))
+    stops = np.array([[-1.0, 60, 180, 40], [-0.5, 0, 210, 240], [near, 0, 210, 240], [0.0, 0, 140, 255],
+                      [0.0001, 30, 30, 230], [0.5, 40, 0, 120]], np.float32)
     out = np.zeros(mob.idx.shape + (4,), np.uint8)
     out[..., :3] = np.stack([np.interp(t, stops[:, 0], stops[:, c]) for c in (1, 2, 3)], -1).astype(np.uint8)
     out[..., 3] = np.where(mob.cells, np.interp(t, [-1.3, -1.0], [0, 190]), 0).astype(np.uint8)
