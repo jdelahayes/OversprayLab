@@ -164,6 +164,32 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   Tried and rejected: coarser blocks closer to the openings would stiffen the thin strips (bilinear
   elements lock in bending).
   Skipping the solid-landing analysis for the seams of `parts.py` placed them worse.
+- Precision settings, for the author to compare, off by default: the
+  defaults give the former analysis bit for bit (mobility, bridges and weak spots of 20 stencils).
+  `mech_directions` 2 / 4 / 8 (`directions`): the two load cases combined into the diagonals
+  (linear: no more solves; `Mobility.M` has a map per direction, `case` its index). With 2 only, a
+  1 mm bridge at 45 degrees reads 0.28 instead of 0.40.
+  `mech_refine_mm` (local refinement): `fine_grid` = sim_grid on elements half the size with the
+  same core of the openings (an element it voids lies in one voided on the analysis grid);
+  `refine_zone` = material narrower than the setting (opening on the fine grid) and the bridges,
+  MECH_REFINE_MARGIN_MM around (1 mm; 2 mm placed the same bridges, 30 % slower), grown over the
+  fine material that joins a piece of the mixed grid to the frame and where a fine element meets a
+  current one at a corner only; `solve_fine`: a fine node on the side of a current element follows
+  its two ends (the coarse blocks keep MECH_DEEP_MM from the zone: nothing chained). A zone element
+  gets the mean displacement of its fine elements, its jump from the most mobile one (`_fields`).
+  The reference piece is analysed the same way (its bridge refined: jump x1.45-1.58, so wide pieces
+  read lower). Checked: the zone everywhere = the fine solve (3e-16), random zones = a generic
+  transfer-matrix prototype (3e-13), fine everywhere on crops within 5 %. Besides thin strips
+  bending more (2 bilinear elements across 1 mm: 12-15 % too stiff), the analysis grid loses pieces
+  held by a tip or by gaps finer than an element (Maya: a leaf held by its tip, a glasses lens by
+  the gaps of its outline): sim_grid drops them as loose islands and, joined at full resolution,
+  they get no island bridge either; the refined analysis finds them very mobile (9 to 60). Without
+  the first growth, the prototype let go a strip whose root the analysis grid cuts (mobility ~40).
+  hold_material on 20 stencils (4 projects): current 207 structural bridges, 24 weak spots, 68 s;
+  4 directions 215 / 26, +3 %; 8 directions 220 / 30, +9 %; refined 1.5 mm 165 / 23, x1.7 (8 + 1.5:
+  x2.2); refined with a reference piece 10 % smaller (9 mm reads as the former 10 mm, x0.97-1.06)
+  208 / 28: as many, fewer on wide material (gare 40 -> 29), more on thin strips and the pieces the
+  analysis grid lost (Hendrix 24 -> 33, Maya 15 -> 20).
 
 ## Layers cut into several stencils
 

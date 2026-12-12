@@ -18,6 +18,10 @@ eroded down to about a pixel at the narrowest allowed width) is forced void, its
 their sides (two elements touching at a corner only are hinged). The void is not meshed at all.
 Solve: LDL^T factorisation of the (symmetric positive definite) stiffness by qdldl, AMD ordering;
 it releases the GIL and holds little memory, so the layers solve in parallel threads.
+Precision settings, off by default (to compare): `mech_directions` 4 or 8 combines the two load
+cases into the diagonals too (`directions`: no more solves); `mech_refine_mm` solves the material
+narrower than it and the bridges on elements half the size (`refine_zone`, `solve_fine`: a bilinear
+element of 2 elements across a strip is too stiff in bending, about 12 % on a 1 mm strip).
 Found with the prototype (not used): the bending of the sheet out of its plane is dominated by the
 sag of the whole sheet and does not single out the loose pieces; an iterative solver (smoothed
 aggregation + CG) takes about 250 iterations here (thin strips), 7x slower than a direct solve.
@@ -48,6 +52,10 @@ MECH_PARALLEL = max(2, min(8, (os.cpu_count() or 4) // 2))
 MECH_CACHE_MB = 256
 MECH_COARSE = 4         # deep in full material: blocks of this many elements a side solved as one
 MECH_DEEP_MM = 2.5      # ... all of them at least this far from any void
+# local refinement (setting `mech_refine_mm`): the material narrower than it and the bridges, and
+# this much around them, are solved on elements half the size
+MECH_REFINE_MARGIN_MM = 1.0   # (2 mm: the same bridges, 30 % slower)
+MECH_REFINE_GROW = 16   # ... the zone grown where the two grids meet at a corner only (rounds at most)
 
 _SEM = threading.BoundedSemaphore(MECH_PARALLEL)
 _LOCK = threading.Lock()
@@ -57,7 +65,9 @@ _REF: dict = {}
 
 def _ke(nu: float) -> np.ndarray:
     """Stiffness of a unit square bilinear element, plane stress, E t = 1 (nodes counter-clockwise
-    from (x, y + 1), y down; dofs x, y per node)."""
+    from (x, y + 1), y down; dofs x, y per node). Written for y up: it is S K S of that element,
+    S flipping the sign of the y dofs, so the y displacements come out with their sign flipped
+    (only their norms are used). Another element matrix must follow the same convention."""
     k = np.array([1 / 2 - nu / 6, 1 / 8 + nu / 8, -1 / 4 - nu / 12, -1 / 8 + 3 * nu / 8,
                   -1 / 4 + nu / 12, -1 / 8 - nu / 8, nu / 6, 1 / 8 - 3 * nu / 8])
     i = [[0, 1, 2, 3, 4, 5, 6, 7], [1, 0, 7, 6, 5, 4, 3, 2], [2, 7, 0, 5, 6, 3, 4, 1],
@@ -74,14 +84,39 @@ def pool(ppm: float) -> int:
     return max(1, int(round(ppm / MECH_PPM)))
 
 
-def sim_grid(work: np.ndarray, ppm: float, min_opening_mm: float, bridges=(),
-             bridge_px: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
-    """(density per element, elements kept) for the material `work` (non-zero), see the module
-    notes. `bridges`: the bridges cut in it [(x1, y1, x2, y2[, width px])] (full resolution;
-    `bridge_px`: width of those without one): drawn again on the grid as lines of elements joined
-    by their sides (a bridge narrower than two elements may fall in the void forced along the core
-    of the opening it crosses). Only the material joined to the edge of the sheet is kept (the rest
-    has nothing to hold it: islands left loose on purpose)."""
+def directions(n: int) -> np.ndarray:
+    """Directions of the own weight analysed (setting `mech_directions`): (share of the load case
+    along y, share of the one along x) of each, `n` of them over a half turn from the y axis (2: the
+    two load cases themselves). The sheet loaded in any direction is that combination of the two
+    cases (linear theory). With the two axes only, a piece whose worst direction is a diagonal
+    (a bridge at 45 degrees) is found up to 30 % steadier than it is."""
+    t = np.pi / 2 - np.arange(n) * np.pi / n
+    return np.round(np.stack([np.sin(t), np.cos(t)], 1), 12)
+
+
+def _n_dirs(p) -> int:
+    n = int(getattr(p, "mech_directions", 2) or 2)
+    return n if n in (2, 4, 8) else 2
+
+
+def _down(a: np.ndarray, f: int, s: int, mean: bool) -> np.ndarray:
+    """`a` (a multiple of `f` pixels a side) on elements of f / s pixels: the share of it (`mean`)
+    or whether any of it is there (bool)."""
+    hs, ws = a.shape[0] // f * s, a.shape[1] // f * s
+    if f % s == 0:
+        b = a.reshape(hs, f // s, ws, f // s)
+        return b.mean(axis=(1, 3), dtype=np.float32) if mean else b.max(axis=(1, 3)) > 0
+    if f == 1:                                     # elements smaller than a pixel: its value
+        r = np.repeat(np.repeat(a.astype(np.float32), s, 0), s, 1)
+        return r if mean else r > 0
+    # elements across pixels (5 px a side at 10 px/mm, halved): area-weighted
+    r = cv2.resize(a.astype(np.float32), (ws, hs), interpolation=cv2.INTER_AREA)
+    return r if mean else r > 0
+
+
+def _sim_grid(work: np.ndarray, ppm: float, min_opening_mm: float, bridges=(), bridge_px: float = 1.0,
+              split: int = 1) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """sim_grid, and the share of material of each element before the void is forced."""
     f = pool(ppm)
     H, W = work.shape
     h, w = -(-H // f), -(-W // f)
@@ -91,12 +126,15 @@ def sim_grid(work: np.ndarray, ppm: float, min_opening_mm: float, bridges=(),
         mat[H:, :W] = mat[H - 1:H, :W]
     if w * f > W:
         mat[:, W:] = mat[:, W - 1:W]
-    rho = mat.reshape(h, f, w, f).mean(axis=(1, 3), dtype=np.float32)
+    s = split
+    fe = f if s == 1 else f / s                    # full-resolution pixels per element
+    rho = _down(mat, f, s, True)
+    share = rho.copy()
     # core of the openings: eroded down to about 2 px where the opening is as narrow as allowed
     e = max(0, int(min_opening_mm * ppm - 2) // 2)
     op = 1 - mat
     core = cv2.erode(op, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * e + 1,) * 2)) if e else op
-    void = core.reshape(h, f, w, f).max(axis=(1, 3)) > 0
+    void = _down(core, f, s, False)
     # void cells touching at a corner only: one more, so the material on each side is not hinged
     a = void[:-1, :-1] & void[1:, 1:] & ~void[:-1, 1:] & ~void[1:, :-1]
     void[1:, :-1] |= a
@@ -105,17 +143,95 @@ def sim_grid(work: np.ndarray, ppm: float, min_opening_mm: float, bridges=(),
     rho[void] = 0
     rho[rho < MECH_RHO_MIN] = 0
     for b in bridges:
-        line = np.zeros((h, w), np.uint8)
-        cv2.line(line, (int(b[0] // f), int(b[1] // f)), (int(b[2] // f), int(b[3] // f)), 1, 1, cv2.LINE_4)
+        line = np.zeros((h * s, w * s), np.uint8)
+        cv2.line(line, (int(b[0] // fe), int(b[1] // fe)), (int(b[2] // fe), int(b[3] // fe)), 1, 1, cv2.LINE_4)
         on = line > 0
-        rho[on] = np.maximum(rho[on], min(1.0, (float(b[4]) if len(b) > 4 else bridge_px) / f))
+        rho[on] = np.maximum(rho[on], min(1.0, (float(b[4]) if len(b) > 4 else bridge_px) / fe))
     cells = rho > 0
     n, lab = cv2.connectedComponents(cells.astype(np.uint8), connectivity=8)
     if n > 2:
         edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
         cells &= np.isin(lab, edge[edge > 0])
     rho[~cells] = 0
+    return rho, cells, share
+
+
+def sim_grid(work: np.ndarray, ppm: float, min_opening_mm: float, bridges=(),
+             bridge_px: float = 1.0, split: int = 1) -> tuple[np.ndarray, np.ndarray]:
+    """(density per element, elements kept) for the material `work` (non-zero), see the module
+    notes. `bridges`: the bridges cut in it [(x1, y1, x2, y2[, width px])] (full resolution;
+    `bridge_px`: width of those without one): drawn again on the grid as lines of elements joined
+    by their sides (a bridge narrower than two elements may fall in the void forced along the core
+    of the opening it crosses). Only the material joined to the edge of the sheet is kept (the rest
+    has nothing to hold it: islands left loose on purpose). `split` 2: the fine grid of the local
+    refinement, each element of the analysis grid as 2 x 2 (the same core of the openings: an
+    element it voids is in an element it voids on the analysis grid)."""
+    rho, cells, _share = _sim_grid(work, ppm, min_opening_mm, bridges, bridge_px, split)
     return rho, cells
+
+
+def fine_grid(work: np.ndarray, ppm: float, min_opening_mm: float, bridges=(), bridge_px: float = 1.0) -> tuple:
+    """The fine grid of the local refinement (sim_grid split 2), and the share of material of each of
+    its elements before the void is forced (`refine_zone`)."""
+    return _sim_grid(work, ppm, min_opening_mm, bridges, bridge_px, 2)
+
+
+def refine_zone(share: np.ndarray, cells: np.ndarray, C: np.ndarray, bridges, p,
+                thin_mm: float) -> np.ndarray:
+    """Elements of the analysis grid solved as 2 x 2 fine elements (bool): those of the material
+    narrower than `thin_mm` and of the bridges, and MECH_REFINE_MARGIN_MM around them (`share`:
+    material on the fine grid before the forced void, `C`: its fine elements kept). The fine grid
+    keeps more material along an opening than the analysis grid (its elements touching the core
+    are smaller) and joins pieces that the analysis grid lets go (a leaf held by its tip, a lens by
+    the gaps of the line around it: loose islands for the analysis grid, not analysed). The zone
+    grows where the mixed grid would lose that: over the fine material joining a piece of it to the
+    frame, and where a fine element would meet a current one at a corner only (a hinge the sheet
+    does not have: a strip turning there, mobility ~40 in the prototype)."""
+    h, w = cells.shape
+    fpm = 2 * MECH_PPM                         # fine elements per mm
+    fe = pool(p.px_per_mm) / 2                 # full-resolution pixels per fine element
+    mat = (share >= 0.5).astype(np.uint8)
+    d = max(1, int(round(thin_mm * fpm)))
+    wide = cv2.morphologyEx(mat, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (d, d)))
+    m = 2 * int(round(MECH_REFINE_MARGIN_MM * fpm)) + 1
+    z = cv2.dilate(mat & (1 - wide), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (m, m)))
+    for b in bridges:
+        bw = float(b[4]) / p.px_per_mm if len(b) > 4 else p.bridge_width_mm
+        t = max(1, int(round((bw + 2 * MECH_REFINE_MARGIN_MM) * fpm)))
+        cv2.line(z, (int(b[0] // fe), int(b[1] // fe)), (int(b[2] // fe), int(b[3] // fe)), 1, t)
+    Z = z.reshape(h, 2, w, 2).max(axis=(1, 3)) > 0
+    Z &= cells | C.reshape(h, 2, w, 2).max(axis=(1, 3))
+    up = lambda a: np.repeat(np.repeat(a, 2, 0), 2, 1)
+    for _ in range(MECH_REFINE_GROW):
+        cur = up(cells & ~Z)
+        X = (C & up(Z)) | cur                  # the material of the mixed grid, on the fine grid
+        add = np.zeros_like(Z)
+        # a piece of the mixed grid cut off from the frame: the fine grid joins it through material
+        # that is not in the mixed grid (outside the zone, that the analysis grid voids or let go: a
+        # strip whose root the analysis grid cuts off with the piece it holds). That material too.
+        n, lab = cv2.connectedComponents(X.astype(np.uint8), connectivity=8)
+        if n > 1:
+            edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+            loose = X & ~np.isin(lab, edge[edge > 0])
+            if loose.any():
+                lost = (C & ~X).astype(np.uint8)
+                _m, ll = cv2.connectedComponents(lost, connectivity=8)
+                near = cv2.dilate(loose.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+                ids = np.unique(ll[near & (lost > 0)])
+                if len(ids):
+                    add |= np.isin(ll, ids[ids > 0]).reshape(h, 2, w, 2).any(axis=(1, 3))
+        # a fine element meeting a current one at a corner only
+        a, b, c, d_ = X[:-1, :-1], X[:-1, 1:], X[1:, :-1], X[1:, 1:]
+        bad = ((a & d_ & ~b & ~c) | (b & c & ~a & ~d_)) & (cur[:-1, :-1] | cur[:-1, 1:] | cur[1:, :-1] | cur[1:, 1:])
+        wy, wx = np.nonzero(bad)
+        for dy in (0, 1):
+            for dx in (0, 1):
+                add[(wy + dy) // 2, (wx + dx) // 2] = True
+        add &= ~Z
+        if not add.any():
+            break
+        Z |= add
+    return Z
 
 
 def _reduction(rho: np.ndarray, cells: np.ndarray, used: np.ndarray) -> tuple:
@@ -236,9 +352,18 @@ def solve(rho: np.ndarray, cells: np.ndarray) -> np.ndarray:
     mid, n_m, blk, owner, interp = _reduction(rho, cells, used)
     if not n_m:
         return node
-    N = 2 * n_m
-    F = np.zeros((N, 2))
+    F = np.zeros((2 * n_m, 2))
     out = []
+    _grid_elements(rho, cells, mid, blk, owner, interp, out, F)
+    _grid_nodes(node, _factor_solve(out, F), mid, blk, interp)
+    return node
+
+
+def _grid_elements(rho: np.ndarray, cells: np.ndarray, mid: np.ndarray, blk: np.ndarray,
+                   owner: np.ndarray, interp: np.ndarray, out: list, F: np.ndarray) -> None:
+    """Adds the elements `cells` of the analysis grid and its coarse blocks to the system
+    (`_reduction`, `_assemble`)."""
+    h, w = rho.shape
     B = MECH_COARSE
     hb, wb = blk.shape
     inblk = np.zeros((h, w), bool)
@@ -276,6 +401,11 @@ def solve(rho: np.ndarray, cells: np.ndarray) -> np.ndarray:
         rb = rho[:hb * B, :wb * B].reshape(hb, B, wb, B).mean(axis=(1, 3))[by, bx].astype(np.float64)
         ms = np.stack([mid[y0 + B, x0], mid[y0 + B, x0 + B], mid[y0, x0 + B], mid[y0, x0]], 1)[..., None]
         _assemble(ms, (ms >= 0).astype(np.float64), rb, rb * (B * B / 4), out, F, binary=True)
+
+
+def _factor_solve(out: list, F: np.ndarray) -> np.ndarray:
+    """Solution (unknowns x 2 load cases) of the system assembled in `out`, `F`."""
+    N = len(F)
     K = sp.csc_matrix((np.concatenate([o[2] for o in out]),
                        (np.concatenate([o[0] for o in out]), np.concatenate([o[1] for o in out]))), shape=(N, N))
     K.sum_duplicates()
@@ -291,6 +421,14 @@ def solve(rho: np.ndarray, cells: np.ndarray) -> np.ndarray:
         # one right-hand side at a time (the two load cases)
         U = np.stack([f.solve(np.ascontiguousarray(F[:, k], np.float64)) for k in range(2)], 1)
         del f
+    return U
+
+
+def _grid_nodes(node: np.ndarray, U: np.ndarray, mid: np.ndarray, blk: np.ndarray, interp: np.ndarray) -> None:
+    """Displacements of the nodes of the analysis grid into `node` (2 load cases, h + 1, w + 1, 2)
+    from the solution `U`: the unknowns, then the nodes following a coarse block."""
+    B = MECH_COARSE
+    hb, wb = blk.shape
     my, mx = np.nonzero(mid >= 0)
     k = mid[my, mx]
     for comp in range(2):
@@ -300,31 +438,163 @@ def solve(rho: np.ndarray, cells: np.ndarray) -> np.ndarray:
         V = _upsample(_upsample(node[:, :hb * B + 1:B, :wb * B + 1:B], 1), 2)
         iy, ix = np.nonzero(interp)
         node[:, iy, ix] = V[:, iy, ix]
-    return node
 
 
-def _jump(M: np.ndarray, cells: np.ndarray, f: int, ppm: float) -> np.ndarray:
-    """Displacement `M` (per element) minus the least one of the material within MECH_JUMP_MM."""
+def solve_fine(rho: np.ndarray, cells: np.ndarray, R: np.ndarray, C: np.ndarray, Z: np.ndarray) -> tuple:
+    """`solve` on a mixed grid: the elements of the zone `Z` (bool, analysis grid) as 2 x 2 fine
+    elements (density `R`, kept `C`: sim_grid split 2; a quarter of the weight each), the others as
+    in `solve` (the coarse blocks keep MECH_DEEP_MM away from the zone: no fine node on their side).
+    A fine node on the side of a current element follows the two ends of that side. Returns (nodes
+    of the analysis grid as `solve`, displacement of the centre of each fine element (2 load cases,
+    n, 2), their rows and columns on the fine grid); the nodes of the analysis grid inside the zone
+    mean nothing."""
+    h, w = rho.shape
+    cn = cells & ~Z
+    cf = C & np.repeat(np.repeat(Z, 2, 0), 2, 1)
+    fy, fx = np.nonzero(cf)
+    node = np.zeros((2, h + 1, w + 1, 2), np.float64)
+    uF = np.zeros((2, len(fy), 2), np.float64)
+    usedF = np.zeros((2 * h + 1, 2 * w + 1), bool)
+    for dy in (0, 1):
+        for dx in (0, 1):
+            usedF[dy:2 * h + dy, dx:2 * w + dx] |= cf
+    usedN = usedF[::2, ::2].copy()
+    for dy in (0, 1):
+        for dx in (0, 1):
+            usedN[dy:h + dy, dx:w + dx] |= cn
+    _mid, _n, blk, owner, interp = _reduction(rho, cn, usedN)
+    # fine nodes on a side of a current element (a horizontal side: even row, odd column)
+    cp = np.pad(cn, 1)
+    hang = np.zeros_like(usedF)
+    hang[::2, 1::2] = (cp[:-1, 1:-1] | cp[1:, 1:-1]) & usedF[::2, 1::2]
+    hang[1::2, ::2] = (cp[1:-1, :-1] | cp[1:-1, 1:]) & usedF[1::2, ::2]
+    master = usedF & ~hang
+    master[::2, ::2] = usedN & ~interp
+    master[0, :] = master[-1, :] = master[:, 0] = master[:, -1] = False      # held by the frame
+    midF = np.full(usedF.shape, -1, np.int64)
+    my, mx = np.nonzero(master)
+    midF[my, mx] = np.arange(len(my))
+    if not len(my):
+        return node, uF, fy, fx
+    mid = midF[::2, ::2]
+    F = np.zeros((2 * len(my), 2))
+    out = []
+    # fine elements: a node on a current element's side takes the unknowns of its two ends, half each
+    cy = np.stack([fy + 1, fy + 1, fy, fy], 1)
+    cx = np.stack([fx, fx + 1, fx + 1, fx], 1)
+    ms = np.full(cy.shape + (2,), -1, np.int64)
+    ms[..., 0] = midF[cy, cx]
+    ws = np.zeros(cy.shape + (2,), np.float64)
+    ws[..., 0] = ms[..., 0] >= 0
+    hg = hang[cy, cx]
+    if hg.any():
+        Y, X = cy[hg], cx[hg]
+        hz = (Y % 2 == 0).astype(np.int64)         # on a horizontal side: its ends left and right
+        ends = np.stack([midF[Y - 1 + hz, X - hz], midF[Y + 1 - hz, X + hz]], 1)
+        ms[hg] = ends
+        ws[hg] = np.where(ends >= 0, 0.5, 0.0)
+    st = R[fy, fx].astype(np.float64)
+    mixed = hg.any(axis=1)
+    plain = ~mixed
+    mp = ms[plain][..., :1]
+    _assemble(mp, (mp >= 0).astype(np.float64), st[plain], st[plain] / 16, out, F, binary=True)
+    if mixed.any():
+        _assemble(ms[mixed], ws[mixed], st[mixed], st[mixed] / 16, out, F)
+    _grid_elements(rho, cn, mid, blk, owner, interp, out, F)
+    U = _factor_solve(out, F)
+    _grid_nodes(node, U, mid, blk, interp)
+    k = np.where(ms >= 0, ms, 0)
+    for c in range(4):
+        for s in range(2):
+            for comp in range(2):
+                uF[:, :, comp] += 0.25 * ws[:, c, s] * U[2 * k[:, c, s] + comp].T
+    return node, uF, fy, fx
+
+
+def _jump(M: np.ndarray, cells: np.ndarray, f: int, ppm: float, lo: np.ndarray | None = None) -> np.ndarray:
+    """Displacement `M` (per element) minus the least one of the material within MECH_JUMP_MM
+    (`lo`: the least displacement of each element, when it is not `M`)."""
     r = max(1, int(round(MECH_JUMP_MM * ppm / f)))
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
-    lo = cv2.erode(np.where(cells, M, np.float32(np.inf)).astype(np.float32), k,
-                   borderType=cv2.BORDER_CONSTANT, borderValue=float(np.inf))
-    return np.where(cells, M - lo, 0).astype(np.float32)
+    low = cv2.erode(np.where(cells, M if lo is None else lo, np.float32(np.inf)).astype(np.float32), k,
+                    borderType=cv2.BORDER_CONSTANT, borderValue=float(np.inf))
+    return np.where(cells, M - low, 0).astype(np.float32)
 
 
-def _fields(node: np.ndarray, cells: np.ndarray, ppm: float) -> tuple:
-    """(displacement per element and load case, jump per load case)."""
+def _fields(node: np.ndarray, cells: np.ndarray, ppm: float, dirs: np.ndarray, fine=None) -> tuple:
+    """(displacement per direction and element, its largest jump, the direction of it, elements of
+    material). `dirs`: `directions`. `fine`: (zone, displacement of the fine elements, their rows,
+    columns: `solve_fine`); an element of the zone has the mean displacement of its fine elements
+    of material, and its jump goes from the most mobile of them to the least mobile around."""
     cell = 0.25 * (node[:, :-1, :-1] + node[:, 1:, :-1] + node[:, :-1, 1:] + node[:, 1:, 1:])
-    M = np.where(cells[None], np.hypot(cell[..., 0], cell[..., 1]), 0).astype(np.float32)
     f = pool(ppm)
-    return M, np.stack([_jump(M[c], cells, f, ppm) for c in range(2)])
+    h, w = cells.shape
+    if fine is not None:
+        Z, uF, fy, fx = fine
+        py, px = fy // 2, fx // 2
+        has = np.zeros((h, w), bool)
+        has[py, px] = True
+        cells = (cells & ~Z) | has
+        cnt = np.maximum(np.bincount(py * w + px, minlength=h * w).reshape(h, w), 1)
+        g = np.empty((2 * h, 2 * w), np.float32)
+    Ms = []
+    J = case = None
+    for k, (a, b) in enumerate(dirs):
+        u = a * cell[0] + b * cell[1]
+        M = np.where(cells, np.hypot(u[..., 0], u[..., 1]), 0).astype(np.float32)
+        if fine is None:
+            Jk = _jump(M, cells, f, ppm)
+        else:
+            v = a * uF[0] + b * uF[1]
+            mf = np.hypot(v[:, 0], v[:, 1]).astype(np.float32)
+            g[:] = 0
+            g[fy, fx] = mf
+            mean = g.reshape(h, 2, w, 2).sum(axis=(1, 3)) / cnt
+            g[:] = -np.inf
+            g[fy, fx] = mf
+            hi = np.where(has, g.reshape(h, 2, w, 2).max(axis=(1, 3)), M)
+            g[:] = np.inf
+            g[fy, fx] = mf
+            lo = np.where(has, g.reshape(h, 2, w, 2).min(axis=(1, 3)), M)
+            Jk = _jump(hi, cells, f, ppm, lo)
+            M = np.where(has, mean, M).astype(np.float32)
+        Ms.append(M)
+        if J is None:
+            J, case = Jk, np.zeros((h, w), np.uint8)
+        else:
+            more = Jk > J
+            J = np.where(more, Jk, J)
+            case[more] = k
+    return np.stack(Ms), J, case, cells
+
+
+def _refine_mm(p) -> float:
+    return float(getattr(p, "mech_refine_mm", 0.0) or 0.0)
+
+
+def _analyse(work: np.ndarray, p, bridges, bridge_px: float | None = None) -> tuple:
+    """`_fields` of the material `work` (non-zero) with the `bridges` cut in it (see sim_grid), for
+    the settings `p` (resolution, narrowest opening, bridge width, directions, local refinement)."""
+    ppm = p.px_per_mm
+    bpx = p.bridge_width_mm * ppm if bridge_px is None else bridge_px
+    rho, cells = sim_grid(work, ppm, p.min_opening_mm, bridges, bpx)
+    dirs = directions(_n_dirs(p))
+    thin = _refine_mm(p)
+    if thin > 0:
+        R, C, share = fine_grid(work, ppm, p.min_opening_mm, bridges, bpx)
+        Z = refine_zone(share, cells, C, bridges, p, thin)
+        if Z.any():
+            node, uF, fy, fx = solve_fine(rho, cells, R, C, Z)
+            return _fields(node, cells, ppm, dirs, (Z, uF, fy, fx))
+    return _fields(solve(rho, cells), cells, ppm, dirs)
 
 
 def reference(p) -> float:
     """Jump of the reference piece: a square of `p.mech_piece_mm` in an opening MECH_REF_GAP_MM
-    wide, held by one bridge `p.bridge_width_mm` wide on its side (the most it moves, load across
-    the bridge), on the same grid as the stencils."""
-    key = (round(p.mech_piece_mm, 3), round(p.bridge_width_mm, 3), p.px_per_mm, round(p.min_opening_mm, 3))
+    wide, held by one bridge `p.bridge_width_mm` wide on its side (the most it moves), analysed as
+    the stencils (grid, directions, local refinement)."""
+    key = (round(p.mech_piece_mm, 3), round(p.bridge_width_mm, 3), p.px_per_mm, round(p.min_opening_mm, 3),
+           _n_dirs(p), round(_refine_mm(p), 3))
     with _LOCK:
         if key in _REF:
             return _REF[key]
@@ -340,12 +610,11 @@ def reference(p) -> float:
     hb = max(1, int(round(p.bridge_width_mm * ppm / 2)))
     work[c - hb:c + hb, c - a - g:c - a] = 1                         # the bridge, on the left side
     br = [(c - a - g - 2, c, c - a + 2, c)]
-    rho, cells = sim_grid(work, ppm, p.min_opening_mm, br, 2 * hb)
-    _M, J = _fields(solve(rho, cells), cells, ppm)
+    _M, J, _case, cells = _analyse(work, p, br, 2 * hb)
     f = pool(ppm)
     piece = np.zeros(cells.shape, bool)
     piece[(c - a) // f:(c + a) // f, (c - a) // f:(c + a) // f] = True
-    v = float(J.max(axis=0)[piece & cells].max()) if (piece & cells).any() else 0.0
+    v = float(J[piece & cells].max()) if (piece & cells).any() else 0.0
     v = v if v > 0 else 1e-30
     with _LOCK:
         _REF[key] = v
@@ -354,17 +623,16 @@ def reference(p) -> float:
 
 class Mobility:
     """Mobility of the material of a stencil (see the module notes), on the analysis grid.
-    `idx`: mobility per element (largest load case), `case`: that load case, `M`: displacement per
-    load case divided by the reference jump, `cells`: elements of material, `f`: full-resolution
-    pixels per element."""
+    `idx`: mobility per element (largest over the load directions), `case`: that direction (index
+    in `directions`), `M`: displacement per direction divided by the reference jump, `cells`:
+    elements of material, `f`: full-resolution pixels per element."""
 
-    def __init__(self, M, J, cells, ref, ppm):
-        """`M`, `J`: `_fields` of the solve (not divided by the reference jump `ref`)."""
+    def __init__(self, M, J, case, cells, ref, ppm):
+        """`M`, `J`, `case`, `cells`: `_fields` of the analysis (not divided by the reference jump `ref`)."""
         self.cells, self.ref, self.f = cells, ref, pool(ppm)
         self.M = (M / ref).astype(np.float32)
-        Jn = J / ref
-        self.case = np.argmax(Jn, axis=0).astype(np.uint8)
-        self.idx = Jn.max(axis=0).astype(np.float32)
+        self.case = case
+        self.idx = (J / ref).astype(np.float32)
 
     def cell(self, x, y):
         """Element (row, column) arrays of full-resolution points."""
@@ -405,14 +673,10 @@ class Mobility:
 def _key(work: np.ndarray, p, bridges) -> bytes:
     h = hashlib.blake2b(digest_size=20)
     # not the reference piece: it only scales the result (a new size reuses the analyses)
-    h.update(repr((work.shape, p.px_per_mm, p.min_opening_mm, p.bridge_width_mm,
+    h.update(repr((work.shape, p.px_per_mm, p.min_opening_mm, p.bridge_width_mm, _n_dirs(p), _refine_mm(p),
                    sorted(tuple(round(float(v), 1) for v in b) for b in bridges))).encode())
     h.update(np.ascontiguousarray(work > 0).tobytes())
     return h.digest()
-
-
-def _grid(work: np.ndarray, p, bridges) -> tuple:
-    return sim_grid(work, p.px_per_mm, p.min_opening_mm, bridges, p.bridge_width_mm * p.px_per_mm)
 
 
 def _keep(key: bytes, raw: tuple) -> None:
@@ -433,8 +697,6 @@ def mobility(work: np.ndarray, p, bridges=()) -> Mobility:
         if raw is not None:
             _CACHE.move_to_end(key)
     if raw is None:
-        rho, cells = _grid(work, p, bridges)
-        M, J = _fields(solve(rho, cells), cells, p.px_per_mm)
-        raw = (M.astype(np.float32), J.astype(np.float32), cells)
+        raw = _analyse(work, p, bridges)
         _keep(key, raw)
     return Mobility(*raw, reference(p), p.px_per_mm)

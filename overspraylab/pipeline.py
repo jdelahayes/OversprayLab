@@ -286,6 +286,11 @@ class Params:
     # `mech_piece_mm` held by a single bridge on its side gets bridges (mechanics.py)
     struct_bridges: bool = True
     mech_piece_mm: float = 10.0
+    # Precision of that analysis (mechanics.py): directions of the own weight (2: along the sheet's
+    # sides; 4 or 8: the diagonals too), local refinement (material narrower than this and the
+    # bridges solved on elements half the size; 0: none)
+    mech_directions: int = 2
+    mech_refine_mm: float = 0.0
     # Longest structural bridge, in mm: a large piece whose free edges are far from any material
     # (a face surrounded by hair) can only be held by long bridges across the opening
     bridge_max_mm: float = 15.0
@@ -477,6 +482,8 @@ class Params:
         if "struct_bridges" not in d and d.get("bridge_spacing_mm") is not None and float(d["bridge_spacing_mm"]) <= 0:
             p.struct_bridges = False
         p.mech_piece_mm = float(np.clip(p.mech_piece_mm, 2, 100))
+        p.mech_directions = int(p.mech_directions) if int(p.mech_directions) in (2, 4, 8) else 2
+        p.mech_refine_mm = float(np.clip(p.mech_refine_mm, 0, 5))
         p.layer_struct_off = ";".join(str(n) for n in sorted(struct_off(p)))   # canonical form
         p.bridge_max_mm = float(np.clip(p.bridge_max_mm, 1, 300))
         mb = parse_manual_bridges(p.manual_bridges)        # canonical form (also the cache key)
@@ -2626,11 +2633,11 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
         owing = [o for o in owed if o[3] > 0]
         if rnd == rounds or not (peaks or owing):
             break
-        # per load case, the displacement of an anchor (the most around its element) and of a
+        # per load direction, the displacement of an anchor (the most around its element) and of a
         # landing point (the least: the first material pixel may fall just off the grid's material)
         inf = np.float32(np.inf)
-        Ma = [cv2.dilate(np.where(mob.cells, mob.M[c], -inf), _K8) for c in range(2)]
-        Ml = [cv2.erode(np.where(mob.cells, mob.M[c], inf), _K8) for c in range(2)]
+        Ma = [cv2.dilate(np.where(mob.cells, M, -inf), _K8) for M in mob.M]
+        Ml = [cv2.erode(np.where(mob.cells, M, inf), _K8) for M in mob.M]
         Ja = cv2.dilate(np.where(mob.cells, mob.idx, -inf).astype(np.float32), _K8)
         Jl = cv2.erode(np.where(mob.cells, mob.idx, inf).astype(np.float32), _K8)
         placed = []
@@ -2991,7 +2998,7 @@ def _steady_cost(opening: np.ndarray, p: Params, supports=None):
     if n <= 2 or not main:
         return None
     mob = mech.mobility((lab == main).astype(np.uint8), p, list(supports or ()))
-    Mx = cv2.erode(np.where(mob.cells, np.maximum(mob.M[0], mob.M[1]), np.inf).astype(np.float32), _K8)
+    Mx = cv2.erode(np.where(mob.cells, mob.M.max(axis=0), np.inf).astype(np.float32), _K8)
     most = MECH_STEADY_MM * p.px_per_mm
 
     def cost(qx, qy):
