@@ -146,10 +146,15 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   (mobility off by up to 0.9); CHOLMOD's factor update (GPL Modify module) has no pip wheels for
   Windows.
 - Speed: full material deeper than MECH_DEEP_MM is solved by 4x4 blocks (`_reduction`), each
-  assembled directly as one bilinear element (same result as its 16 elements interpolated), ~1 s a
-  solve for an A3 layer, 0.45 s of it the factorisation: qdldl (LDL^T, AMD ordering, one right-hand
-  side at a time). It releases the GIL (layers, and the stencils of a layer cut into several, solve
-  in parallel threads); MECH_PARALLEL (from the cores) bounds the factorisations at the same time,
+  assembled directly as one bilinear element (same result as its 16 elements interpolated). The
+  system is assembled straight in the unknowns, upper triangle only (`_assemble`; the nodes on a
+  block's side through their corners), and the nodes inside the blocks are filled by bilinear
+  upsampling: same displacements (1e-9) and bridges (20 stencils, 4 projects) as the former
+  T^T K T product; solve 30 % faster alone, 40 % with layers in parallel, bridges of a stencil 23 %.
+  ~0.5-0.8 s a solve for an A3 layer, two thirds of it the factorisation: qdldl (LDL^T, AMD
+  ordering, one right-hand side at a time; ordering + symbolic part 0.06-0.25 s, not reusable from
+  one round to the next as the new bridges change the pattern). It releases the GIL (layers, and
+  the stencils of a layer cut into several, solve in parallel threads); MECH_PARALLEL (from the cores) bounds the factorisations at the same time,
   ~0.2 GB each for an A3 layer. Measured on an A3 layer (factorisation + 2 solves): scipy's SuperLU
   0.7 s alone, 1.5 s for 4 at once and 1.75 GB reserved each, qdldl 0.48 s / 0.62 s (same bridges
   on 20 layers, bridges of a build 22-33 % faster); CHOLMOD supernodal 0.37 s but no Windows wheels

@@ -119,96 +119,154 @@ def sim_grid(work: np.ndarray, ppm: float, min_opening_mm: float, bridges=(),
 
 
 def _reduction(rho: np.ndarray, cells: np.ndarray, used: np.ndarray) -> tuple:
-    """Unknowns of the solve: (T, uid, number of unknown nodes, coarse blocks, mid) with T (2 x used
-    nodes, 2 x unknown nodes) giving the displacement of every used node from the unknowns, uid /
-    mid the index of each node among the used nodes / the unknowns (-1: none), coarse blocks (bool,
-    per block of MECH_COARSE x MECH_COARSE elements). Blocks of MECH_COARSE x
-    MECH_COARSE elements all of full material at least MECH_DEEP_MM from any void are one bilinear
-    element: their other nodes, and those on their sides, follow their corners (deep in the
-    material the displacement is smooth; most of a sheet is such material, this divides the
-    unknowns by 2 to 4). The nodes on the edge of the grid are held (no unknown)."""
+    """Unknowns of the solve: (mid, number of unknown nodes, coarse blocks, owner, interp). `mid`:
+    index of each node among the unknowns (-1: none); coarse blocks: bool, per block of
+    MECH_COARSE x MECH_COARSE elements; `owner`: the coarse block of each node (-1: none);
+    `interp`: the used nodes that follow the corners of their block (bool).
+    Blocks of MECH_COARSE x MECH_COARSE elements all of full material at least MECH_DEEP_MM from
+    any void are one bilinear element: their other nodes, and those on their sides, follow their
+    corners (deep in the material the displacement is smooth; most of a sheet is such material,
+    this divides the unknowns by 2 to 4). The nodes on the edge of the grid are held (no unknown)."""
     h, w = cells.shape
     B = MECH_COARSE
-    I, J = np.mgrid[0:h + 1, 0:w + 1]
-    owner = np.full((h + 1, w + 1), -1, np.int64)
     hb, wb = h // B, w // B
     blk = np.zeros((hb, wb), bool)
+    owner = np.full((h + 1, w + 1), -1, np.int64)
     if hb and wb:
         full = (cells & (rho >= 0.999)).astype(np.uint8)
         deep = cv2.distanceTransform(full, cv2.DIST_L2, 3) >= MECH_DEEP_MM * MECH_PPM
         blk = deep[:hb * B, :wb * B].reshape(hb, B, wb, B).all(axis=(1, 3))
-        for bi in (I // B, (I - 1) // B):
-            for bj in (J // B, (J - 1) // B):
-                ok = (bi >= 0) & (bi < hb) & (bj >= 0) & (bj < wb) & (owner < 0)
-                ok[ok] = blk[bi[ok], bj[ok]]
-                owner[ok] = bi[ok] * wb + bj[ok]
-    corner = (I % B == 0) & (J % B == 0)
+    if blk.any():
+        # block of a node (I, J): the first coarse one of (I // B, J // B), (I // B, (J - 1) // B),
+        # ((I - 1) // B, J // B), ((I - 1) // B, (J - 1) // B); P[1 + i, 1 + j] = block of element (i, j)
+        ids = np.where(blk, np.arange(hb * wb, dtype=np.int64).reshape(hb, wb), -1)
+        P = np.full((h + 2, w + 2), -1, np.int64)
+        P[1:hb * B + 1, 1:wb * B + 1] = np.repeat(np.repeat(ids, B, 0), B, 1)
+        for di, dj in ((0, 0), (0, 1), (1, 0), (1, 1)):
+            np.copyto(owner, P[1 - di:h + 2 - di, 1 - dj:w + 2 - dj], where=owner < 0)
+    corner = np.zeros((h + 1, w + 1), bool)
+    corner[::B, ::B] = True
     interp = used & (owner >= 0) & ~corner
     master = used & ~interp
     master[0, :] = master[-1, :] = master[:, 0] = master[:, -1] = False      # held by the frame
     mid = np.full((h + 1, w + 1), -1, np.int64)
     my, mx = np.nonzero(master)
     mid[my, mx] = np.arange(len(my))
-    uid = np.full((h + 1, w + 1), -1, np.int64)
-    uy, ux = np.nonzero(used)
-    uid[uy, ux] = np.arange(len(uy))
-    rows, cols, vals = [uid[my, mx]], [mid[my, mx]], [np.ones(len(my))]
-    iy, ix = np.nonzero(interp)
-    if len(iy):
-        o = owner[iy, ix]
-        y0, x0 = (o // wb) * B, (o % wb) * B
-        a, b = (ix - x0) / B, (iy - y0) / B
-        for cy, cx, wt in ((y0, x0, (1 - a) * (1 - b)), (y0, x0 + B, a * (1 - b)),
-                           (y0 + B, x0, (1 - a) * b), (y0 + B, x0 + B, a * b)):
-            m = mid[cy, cx]
-            k = (m >= 0) & (wt > 0)
-            rows.append(uid[iy[k], ix[k]]), cols.append(m[k]), vals.append(wt[k])
-    r, c, v = np.concatenate(rows), np.concatenate(cols), np.concatenate(vals)
-    n_u, n_m = len(uy), len(my)
-    T = sp.csr_matrix((np.concatenate([v, v]), (np.concatenate([2 * r, 2 * r + 1]), np.concatenate([2 * c, 2 * c + 1]))),
-                      shape=(2 * n_u, 2 * n_m))
-    return T, uid, n_m, blk, mid
+    return mid, len(my), blk, owner, interp
+
+
+def _corners(owner: np.ndarray, mid: np.ndarray, wb: int, yy: np.ndarray, xx: np.ndarray) -> tuple:
+    """The corners a node following its coarse block (`_reduction`) is interpolated from: (unknown
+    index (n, 4), -1: none or held; bilinear weight (n, 4), 0 there), those with a weight first."""
+    B = MECH_COARSE
+    o = owner[yy, xx]
+    y0, x0 = (o // wb) * B, (o % wb) * B
+    a, b = (xx - x0) / B, (yy - y0) / B
+    cm = np.stack([mid[y0, x0], mid[y0, x0 + B], mid[y0 + B, x0], mid[y0 + B, x0 + B]], 1)
+    cw = np.stack([(1 - a) * (1 - b), a * (1 - b), (1 - a) * b, a * b], 1)
+    cm[cw <= 0] = -1
+    cw[cm < 0] = 0.0
+    order = np.argsort(cm < 0, axis=1, kind="stable")
+    return np.take_along_axis(cm, order, 1), np.take_along_axis(cw, order, 1)
+
+
+def _assemble(ms: np.ndarray, ws: np.ndarray, dens: np.ndarray, load: np.ndarray, out: list,
+              F: np.ndarray, binary: bool = False) -> None:
+    """Adds elements to the reduced system: the upper triangle of their stiffness to `out`
+    ([(rows, columns, values)]) and their own weight to `F` (unknowns x 2 load cases: along y,
+    along x). Node k of element e follows the unknown nodes ms[e, k, s] (-1: none) with the
+    weights ws[e, k, s] (`binary`: all 1 where ms >= 0, and the nodes of an element follow
+    different unknowns); `dens`: the element's density (its stiffness), `load`: the weight it
+    puts on each of its nodes. The element matrix in the unknowns is W^T (dens _KE) W, symmetric:
+    each pair of its local unknowns p <= q is kept once, at (min, max) of their global indices,
+    twice its value when p != q fall on the same unknown (both halves of the pair land there)."""
+    n, _k, S = ms.shape
+    if not n:
+        return
+    ms = ms.astype(np.int32)
+    g = np.where(ms[..., None] >= 0, 2 * ms[..., None] + np.arange(2, dtype=np.int32), -1).reshape(n, -1)
+    d = np.repeat(2 * np.arange(4), 2 * S) + np.tile(np.arange(2), 4 * S)        # row of _KE, (k, s, i)
+    p, q = np.triu_indices(len(d))
+    gp, gq = g[:, p], g[:, q]
+    lo, hi = np.minimum(gp, gq), np.maximum(gp, gq)
+    v = dens[:, None] * _KE[d[p], d[q]][None, :]
+    if not binary:
+        # a node on a block's side may follow an unknown of the element (one of its own corners)
+        wt = np.repeat(ws, 2, axis=2).reshape(n, -1)
+        v *= wt[:, p] * wt[:, q]
+        v[(gp == gq) & (p != q)[None, :]] *= 2
+    keep = lo >= 0
+    if keep.all():
+        out.append((lo.ravel(), hi.ravel(), v.ravel()))
+    else:
+        out.append((lo[keep], hi[keep], v[keep]))
+    mf = ms.reshape(n, -1)
+    ok = mf >= 0
+    share = np.bincount(mf[ok], weights=(load[:, None] * ws.reshape(n, -1))[ok], minlength=len(F) // 2)
+    F[1::2, 0] += share
+    F[0::2, 1] += share
+
+
+def _upsample(C: np.ndarray, axis: int) -> np.ndarray:
+    """Linear interpolation of C (values at every MECH_COARSE-th node) to every node, along `axis`."""
+    B = MECH_COARSE
+    n = C.shape[axis] - 1
+    i = np.arange(n * B + 1)
+    c = np.minimum(i // B, n - 1)
+    shape = [1] * C.ndim
+    shape[axis] = -1
+    t = ((i - c * B) / B).reshape(shape)
+    return (1 - t) * np.take(C, c, axis) + t * np.take(C, c + 1, axis)
 
 
 def solve(rho: np.ndarray, cells: np.ndarray) -> np.ndarray:
     """Displacements of the nodes (2 load cases, h + 1, w + 1, 2): own weight along y, then along x;
-    the nodes on the edge of the grid are held. (A local update, solving again only around new
-    bridges with the rest of the sheet kept as it was, was tried: wrong, a bridge often steadies a
-    whole large piece, its effect reaches far.)"""
+    the nodes on the edge of the grid are held. The system is assembled directly in the unknowns
+    (`_reduction`), upper triangle only. (A local update, solving again only around new bridges
+    with the rest of the sheet kept as it was, was tried: wrong, a bridge often steadies a whole
+    large piece, its effect reaches far.)"""
     h, w = rho.shape
     node = np.zeros((2, h + 1, w + 1, 2), np.float64)
-    ey, ex = np.nonzero(cells)
-    if not len(ey):
+    if not cells.any():
         return node
-    corners = ((ey + 1, ex), (ey + 1, ex + 1), (ey, ex + 1), (ey, ex))
     used = np.zeros((h + 1, w + 1), bool)
-    for cy, cx in corners:
-        used[cy, cx] = True
-    T, uid, n_m, blk, mid = _reduction(rho, cells, used)
+    for dy in (0, 1):
+        for dx in (0, 1):
+            used[dy:h + dy, dx:w + dx] |= cells
+    mid, n_m, blk, owner, interp = _reduction(rho, cells, used)
     if not n_m:
         return node
-    # the elements of a coarse block are assembled as one bilinear element (below): only the others
-    # one by one, on the used nodes, then brought to the unknowns by T
+    N = 2 * n_m
+    F = np.zeros((N, 2))
+    out = []
     B = MECH_COARSE
     hb, wb = blk.shape
+    inblk = np.zeros((h, w), bool)
     if blk.any():
-        inblk = np.zeros((h, w), bool)
         inblk[:hb * B, :wb * B] = np.repeat(np.repeat(blk, B, 0), B, 1)
-        ey, ex = np.nonzero(cells & ~inblk)
-        corners = ((ey + 1, ex), (ey + 1, ex + 1), (ey, ex + 1), (ey, ex))
-    edof = np.stack([d for cy, cx in corners for d in (2 * uid[cy, cx], 2 * uid[cy, cx] + 1)], 1)
+    # elements one by one (those of a coarse block are assembled as one, below); a node on the side
+    # of a coarse block follows its corners: those elements take S unknowns a node
+    ey, ex = np.nonzero(cells & ~inblk)
+    cy = np.stack([ey + 1, ey + 1, ey, ey], 1)
+    cx = np.stack([ex, ex + 1, ex + 1, ex], 1)
+    nm = mid[cy, cx]
+    side = interp[cy, cx]
     st = rho[ey, ex].astype(np.float64)
-    Nu, Nr = T.shape
-    K = sp.csr_matrix(((_KE.ravel()[None, :] * st[:, None]).ravel(),
-                       (np.repeat(edof, 8, axis=1).ravel(), np.tile(edof, (1, 8)).ravel())), shape=(Nu, Nu))
-    F = np.zeros((Nu, 2))
-    load = st / 4
-    for c in range(4):
-        for case, comp in ((0, 1), (1, 0)):
-            np.add.at(F[:, case], edof[:, 2 * c + comp], load)
-    Tt = T.T.tocsr()
-    Kr = Tt @ K @ T
-    Fr = Tt @ F
+    mixed = side.any(axis=1)
+    plain = ~mixed
+    ms = nm[plain][..., None]
+    _assemble(ms, (ms >= 0).astype(np.float64), st[plain], st[plain] / 4, out, F, binary=True)
+    if mixed.any():
+        nmm, sm = nm[mixed], side[mixed]
+        cm, cw = _corners(owner, mid, wb, cy[mixed][sm], cx[mixed][sm])
+        S = max(1, int((cm >= 0).sum(axis=1).max()))
+        ms = np.full(nmm.shape + (S,), -1, np.int64)
+        ws = np.zeros(nmm.shape + (S,), np.float64)
+        ms[..., 0] = nmm
+        ws[..., 0] = nmm >= 0
+        ms[sm] = cm[:, :S]
+        ws[sm] = cw[:, :S]
+        _assemble(ms, ws, st[mixed], st[mixed] / 4, out, F)
     by, bx = np.nonzero(blk)
     if len(by):
         # a coarse block: one bilinear element on its corners (in the plane, the stiffness of a
@@ -216,31 +274,32 @@ def solve(rho: np.ndarray, cells: np.ndarray) -> np.ndarray:
         # The same as its elements interpolated from the corners, without assembling them.
         y0, x0 = by * B, bx * B
         rb = rho[:hb * B, :wb * B].reshape(hb, B, wb, B).mean(axis=(1, 3))[by, bx].astype(np.float64)
-        cm = [mid[y0 + B, x0], mid[y0 + B, x0 + B], mid[y0, x0 + B], mid[y0, x0]]
-        cdof = np.stack([d for m in cm for d in (np.where(m >= 0, 2 * m, -1), np.where(m >= 0, 2 * m + 1, -1))], 1)
-        i_, j_ = np.repeat(cdof, 8, axis=1).ravel(), np.tile(cdof, (1, 8)).ravel()
-        v_ = (_KE.ravel()[None, :] * rb[:, None]).ravel()
-        k = (i_ >= 0) & (j_ >= 0)
-        Kr = Kr + sp.csr_matrix((v_[k], (i_[k], j_[k])), shape=(Nr, Nr))
-        cl = rb * (B * B / 4)
-        for c in range(4):
-            for case, comp in ((0, 1), (1, 0)):
-                dd = cdof[:, 2 * c + comp]
-                np.add.at(Fr[:, case], dd[dd >= 0], cl[dd >= 0])
+        ms = np.stack([mid[y0 + B, x0], mid[y0 + B, x0 + B], mid[y0, x0 + B], mid[y0, x0]], 1)[..., None]
+        _assemble(ms, (ms >= 0).astype(np.float64), rb, rb * (B * B / 4), out, F, binary=True)
+    K = sp.csc_matrix((np.concatenate([o[2] for o in out]),
+                       (np.concatenate([o[0] for o in out]), np.concatenate([o[1] for o in out]))), shape=(N, N))
+    K.sum_duplicates()
     # a piece hinged at one node only is a mechanism: a tiny spring everywhere keeps K regular (it
-    # then moves a lot: very mobile, as it is)
-    Kr = Kr + sp.identity(Kr.shape[0], format="csr") * (1e-9 * float(Kr.diagonal().max()))
+    # then moves a lot: very mobile, as it is). Upper triangle, rows sorted: the diagonal ends a column.
+    dg = K.indptr[1:] - 1
+    if (np.diff(K.indptr) > 0).all() and (K.indices[dg] == np.arange(N)).all():
+        K.data[dg] += 1e-9 * float(K.data[dg].max())
+    else:
+        K = (K + sp.identity(N, format="csc") * (1e-9 * float(K.diagonal().max()))).tocsc()
     with _SEM:
-        f = qdldl.Solver(sp.triu(Kr, format="csc"), upper=True)
+        f = qdldl.Solver(K, upper=True)
         # one right-hand side at a time (the two load cases)
-        Ur = np.stack([f.solve(np.ascontiguousarray(Fr[:, c], np.float64)) for c in range(Fr.shape[1])], 1)
+        U = np.stack([f.solve(np.ascontiguousarray(F[:, k], np.float64)) for k in range(2)], 1)
         del f
-    U = T @ Ur
-    uy, ux = np.nonzero(uid >= 0)
-    k = uid[uy, ux]
-    for case in range(2):
-        node[case, uy, ux, 0] = U[2 * k, case]
-        node[case, uy, ux, 1] = U[2 * k + 1, case]
+    my, mx = np.nonzero(mid >= 0)
+    k = mid[my, mx]
+    for comp in range(2):
+        node[:, my, mx, comp] = U[2 * k + comp].T
+    if interp.any():
+        # a node following its coarse block: bilinear between the block's corners (unknowns or held)
+        V = _upsample(_upsample(node[:, :hb * B + 1:B, :wb * B + 1:B], 1), 2)
+        iy, ix = np.nonzero(interp)
+        node[:, iy, ix] = V[:, iy, ix]
     return node
 
 
