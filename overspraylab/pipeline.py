@@ -288,9 +288,11 @@ class Params:
     mech_piece_mm: float = 10.0
     # Precision of that analysis (mechanics.py): directions of the own weight (2: along the sheet's
     # sides; 4 or 8: the diagonals too), local refinement (material narrower than this and the
-    # bridges solved on elements half the size; 0: none)
+    # bridges solved on elements half the size; 0: none), jump also measured against the material
+    # across a wide opening, as far as `bridge_max_mm` (a face in the hair)
     mech_directions: int = 2
     mech_refine_mm: float = 0.0
+    mech_across: bool = False
     # Longest structural bridge, in mm: a large piece whose free edges are far from any material
     # (a face surrounded by hair) can only be held by long bridges across the opening
     bridge_max_mm: float = 15.0
@@ -2437,6 +2439,13 @@ MECH_AREA_LEVEL = 0.5      # a mobile area: joined elements at least this mobile
 MECH_HINGE_MM = 40.0       # a piece held by a single bridge: looked for this far from it
 MECH_STEADY_MM = 10.0      # island bridges: bridge length a landing moving as much as the limit costs
 MECH_CLOSE_MM = 6.0        # two structural bridges this close (middles): the later one, if not needed
+MECH_SECONDARY = 0.25      # a bridge for a peak below this share of its round's highest: taken off if not needed
+# a bridge longer than this (or none) next to its peak: looked for all along the mobile area too,
+# by its length in line with the motion (`_eff_len`); the distance from the peak counts this much
+MECH_LONG_MM = 5.0
+MECH_FAR_ANCHOR = 0.25
+MECH_SOLID_MM = 2.0        # ... both its ends within MECH_SOLID_NEAR_MM of material this wide (not on a
+MECH_SOLID_NEAR_MM = 1.5   # thin line: an earring's wire held a face's ear, then needed a bridge itself)
 SPAN_BRIDGE_MAX_MM = 15.0  # longest structural bridge by default (setting `bridge_max_mm`)
 SPAN_MAX_BRIDGES = 150     # per layer (safety)
 _K8 = np.ones((3, 3), np.uint8)
@@ -2592,6 +2601,23 @@ def support_map(res: "Result", L: "Layer") -> np.ndarray | None:
     return out
 
 
+def _eff_len(mob, case: int, bw: float, most: float, ax, ay, qx, qy) -> np.ndarray:
+    """Length (px) of a bridge in line with the motion that would hold as much as the bridges
+    (ax, ay) -> (qx, qy), `bw` px wide, under the load direction `case`: a thin bridge holds along
+    its length (stiffness ~ 1 / length), across it only by bending, (width / length)^2 of that.
+    The motion is the anchor's relative to the landing; none: in line. At most `most`."""
+    ax, ay, qx, qy = (np.asarray(a, np.float64) for a in (ax, ay, qx, qy))
+    ux, uy = mob.vec(case, ax, ay)
+    vx, vy = mob.vec(case, qx, qy)
+    dx, dy = ux - vx, uy - vy
+    ex, ey = qx - ax, qy - ay
+    ln = np.maximum(np.hypot(ex, ey), 1.0)
+    dd = dx * dx + dy * dy
+    cos2 = np.where(dd > 1e-12, (dx * ex + dy * ey) ** 2 / (ln * ln * np.maximum(dd, 1e-30)), 1.0)
+    t = np.minimum(1.0, (bw / ln) ** 2)
+    return np.minimum(ln / np.maximum(cos2 + t * (1 - cos2), 1e-6), most)
+
+
 def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None = None,
                        forbid: np.ndarray | None = None, supports: list | None = None,
                        owed: list | None = None) -> tuple[list, list, int]:
@@ -2623,7 +2649,15 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
 
     owed = [list(o) for o in owed or ()]
     short = n_owed = 0
+    solid_r = (max(1, int(round(MECH_SOLID_MM * ppm / 2))), max(1, int(round(MECH_SOLID_NEAR_MM * ppm))))
+
+    def solid_map():
+        # material within MECH_SOLID_NEAR_MM of material at least MECH_SOLID_MM wide
+        dt = cv2.distanceTransform(work, cv2.DIST_L2, 5)
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * solid_r[1] + 1,) * 2)
+        return cv2.dilate((dt >= solid_r[0]).astype(np.uint8), k) > 0
     kept = set()                              # bridges never taken off (owed island bridges)
+    secondary = set()                         # bridges for a peak far below the round's highest
     mob = None
     rounds = MECH_ROUNDS + max([o[3] for o in owed] + [0])
     for rnd in range(rounds + 1):
@@ -2646,6 +2680,7 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
         claimed = np.zeros(mob.cells.shape, bool)
         f = mob.f
         todo = []
+        solid = None
         for o in owing:
             # an island owed a bridge: from its most mobile point, even below the limit
             x0, y0, m, _n = o
@@ -2670,6 +2705,7 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
             area[cy, cx] = True
             todo.append(((cx[k] + 0.5) * f, (cy[k] + 0.5) * f, v, int(mob.case[cy[k], cx[k]]), o, area))
         todo += [(x, y, v, c, None, None) for x, y, v, c in peaks]
+        top = max([v for _x, _y, v, _c in peaks] + [0.0])
         for x, y, v, c, o, island in todo:
             if len(bridges) >= SPAN_MAX_BRIDGES:
                 break
@@ -2752,6 +2788,38 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
                                     focus=focus, forbid=forbid, avoid=near, cost=cost)
                 if b is not None:
                     break
+            if o is None and not pivot and (b is None or math.dist(*b) > MECH_LONG_MM * ppm):
+                # no short bridge next to the peak: a long thin bridge holds along its length only
+                # (one across the motion barely holds; the next round put another one next to it,
+                # a face swinging sideways got a fan of bridges up from its forehead). From all
+                # along the mobile area (a large piece), by the length in line with the motion
+                if solid is None:
+                    solid = solid_map()
+                ex, ey = _edge_in(work, area, mob.f, most=400)
+                if len(ex):
+                    keep = (Ja[mob.cell(ex, ey)] >= 0.5 * v) & solid[ey, ex]
+                    ex, ey = ex[keep], ey[keep]
+                eff = functools.partial(_eff_len, mob, c, bw, 50 * maxlen)
+
+                def ok_solid(ax, ay, qx, qy, ln, steady=True):
+                    return ok(ax, ay, qx, qy, ln, steady=steady) & solid[qy, qx]
+                # (a long bridge next to another one, side by side: last resort)
+                near_long = (bridges, MECH_PEAK_MM * ppm)
+
+                def score(ax, ay, qx, qy, x=x, y=y):
+                    return eff(ax, ay, qx, qy) + MECH_FAR_ANCHOR * np.hypot(np.asarray(ax) - x, np.asarray(ay) - y)
+
+                def extra(ax, ay, qx, qy):        # added to the length by _ray_bridge
+                    return score(ax, ay, qx, qy) - np.hypot(np.asarray(qx) - ax, np.asarray(qy) - ay)
+                b2 = None
+                if len(ex):
+                    b2 = _ray_bridge(work, ex, ey, maxlen, ok_solid, hidden, bw, forbid=forbid, avoid=near_long,
+                                     cost=extra)
+                    if b2 is None:
+                        b2 = _ray_bridge(work, ex, ey, maxlen, functools.partial(ok_solid, steady=False), hidden, bw,
+                                         forbid=forbid, avoid=near_long, cost=extra)
+                if b2 is not None and (b is None or score(*b2[0], *b2[1]) < score(*b[0], *b[1])):
+                    b = b2
             if b is None:
                 if o is not None:
                     short += 1
@@ -2761,6 +2829,8 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
                 continue
             draw(*b)
             placed.append(bridges[-1])
+            if o is None and v < MECH_SECONDARY * top:
+                secondary.add(len(bridges) - 1)
             if o is not None:
                 o[3] -= 1
                 n_owed += 1
@@ -2768,20 +2838,22 @@ def add_struct_bridges(opening: np.ndarray, p: Params, hidden: np.ndarray | None
         if not placed and not any(o[3] > 0 for o in owed):
             break
     if mob is not None:
-        bridges, mob = _thin_close(opening, start, bridges, kept, list(supports or ()), p, mob)
+        bridges, mob = _thin_close(opening, start, bridges, kept, list(supports or ()), p, mob, secondary)
     short += sum(1 for o in owed if o[3] > 0)
     weak = [(float(x), float(y), float(peak_r / 2)) for x, y, _v, _c in mob.peaks(1.0, peak_r)] if mob else []
     return bridges, weak, short, n_owed
 
 
-def _thin_close(opening, start, bridges, kept, supports, p, mob):
+def _thin_close(opening, start, bridges, kept, supports, p, mob, secondary=()):
     """Close pairs of structural bridges (middles within MECH_CLOSE_MM): the bridges of a round are
     placed together, one per mobile area, and a later round adds one next to an earlier bridge
     for what still moves there; the bridges placed elsewhere on the same piece often hold it
-    already in the end. The later bridge of each pair is taken off (not those in `kept`) and the
+    already in the end. The later bridge of each pair is taken off (not those in `kept`), with the
+    `secondary` ones (a peak far below its round's highest: a large piece swinging freely bends the
+    material around it, a mouth in a face, which no longer moves once the piece is held), and the
     sheet analysed again: one is needed where the material within MECH_PEAK_MM of it is then
     mobile beyond the limit (and more than with it). Those are put back and the sheet checked
-    once more (all bridges kept if that check fails: no new weak spot). Tried: taking off the
+    once more (all bridges kept if that check fails, or if a weak spot appears anywhere else). Tried: taking off the
     earlier bridge of a pair instead when the later one is needed (1 bridge less on 5 projects,
     20 % slower than this pass). `opening` (`start` + the bridges) is redrawn. Returns (bridges, mobility of the
     final sheet)."""
@@ -2795,6 +2867,7 @@ def _thin_close(opening, start, bridges, kept, supports, p, mob):
         if any(i not in drop and math.hypot(mids[i][0] - mids[j][0], mids[i][1] - mids[j][1]) < close
                for i in range(j)):
             drop.append(j)
+    drop = sorted(set(drop) | (set(secondary) - set(kept)))
     if not drop:
         return bridges, mob
     bw = max(1, int(round(p.bridge_width_mm * ppm)))
@@ -2806,17 +2879,29 @@ def _thin_close(opening, start, bridges, kept, supports, p, mob):
         return (opening == 0).astype(np.uint8)
 
     def worst(m, k):
-        x, y = mids[k]
+        # within MECH_PEAK_MM of the bridge (all along it: a long one leaves far from its middle)
+        b = bridges[k]
         r = MECH_PEAK_MM * ppm / m.f
-        cy, cx = m.cell(x, y)
-        y0, y1 = max(0, int(cy - r)), int(cy + r) + 1
-        x0, x1 = max(0, int(cx - r)), int(cx + r) + 1
-        Y, X = np.mgrid[y0:min(y1, m.cells.shape[0]), x0:min(x1, m.cells.shape[1])]
-        near = ((Y - cy) ** 2 + (X - cx) ** 2 <= r * r) & m.cells[Y, X]
-        return float(m.idx[Y, X][near].max()) if near.any() else 0.0
+        (ay, by), (ax, bx) = m.cell([b[0], b[2]], [b[1], b[3]])
+        h, w = m.cells.shape
+        y0, y1 = max(0, int(min(ay, by) - r)), min(h, int(max(ay, by) + r) + 1)
+        x0, x1 = max(0, int(min(ax, bx) - r)), min(w, int(max(ax, bx) + r) + 1)
+        near = np.zeros((y1 - y0, x1 - x0), np.uint8)
+        cv2.line(near, (int(ax - x0), int(ay - y0)), (int(bx - x0), int(by - y0)), 1, 2 * int(r) + 1)
+        near = (near > 0) & m.cells[y0:y1, x0:x1]
+        return float(m.idx[y0:y1, x0:x1][near].max()) if near.any() else 0.0
 
     def needed(m, ks):
         return [k for k in ks if worst(m, k) >= 1.0 and worst(m, k) > worst(mob, k) + 0.01]
+
+    peak_r = MECH_PEAK_MM * ppm
+    weak = [(x, y) for x, y, _v, _c in mob.peaks(1.0, peak_r)]
+
+    def new_weak(m):
+        # anywhere on the sheet: a bridge holding a large piece (a long one across a wide opening)
+        # steadies it far from its middle
+        return any(all(math.hypot(x - wx, y - wy) >= peak_r / 2 for wx, wy in weak)
+                   for x, y, _v, _c in m.peaks(1.0, peak_r))
 
     def analyse(off):
         check_cancel()
@@ -2826,12 +2911,12 @@ def _thin_close(opening, start, bridges, kept, supports, p, mob):
     off = set(drop)
     bs, m = analyse(off)
     back = needed(m, drop)
-    if not back:
+    if not back and not new_weak(m):
         return bs, m
     off -= set(back)
-    if off:                                    # what is needed put back, checked once more
+    if off and back:                           # what is needed put back, checked once more
         bs, m = analyse(off)
-        if not needed(m, sorted(off)):
+        if not needed(m, sorted(off)) and not new_weak(m):
             return bs, m
     sheet(bridges)
     return bridges, mob

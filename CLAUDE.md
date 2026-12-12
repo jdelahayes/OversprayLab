@@ -112,13 +112,30 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   hinge of the area; one with both ends in the area does not (a small island hung at the free end
   of a strip: the strip needs its bridge there, at its free end, not at its attached end). Next to
   the peak only if the far end has no room.
+- Long bridges (none within MECH_LONG_MM next to the peak): also looked for all along the mobile
+  area (anchors moving at least half the peak), ranked by `_eff_len` – a thin bridge holds along its
+  length, across it only by bending ((width / length)^2 of that): the length a bridge in line with
+  the motion (the anchor's relative to the landing, `Mobility.vec`) would need to hold as much – plus
+  MECH_FAR_ANCHOR of the distance from the peak; both ends on solid material (MECH_SOLID_MM wide
+  within MECH_SOLID_NEAR_MM), next to another bridge (middles within MECH_PEAK_MM) a last resort.
+  Kept if it ranks better than the bridge found next to the peak. Without it, a face swinging in
+  the hair (Nina) got a fan of vertical bridges up from its forehead, which hold no sideways
+  swing, and its left side bridges on its ear (the earring's wire held it, then needed one
+  itself); now one on each side. Nina + Maya: default settings unchanged, `mech_across` 79 -> 72
+  structural bridges (8 directions + refined: 63 -> 56).
 - Close pairs (`_thin_close`, middles within MECH_CLOSE_MM): all come from a later round adding a
   bridge next to an earlier one for what still moves there, and in about half of them the later
   bridge is useless in the end – mostly held by a bridge placed in the same round elsewhere on the
   same piece (Hendrix chin: 30 mm away). After the rounds, the later bridge of each pair is taken
-  off, the sheet analysed, the needed ones put back and checked (all kept if that check fails): on
+  off, the sheet analysed, the needed ones put back and checked (all kept if that check fails, or
+  if a weak spot appears anywhere: a long bridge holding a large piece steadies it far away): on
   5 projects 9 bridges and 10 of 36 pairs fewer, no new weak spot, bridges ~10 % slower. The owed
-  island bridges are never taken off. Tried and rejected: letting such a bridge wait a round (no
+  island bridges are never taken off. Taken off the same way: the bridges placed for a peak below
+  MECH_SECONDARY (1/4) of its round's highest – a large piece swinging freely bends the material
+  around it (Nina: the corner of the mouth and the underside of the chin at ~1 while the face is
+  at 12), which stays still once the piece is held; "needed" looks all along the bridge, not only
+  around its middle (a long one). Nina + Maya: nothing changes with the default settings, 2 to 4
+  bridges fewer with `mech_across`. Tried and rejected: letting such a bridge wait a round (no
   extra analysis, but a new weak spot); taking off the earlier bridge when the later one is needed
   (1 bridge less, 20 % slower); predicting a bridge's effect without solving again, as a spring
   between its ends (Woodbury rank 2 on the kept factor, ~0.1 s): off by 1 to 4 next to it, where
@@ -190,6 +207,23 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   x2.2); refined with a reference piece 10 % smaller (9 mm reads as the former 10 mm, x0.97-1.06)
   208 / 28: as many, fewer on wide material (gare 40 -> 29), more on thin strips and the pieces the
   analysis grid lost (Hendrix 24 -> 33, Maya 15 -> 20).
+  `mech_across` (jump across the wide openings): within MECH_JUMP_MM, the edge of a large piece in
+  a wide opening finds only its own material, moving with it (Nina Simone: a face held by the neck
+  only, forehead 4.6 times the reference piece's displacement, mobility 0.14). `_reach`: rays
+  (MECH_ACROSS_RAYS, sphere-traced on the void's distance map, ~0.07 s) from the edge elements to
+  the first material within `bridge_max_mm`, kept when they cross void wider than MECH_JUMP_MM
+  somewhere (a rule on the nearest material across instead dropped most of a jagged edge: bumps of
+  its own piece within 3 mm); the bridges are void for it (as sources a long bridge flagged itself
+  weak). `_jump_across`: the relative motion of the material across, from material moving less,
+  less the element's rigid motion (translation + rotation) when that explains more of it (the
+  plain difference bounds it): without that, a face swinging as a whole put bridges in its eyes,
+  eyebrow and nose (relative motion ~ rotation x distance). y dofs flipped (see _ke): checked, a
+  piece on one bridge is pure rotation with the flip. The reference piece is unchanged (1.5 mm gap).
+  hold_material, Nina + Maya (10 stencils): 52 structural bridges -> 81 (+ 3 weak spots), x1.4;
+  with 8 directions + refined 1.5 mm, 52 -> 67, no weak spot, x1.3 (motion per load case,
+  combined per direction). Long bridges hold only along their length; the placement takes the
+  shortest: on a forehead it puts vertical ones that do not hold a sideways swing, and a later
+  round sometimes adds one 3 mm from the first.
 
 ## Layers cut into several stencils
 

@@ -228,7 +228,10 @@ set the precision of the simulation, off by default to compare their effect: the
 weight** (along the sheet's sides, or with the diagonals too: a piece held by a slanting bridge moves
 most under a diagonal weight) and a **refined mesh** on the narrow material and the bridges (elements
 of 0.25 mm instead of 0.5 mm: thin strips bend as they should, and a piece attached by a tip finer
-than an element is analysed instead of being taken for a loose island). A **support map** on the cards shows that mobility (how well each part is held). You can
+than an element is analysed instead of being taken for a loose island); a third one **measures across
+wide openings**: a large piece in a wide opening (a face in the middle of the hair) moves with the
+material next to it, and only the material across the opening shows that it swings (a long thin
+bridge holds only along its length: those are placed in line with the motion). A **support map** on the cards shows that mobility (how well each part is held). You can
 also **draw bridges by hand** or remove automatic ones; a hand-drawn bridge only strengthens its
 stencil (cut after the merges): it never changes what the layers paint once the bridges are retouched.
 

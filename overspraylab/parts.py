@@ -79,7 +79,7 @@ def _key(opening: np.ndarray, p, n: int, seam_mm: float, overlap_mm: float, rela
     # (not the bridge settings that _seams forces: switching the structural bridges does not share again)
     h = hashlib.blake2b(digest_size=20)
     h.update(repr((opening.shape, n, seam_mm, overlap_mm, relaxed, p.px_per_mm, p.min_opening_mm, p.min_strip_mm,
-                   p.min_area_mm2, p.mech_piece_mm, p.mech_directions, p.mech_refine_mm)).encode())
+                   p.min_area_mm2, p.mech_piece_mm, p.mech_directions, p.mech_refine_mm, p.mech_across)).encode())
     h.update(np.ascontiguousarray(opening).tobytes())
     return h.digest()
 

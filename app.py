@@ -1750,7 +1750,7 @@ timings.instrument(vars(splitmod), ("layer_split", "_make", "_search", "_lost", 
 timings.instrument(vars(partsmod), ("split_layer", "_split", "_seams", "_tip_seams", "_graph", "colour_pieces"))
 # mechanical analysis (structural bridges, support map): the grid, the factorisation and its solve
 timings.instrument(vars(mechmod), ("mobility", "reference", "sim_grid", "solve", "fine_grid", "refine_zone",
-                                    "solve_fine"))
+                                    "solve_fine", "_reach"))
 timings.instrument(globals(), ("compute", "pre_view", "png_b64", "rgba_b64", "zone_regions", "subject_area"))
 
 

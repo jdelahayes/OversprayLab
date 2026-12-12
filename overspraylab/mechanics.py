@@ -21,7 +21,10 @@ it releases the GIL and holds little memory, so the layers solve in parallel thr
 Precision settings, off by default (to compare): `mech_directions` 4 or 8 combines the two load
 cases into the diagonals too (`directions`: no more solves); `mech_refine_mm` solves the material
 narrower than it and the bridges on elements half the size (`refine_zone`, `solve_fine`: a bilinear
-element of 2 elements across a strip is too stiff in bending, about 12 % on a 1 mm strip).
+element of 2 elements across a strip is too stiff in bending, about 12 % on a 1 mm strip);
+`mech_across` measures the jump of a point on a wide opening against the material across it too
+(`_reach`, as far as the longest structural bridge): within MECH_JUMP_MM, a large piece in a wide
+opening (a face in the hair) finds only its own material, which moves with it.
 Found with the prototype (not used): the bending of the sheet out of its plane is dominated by the
 sag of the whole sheet and does not single out the loose pieces; an iterative solver (smoothed
 aggregation + CG) takes about 250 iterations here (thin strips), 7x slower than a direct solve.
@@ -56,6 +59,8 @@ MECH_DEEP_MM = 2.5      # ... all of them at least this far from any void
 # this much around them, are solved on elements half the size
 MECH_REFINE_MARGIN_MM = 1.0   # (2 mm: the same bridges, 30 % slower)
 MECH_REFINE_GROW = 16   # ... the zone grown where the two grids meet at a corner only (rounds at most)
+# jump across the openings (setting `mech_across`): rays cast from each element on an opening
+MECH_ACROSS_RAYS = 32
 
 _SEM = threading.BoundedSemaphore(MECH_PARALLEL)
 _LOCK = threading.Lock()
@@ -511,6 +516,75 @@ def solve_fine(rho: np.ndarray, cells: np.ndarray, R: np.ndarray, C: np.ndarray,
     return node, uF, fy, fx
 
 
+def _bridge_cells(shape: tuple, f: int, bridges, bridge_px: float) -> np.ndarray:
+    """Elements of the analysis grid (`shape`, `f` pixels each) on the `bridges` (as `sim_grid`)
+    and one element around them, bool."""
+    out = np.zeros(shape, np.uint8)
+    for b in bridges:
+        wd = float(b[4]) if len(b) > 4 else bridge_px
+        cv2.line(out, (int(b[0] // f), int(b[1] // f)), (int(b[2] // f), int(b[3] // f)), 1,
+                 int(round(wd / f)) + 2, cv2.LINE_4)
+    return out > 0
+
+
+def _reach(cells: np.ndarray, ppm: float, reach_mm: float, skip: np.ndarray | None = None) -> tuple:
+    """Material across the wide openings (setting `mech_across`, `_jump_across`): pairs (element on
+    an opening, element of material across it) of flat indices. MECH_ACROSS_RAYS rays leave each
+    element of material on an opening (not those going straight into material) to the first
+    material they meet within `reach_mm`; kept, the rays that cross an opening wider than
+    MECH_JUMP_MM somewhere (the jump reaches across the narrower ones already: nothing changes along
+    them, nor for the reference piece; a ray along a narrow opening, or onto a bump of the edge
+    next to it, is not kept). The rays step by the distance to the nearest material (a few steps
+    across a wide opening). `skip`: elements taken as void (the bridges: a long bridge across a
+    wide opening is a thin strip that moves relative to the material along it, and no bridge lands
+    on a bridge)."""
+    h, w = cells.shape
+    none = (np.zeros(0, np.int64), np.zeros(0, np.int64))
+    cpm = ppm / pool(ppm)                                  # elements per mm
+    wide, far = 0.5 * MECH_JUMP_MM * cpm, reach_mm * cpm
+    if far <= 2 * wide:
+        return none
+    if skip is not None:
+        cells = cells & ~skip
+    void = (~cells).astype(np.uint8)
+    edge = cells & (cv2.dilate(void, cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))) > 0)
+    ey, ex = np.nonzero(edge)
+    n, K = len(ey), MECH_ACROSS_RAYS
+    if not n:
+        return none
+    dist = cv2.distanceTransform(void, cv2.DIST_L2, 5).ravel()
+    occ = cells.ravel()
+    a = np.arange(K) * (2 * np.pi / K)
+    src = np.repeat(ey * w + ex, K)
+    X0, Y0 = np.repeat(ex, K).astype(np.float32), np.repeat(ey, K).astype(np.float32)
+    dx, dy = np.tile(np.cos(a), n).astype(np.float32), np.tile(np.sin(a), n).astype(np.float32)
+    t = np.ones(n * K, np.float32)
+    crossed = np.zeros(n * K, bool)                       # met void wider than MECH_JUMP_MM
+    got = []
+    alive = np.arange(n * K)
+    first = True
+    while len(alive):
+        px = np.rint(X0[alive] + dx[alive] * t[alive]).astype(np.int64)
+        py = np.rint(Y0[alive] + dy[alive] * t[alive]).astype(np.int64)
+        ins = (px >= 0) & (px < w) & (py >= 0) & (py < h)       # out of the sheet: nothing met
+        alive, idx = alive[ins], py[ins] * w + px[ins]
+        mat = occ[idx]
+        if first:                                              # straight into material: not across
+            first = False
+        elif mat.any():
+            hit = alive[mat & crossed[alive]]
+            got.append((src[hit], idx[mat & crossed[alive]]))
+        alive, idx = alive[~mat], idx[~mat]
+        dd = dist[idx]
+        crossed[alive] |= dd > wide
+        t[alive] += np.maximum(np.float32(0.5), dd - np.float32(1.5))
+        alive = alive[t[alive] <= far]
+    if not got:
+        return none
+    s, i = (np.concatenate(v) for v in zip(*got))
+    return s, i
+
+
 def _jump(M: np.ndarray, cells: np.ndarray, f: int, ppm: float, lo: np.ndarray | None = None) -> np.ndarray:
     """Displacement `M` (per element) minus the least one of the material within MECH_JUMP_MM
     (`lo`: the least displacement of each element, when it is not `M`)."""
@@ -521,11 +595,64 @@ def _jump(M: np.ndarray, cells: np.ndarray, f: int, ppm: float, lo: np.ndarray |
     return np.where(cells, M - low, 0).astype(np.float32)
 
 
-def _fields(node: np.ndarray, cells: np.ndarray, ppm: float, dirs: np.ndarray, fine=None) -> tuple:
+def _motion(nd: np.ndarray) -> tuple:
+    """(x, y displacement, rotation) of each element from the displacements `nd` of its nodes
+    (h + 1, w + 1, 2), in the grid's axes (y down; the y dofs come out flipped, see _ke)."""
+    ux, uy = nd[..., 0], -nd[..., 1]
+    cx = 0.25 * (ux[:-1, :-1] + ux[1:, :-1] + ux[:-1, 1:] + ux[1:, 1:])
+    cy = 0.25 * (uy[:-1, :-1] + uy[1:, :-1] + uy[:-1, 1:] + uy[1:, 1:])
+    dyx = 0.5 * (uy[:-1, 1:] - uy[:-1, :-1] + uy[1:, 1:] - uy[1:, :-1])     # d uy / dx
+    dxy = 0.5 * (ux[1:, :-1] - ux[:-1, :-1] + ux[1:, 1:] - ux[:-1, 1:])     # d ux / dy
+    return cx, cy, 0.5 * (dyx - dxy)
+
+
+def _diff(g: np.ndarray, m: np.ndarray, axis: int, step: float) -> np.ndarray:
+    """Derivative of `g` along `axis` on the elements `m` of a lattice of spacing `step`: central
+    where both neighbours are elements, one-sided where one is, 0 where none is."""
+    n = g.shape[axis]
+    gp, gm = np.zeros_like(g), np.zeros_like(g)
+    mp, mm = np.zeros_like(m), np.zeros_like(m)
+    lo, hi = [slice(None)] * 2, [slice(None)] * 2
+    lo[axis], hi[axis] = slice(0, n - 1), slice(1, n)
+    lo, hi = tuple(lo), tuple(hi)
+    gp[lo], mp[lo] = g[hi], m[hi]
+    gm[hi], mm[hi] = g[lo], m[lo]
+    return np.where(mp & mm, (gp - gm) / (2 * step),
+                    np.where(mp, (gp - g) / step, np.where(mm, (g - gm) / step, 0.0)))
+
+
+def _jump_across(J: np.ndarray, M: np.ndarray, motion: tuple, reach: tuple) -> np.ndarray:
+    """The jump `J` raised, on the elements of `reach` (`_reach`), to the motion of the material
+    across the opening relative to the element (`motion`: `_motion`, `M` the displacement of the
+    elements), only from material that moves less, and less the rigid motion of the element (its
+    translation and rotation) carried to the other end when that explains more of it: two points
+    of a piece swinging as a whole (an eye in a face) do not move relative to each other."""
+    src, hit = reach
+    if not len(src):
+        return J
+    w = J.shape[1]
+    cx, cy, rot = (np.ravel(a) for a in motion)
+    Mf = M.ravel()
+    ex, ey = (hit % w - src % w).astype(np.float64), (hit // w - src // w).astype(np.float64)
+    r = rot[src]
+    ux, uy = cx[hit] - cx[src], cy[hit] - cy[src]
+    # (the rotation carried far: a strip bending a little would pull hard on a long bridge; the
+    # plain relative motion bounds it)
+    rel = np.minimum(np.hypot(ux, uy), np.hypot(ux + r * ey, uy - r * ex))
+    rel = np.where(Mf[hit] < Mf[src], rel, 0.0).astype(np.float32)
+    out = J.ravel().copy()
+    np.maximum.at(out, src, rel)
+    return out.reshape(J.shape)
+
+
+def _fields(node: np.ndarray, cells: np.ndarray, ppm: float, dirs: np.ndarray, fine=None,
+            across_mm: float = 0.0, skip: np.ndarray | None = None) -> tuple:
     """(displacement per direction and element, its largest jump, the direction of it, elements of
-    material). `dirs`: `directions`. `fine`: (zone, displacement of the fine elements, their rows,
+    material, displacement vector per load case and element (2, h, w, 2: x, y down), `dirs`). `dirs`: `directions`. `fine`: (zone, displacement of the fine elements, their rows,
     columns: `solve_fine`); an element of the zone has the mean displacement of its fine elements
-    of material, and its jump goes from the most mobile of them to the least mobile around."""
+    of material, and its jump goes from the most mobile of them to the least mobile around.
+    `across_mm`: the jump also measured across the openings, this far (`_reach`, `skip` taken as
+    void; 0: not)."""
     cell = 0.25 * (node[:, :-1, :-1] + node[:, 1:, :-1] + node[:, :-1, 1:] + node[:, 1:, 1:])
     f = pool(ppm)
     h, w = cells.shape
@@ -537,6 +664,26 @@ def _fields(node: np.ndarray, cells: np.ndarray, ppm: float, dirs: np.ndarray, f
         cells = (cells & ~Z) | has
         cnt = np.maximum(np.bincount(py * w + px, minlength=h * w).reshape(h, w), 1)
         g = np.empty((2 * h, 2 * w), np.float32)
+    reach = _reach(cells, ppm, across_mm, skip) if across_mm > 0 else None
+    # motion of the elements per load case, in the grid's axes (x, y down: the y dofs come out
+    # flipped, see _ke) and the rotation (across the openings only); linear: a direction combines
+    # them as the displacements
+    motions = []
+    for c in range(2):
+        cx, cy, rot = _motion(node[c])
+        if fine is not None:
+            # the zone's elements: the mean motion of their fine elements (not all the corners of
+            # an element of the zone are solved)
+            mf = np.zeros((2 * h, 2 * w), bool)
+            mf[fy, fx] = True
+            gx, gy = np.zeros((2 * h, 2 * w)), np.zeros((2 * h, 2 * w))
+            gx[fy, fx], gy[fy, fx] = uF[c][:, 0], -uF[c][:, 1]
+            rf = (np.where(mf, 0.5 * (_diff(gy, mf, 1, 0.5) - _diff(gx, mf, 0, 0.5)), 0.0) if reach is not None
+                  else np.zeros((2 * h, 2 * w)))
+            cx, cy, rot = (np.where(has, z.reshape(h, 2, w, 2).sum(axis=(1, 3)) / cnt, m)
+                           for z, m in zip((gx, gy, rf), (cx, cy, rot)))
+        motions.append((cx, cy, rot))
+    U = np.stack([np.stack(m[:2], -1) for m in motions]).astype(np.float32)
     Ms = []
     J = case = None
     for k, (a, b) in enumerate(dirs):
@@ -558,6 +705,8 @@ def _fields(node: np.ndarray, cells: np.ndarray, ppm: float, dirs: np.ndarray, f
             lo = np.where(has, g.reshape(h, 2, w, 2).min(axis=(1, 3)), M)
             Jk = _jump(hi, cells, f, ppm, lo)
             M = np.where(has, mean, M).astype(np.float32)
+        if reach is not None:
+            Jk = _jump_across(Jk, M, tuple(a * m0 + b * m1 for m0, m1 in zip(*motions)), reach)
         Ms.append(M)
         if J is None:
             J, case = Jk, np.zeros((h, w), np.uint8)
@@ -565,28 +714,37 @@ def _fields(node: np.ndarray, cells: np.ndarray, ppm: float, dirs: np.ndarray, f
             more = Jk > J
             J = np.where(more, Jk, J)
             case[more] = k
-    return np.stack(Ms), J, case, cells
+    return np.stack(Ms), J, case, cells, U, np.asarray(dirs, np.float64)
 
 
 def _refine_mm(p) -> float:
     return float(getattr(p, "mech_refine_mm", 0.0) or 0.0)
 
 
+def _across_mm(p) -> float:
+    """How far the jump is measured across the openings: the longest structural bridge with the
+    setting `mech_across`, else 0."""
+    return float(p.bridge_max_mm) if getattr(p, "mech_across", False) else 0.0
+
+
 def _analyse(work: np.ndarray, p, bridges, bridge_px: float | None = None) -> tuple:
     """`_fields` of the material `work` (non-zero) with the `bridges` cut in it (see sim_grid), for
-    the settings `p` (resolution, narrowest opening, bridge width, directions, local refinement)."""
+    the settings `p` (resolution, narrowest opening, bridge width, directions, local refinement,
+    jump across the openings)."""
     ppm = p.px_per_mm
     bpx = p.bridge_width_mm * ppm if bridge_px is None else bridge_px
     rho, cells = sim_grid(work, ppm, p.min_opening_mm, bridges, bpx)
     dirs = directions(_n_dirs(p))
+    across = _across_mm(p)
+    skip = _bridge_cells(cells.shape, pool(ppm), bridges, bpx) if across > 0 else None
     thin = _refine_mm(p)
     if thin > 0:
         R, C, share = fine_grid(work, ppm, p.min_opening_mm, bridges, bpx)
         Z = refine_zone(share, cells, C, bridges, p, thin)
         if Z.any():
             node, uF, fy, fx = solve_fine(rho, cells, R, C, Z)
-            return _fields(node, cells, ppm, dirs, (Z, uF, fy, fx))
-    return _fields(solve(rho, cells), cells, ppm, dirs)
+            return _fields(node, cells, ppm, dirs, (Z, uF, fy, fx), across, skip)
+    return _fields(solve(rho, cells), cells, ppm, dirs, None, across, skip)
 
 
 def reference(p) -> float:
@@ -594,7 +752,7 @@ def reference(p) -> float:
     wide, held by one bridge `p.bridge_width_mm` wide on its side (the most it moves), analysed as
     the stencils (grid, directions, local refinement)."""
     key = (round(p.mech_piece_mm, 3), round(p.bridge_width_mm, 3), p.px_per_mm, round(p.min_opening_mm, 3),
-           _n_dirs(p), round(_refine_mm(p), 3))
+           _n_dirs(p), round(_refine_mm(p), 3), round(_across_mm(p), 3))
     with _LOCK:
         if key in _REF:
             return _REF[key]
@@ -610,7 +768,7 @@ def reference(p) -> float:
     hb = max(1, int(round(p.bridge_width_mm * ppm / 2)))
     work[c - hb:c + hb, c - a - g:c - a] = 1                         # the bridge, on the left side
     br = [(c - a - g - 2, c, c - a + 2, c)]
-    _M, J, _case, cells = _analyse(work, p, br, 2 * hb)
+    _M, J, _case, cells, _U, _dirs = _analyse(work, p, br, 2 * hb)
     f = pool(ppm)
     piece = np.zeros(cells.shape, bool)
     piece[(c - a) // f:(c + a) // f, (c - a) // f:(c + a) // f] = True
@@ -625,14 +783,40 @@ class Mobility:
     """Mobility of the material of a stencil (see the module notes), on the analysis grid.
     `idx`: mobility per element (largest over the load directions), `case`: that direction (index
     in `directions`), `M`: displacement per direction divided by the reference jump, `cells`:
-    elements of material, `f`: full-resolution pixels per element."""
+    elements of material, `f`: full-resolution pixels per element, `U`: displacement vector per
+    load case (see `vec`)."""
 
-    def __init__(self, M, J, case, cells, ref, ppm):
-        """`M`, `J`, `case`, `cells`: `_fields` of the analysis (not divided by the reference jump `ref`)."""
+    def __init__(self, M, J, case, cells, U, dirs, ref, ppm):
+        """`M`, `J`, `case`, `cells`, `U`, `dirs`: `_fields` of the analysis (not divided by the
+        reference jump `ref`)."""
         self.cells, self.ref, self.f = cells, ref, pool(ppm)
         self.M = (M / ref).astype(np.float32)
         self.case = case
         self.idx = (J / ref).astype(np.float32)
+        self.U, self.dirs = (U / ref).astype(np.float32), dirs
+        self._near = None
+
+    def vec(self, case: int, x, y) -> tuple:
+        """Displacement vector (x, y down; divided by the reference jump) under the load direction
+        `case` at full-resolution points, from the nearest element of material (a point just off
+        the material: a bridge's landing)."""
+        h, w = self.cells.shape
+        if self._near is None:
+            near = np.arange(h * w).reshape(h, w)
+            if self.cells.any() and not self.cells.all():
+                _d, lab = cv2.distanceTransformWithLabels((~self.cells).astype(np.uint8), cv2.DIST_L2, 5,
+                                                          labelType=cv2.DIST_LABEL_PIXEL)
+                zy, zx = np.nonzero(self.cells)
+                of = np.zeros(int(lab.max()) + 1, np.int64)
+                of[lab[zy, zx]] = zy * w + zx
+                near = of[lab]
+            self._near = near
+        cy, cx = self.cell(x, y)
+        k = self._near[cy, cx]
+        a, b = self.dirs[case]
+        U = self.U.reshape(2, h * w, 2)
+        v = a * U[0, k] + b * U[1, k]
+        return v[..., 0], v[..., 1]
 
     def cell(self, x, y):
         """Element (row, column) arrays of full-resolution points."""
@@ -673,7 +857,7 @@ class Mobility:
 def _key(work: np.ndarray, p, bridges) -> bytes:
     h = hashlib.blake2b(digest_size=20)
     # not the reference piece: it only scales the result (a new size reuses the analyses)
-    h.update(repr((work.shape, p.px_per_mm, p.min_opening_mm, p.bridge_width_mm, _n_dirs(p), _refine_mm(p),
+    h.update(repr((work.shape, p.px_per_mm, p.min_opening_mm, p.bridge_width_mm, _n_dirs(p), _refine_mm(p), _across_mm(p),
                    sorted(tuple(round(float(v), 1) for v in b) for b in bridges))).encode())
     h.update(np.ascontiguousarray(work > 0).tobytes())
     return h.digest()
