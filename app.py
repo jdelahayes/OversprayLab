@@ -229,6 +229,10 @@ def api_downscale():
             sess["zmasks"][zid] = fit(m)
         for zid, m in (sess.get("flatforce") or {}).items():
             sess["flatforce"][zid] = fit(m)
+        for zid, m in (sess.get("pickmasks") or {}).items():
+            sess["pickmasks"][zid] = fit(m)
+        for zid, m in (sess.get("exmasks") or {}).items():
+            sess["exmasks"][zid] = fit(m)
         if sess.get("fg") is not None:
             sess["fg"] = fit(sess["fg"].astype(np.uint8)) > 0
             sess["fg_ver"] = sess.get("fg_ver", 0) + 1
@@ -262,7 +266,7 @@ def api_recommend():
     return jsonify(cache[key])
 
 
-MASK_KEYS = {"outline": "mask", "silhouette": "silmask", "flat": "flatmask"}
+MASK_KEYS = {"outline": "mask", "silhouette": "silmask", "flat": "flatmask", "pick": "pickmasks", "exclude": "exmasks"}
 
 
 @app.post("/api/mask")
@@ -270,7 +274,9 @@ def api_mask():
     """Receives a painted mask (transparent PNG, at the size of the source image preview).
     kind "outline" (default): areas where key details are searched; kind "silhouette": area whose
     outline the outline stencil draws; kind "flat": flat zones (each painted blob takes its main tone;
-    zone "auto", or "t<n>": zones forced into the layer of tone n)."""
+    zone "auto", or "t<n>": zones forced into the layer of tone n); kind "pick": where a point of the
+    picked colours has an effect (zone = id of its mask, "c<n>"); kind
+    "exclude": area taken out of another mask (zone = EXCL_ID), kept apart from it."""
     data = request.get_json(force=True)
     sess = SESSIONS.get(data.get("id", ""))
     if not sess:
@@ -285,14 +291,34 @@ def api_mask():
         if not FLAT_ID.match(zone):
             return jsonify(error="Zone inconnue"), 400
         store = sess.setdefault("flatforce", {})
+    elif key == "pickmasks":
+        if not pl.PICK_MASK_ID.match(zone):
+            return jsonify(error="Zone inconnue"), 400
+        store = sess.setdefault(key, {})
+        sess["pick_ver"] = sess.get("pick_ver", 0) + 1       # changes the tones: new preparation
+    elif key == "exmasks":
+        if not EXCL_ID.match(zone):
+            return jsonify(error="Zone inconnue"), 400
+        store = sess.setdefault(key, {})
+        if zone.startswith("c"):
+            sess["pick_ver"] = sess.get("pick_ver", 0) + 1
+        elif zone == "auto":
+            sess["flat_ver"] = sess.get("flat_ver", 0) + 1
     else:
         store, zone = sess, key
+
+    def done(coverage):
+        if key == "exmasks" and zone == "subject":       # the cut-out changes with it
+            with LOCK:
+                return jsonify({**set_subject(sess, sess.get("subject"), bool(sess.get("subject_exact"))),
+                                "coverage": coverage})
+        return jsonify(coverage=coverage)
     png = data.get("png")
     if key == "flatmask":                    # flat zones change the tones: new preparation
         sess["flat_ver"] = sess.get("flat_ver", 0) + 1
     if not png:
         store.pop(zone, None)
-        return jsonify(coverage=0.0)
+        return done(0.0)
     try:
         raw = base64.b64decode(png.split(",", 1)[-1])
         m = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_UNCHANGED)
@@ -303,15 +329,33 @@ def api_mask():
     alpha = m[..., 3] if (m.ndim == 3 and m.shape[2] == 4) else (m if m.ndim == 2 else m[..., 2])
     if not (alpha > 0).any():
         store.pop(zone, None)
-        return jsonify(coverage=0.0)
+        return done(0.0)
     h, w = sess["img"].shape[:2]
     full = cv2.resize(alpha, (w, h), interpolation=cv2.INTER_LINEAR)
     store[zone] = np.where(full > 127, 255, 0).astype(np.uint8)
-    return jsonify(coverage=round(100 * float((store[zone] > 0).mean()), 1))
+    return done(round(100 * float((store[zone] > 0).mean()), 1))
 
 
 ZONE_ID = re.compile(r"^z\d{1,3}$")
 FLAT_ID = re.compile(r"^t\d{1,2}$")       # flat zones forced into the layer of tone n
+# masks that take an exclusion: those that act on the whole image when empty (key-detail zones, points
+# of the picked colours, general flat mask with the automatic flat areas) and the subject
+EXCL_ID = re.compile(r"^(z\d{1,3}|c\d{1,4}|auto|subject)$")
+
+
+def with_exclusion(sess, m, zid: str):
+    """Mask `m` (None: the whole image) without its excluded area; None when there is neither."""
+    ex = (sess.get("exmasks") or {}).get(zid)
+    if ex is None:
+        return m
+    return np.where(ex > 0, 0, 255 if m is None else m).astype(np.uint8)
+
+
+def pick_masks(sess) -> dict:
+    """Where each point of the picked colours has an effect: {mask id: mask (full source image)}."""
+    own = sess.get("pickmasks") or {}
+    ids = {*own, *(k for k in (sess.get("exmasks") or {}) if k.startswith("c"))}
+    return {k: with_exclusion(sess, own.get(k), k) for k in ids}
 
 
 def flat_forced(sess) -> dict:
@@ -328,11 +372,14 @@ def zone_masks(sess) -> dict:
 
 
 def zone_regions(sess, lay, shape) -> dict:
-    """Zone masks brought to the computed image area (zones without a mask are absent)."""
+    """Zone masks without their exclusions, brought to the computed image area (zones without either
+    are absent)."""
     x0, y0, x1, y1 = lay.src_rect
     H, W = shape
+    own = zone_masks(sess)
+    ids = {*own, *(k for k in (sess.get("exmasks") or {}) if k.startswith("z"))}
     return {zid: cv2.resize(m[y0:y1, x0:x1], (W, H), interpolation=cv2.INTER_NEAREST) > 0
-            for zid, m in zone_masks(sess).items()}
+            for zid, m in ((k, with_exclusion(sess, own.get(k), k)) for k in sorted(ids))}
 
 
 def subject_overlay(sess) -> str | None:
@@ -349,14 +396,23 @@ def subject_overlay(sess) -> str | None:
 
 def set_subject(sess, painted, exact: bool = False) -> dict:
     """Stores the painted subject area and computes the cut-out: GrabCut around a roughly painted
-    area, or the mask as is when it comes from the object selection (exact outline)."""
+    area, or the mask as is when it comes from the object selection (exact outline). The excluded
+    area is background; alone, everything else is the subject."""
+    ex = (sess.get("exmasks") or {}).get("subject")
     if painted is None or not (painted > 0).any():
         sess.pop("subject", None)
+        painted = None
+    if painted is None and ex is not None:
+        sess["fg"], exact = ex == 0, False
+    elif painted is None:
         sess.pop("fg", None)
         exact = False
     else:
         sess["subject"] = painted
-        sess["fg"] = (painted > 0) if exact else pl.grabcut_subject(sess["img"], painted)
+        area = with_exclusion(sess, painted, "subject")
+        sess["fg"] = (area > 0) if exact or not area.any() else pl.grabcut_subject(sess["img"], area)
+        if ex is not None:
+            sess["fg"] = sess["fg"] & (ex == 0)
     sess["subject_exact"] = exact
     sess["fg_ver"] = sess.get("fg_ver", 0) + 1
     return subject_info(sess)
@@ -564,7 +620,7 @@ def api_picks_preview():
         im = cv2.bilateralFilter(im, 7, 15 + strength * 55, 3 + strength * 6)
     lab = cv2.cvtColor(im, cv2.COLOR_BGR2LAB).astype(np.float32)
     refs = pl.pick_refs(img, p, lay.src_rect, lab, raw, ppm)
-    labels = pl.majority_filter(pl.pick_labels(lab, refs, p), len(refs) + 1, simplify_mm * ppm)
+    labels = pl.majority_filter(pl.pick_labels(lab, refs, p, pl.pick_areas(pick_masks(sess), lay.src_rect, (H, W))), len(refs) + 1, simplify_mm * ppm)
     paints = pl.lab_to_bgr(np.array([r[1] for r in refs], np.float32))
     inside = np.ones((H, W), bool)
     if p.pre_remove_bg and sess.get("fg") is not None:
@@ -587,8 +643,8 @@ def subject_area(sess, lay, shape, source: str = "subject"):
     """Area whose outline is drawn (option "silhouette"), brought to the computed image area, or None:
     the subject cut-out, the key-detail mask or the dedicated silhouette mask."""
     if source == "outline":            # key-detail mask: every zone painted (union of their masks)
-        zm = [m for m in zone_masks(sess).values() if m is not None]
-        src = np.maximum.reduce(zm) if zm else None
+        zm = [with_exclusion(sess, m, k) for k, m in zone_masks(sess).items() if m is not None]
+        src = np.maximum.reduce(zm) if zm else None       # (exclusions taken out)
     else:
         src = {"subject": sess.get("fg"), "silhouette": sess.get("silmask")}.get(source)
     if src is None:
@@ -735,11 +791,13 @@ def compute(sess, data):
     t0 = time.perf_counter()
     key = (tuple(getattr(p, k) for k in PREP_KEYS) + p.detail_settings()[:3]
            + (lay.src_rect, tuple(round(v, 3) for v in lay.vis_mm))
-           + ((sess.get("fg_ver", 0),) if p.pre_remove_bg else ()) + (sess.get("flat_ver", 0),))
+           + ((sess.get("fg_ver", 0),) if p.pre_remove_bg else ()) + (sess.get("flat_ver", 0),)
+           + ((sess.get("pick_ver", 0),) if pl.by_picks(p) and pick_masks(sess) else ()))
     if sess.get("prep_key") != key:
         try:
             sess["prep"] = pl.prepare(sess["img"], p, lay, sess.get("fg") if p.pre_remove_bg else None,
-                                      sess.get("flatmask"), flat_forced(sess))
+                                      with_exclusion(sess, sess["flatmask"], "auto") if sess.get("flatmask") is not None else None,
+                                      flat_forced(sess), pick_masks(sess), (sess.get("exmasks") or {}).get("auto"))
         except pl.PickError as e:
             return jsonify(error=str(e)), 422
         sess["prep_key"] = key
@@ -768,7 +826,8 @@ def compute(sess, data):
              if f.name not in ("layer_colors", "primer_color", "px_per_mm_auto", *pl.OUTPUT_KEYS, *pl.CUT_KEYS,
                                *render_free)},
             (sess["prep"], sess.get("mask"), sess.get("silmask"), sess.get("fg"),
-             *[m for _, m in sorted((sess.get("zmasks") or {}).items())]))
+             *[m for _, m in sorted((sess.get("zmasks") or {}).items())],
+             *[m for k, m in sorted((sess.get("exmasks") or {}).items()) if k.startswith("z")]))
     old = sess.get("geom")
     if old is not None and "layer_effects" in old[0]:   # session restored from an older dump: raw text
         old = ({**old[0], "layer_effects": fxmod.canonical(old[0]["layer_effects"])}, old[1])
@@ -1150,8 +1209,13 @@ def project_args(sess) -> dict:
     """Painted masks and interface state of the session, as `project_files` arguments."""
     def one(k):
         return png_bytes(sess[k]) if sess.get(k) is not None else None
+    # masks of the picked colours: only those a point still uses (the others: undone or deleted points)
+    picks = ((sess.get("ui") or {}).get("values") or {}).get("color_picks")
+    used = {q[4] for c in pl.parse_color_picks(picks) for q in c["pts"] if len(q) > 4}
     return dict(mask_png=one("mask"), subject_png=one("subject"), sil_png=one("silmask"), flat_png=one("flatmask"),
                 flat_force_pngs={zid: png_bytes(m) for zid, m in (sess.get("flatforce") or {}).items()},
+                pick_pngs={k: png_bytes(m) for k, m in (sess.get("pickmasks") or {}).items() if k in used},
+                excl_pngs={k: png_bytes(m) for k, m in (sess.get("exmasks") or {}).items() if k[0] != "c" or k in used},
                 zone_pngs={zid: png_bytes(m) for zid, m in (sess.get("zmasks") or {}).items()},
                 ui=sess.get("ui"), subject_exact=bool(sess.get("subject_exact")), image_name=sess.get("filename"))
 
@@ -1230,9 +1294,11 @@ def restore_session(info: dict, read, image: tuple[bytes, str], original: tuple[
     mask_b64, coverage = single("masque", "mask")
     sil_b64, sil_coverage = single("masque_silhouette", "silmask")
     flat_b64, flat_coverage = single("masque_aplats", "flatmask")
-    zones, flat_layers = {}, {}
+    zones, flat_layers, point_masks, excluded = {}, {}, {}, {}
     for entry, pattern, key, dest in (("masques_zones", ZONE_ID, "zmasks", zones),
-                                      ("masques_aplats_couches", FLAT_ID, "flatforce", flat_layers)):
+                                      ("masques_aplats_couches", FLAT_ID, "flatforce", flat_layers),
+                                      ("masques_points_couleur", pl.PICK_MASK_ID, "pickmasks", point_masks),
+                                      ("masques_exclusion", EXCL_ID, "exmasks", excluded)):
         for zid, z_name in (proj.get(entry) or {}).items():
             if not (isinstance(zid, str) and pattern.match(zid)):
                 continue
@@ -1251,10 +1317,13 @@ def restore_session(info: dict, read, image: tuple[bytes, str], original: tuple[
         subject = (subject_info(sess) if dump and sess.get("subject") is not None
                    else set_subject(sess, m, bool(proj.get("masque_sujet_exact"))))
         subject["png"] = b64(m)
+    elif "subject" in excluded:              # nothing but an excluded area
+        subject = subject_info(sess) if dump and sess.get("fg") is not None else set_subject(sess, None)
     return {**out, "info": info, "mask": mask_b64, "mask_coverage": coverage, "subject": subject,
             "zone_masks": zones,
             "silmask": sil_b64, "silmask_coverage": sil_coverage,
-            "flatmask": flat_b64, "flatmask_coverage": flat_coverage, "flat_layer_masks": flat_layers}
+            "flatmask": flat_b64, "flatmask_coverage": flat_coverage, "flat_layer_masks": flat_layers,
+            "pick_masks": point_masks, "ex_masks": excluded}
 
 
 @app.post("/api/session/resume")
@@ -1288,6 +1357,8 @@ def api_session_resume():
     subject = None
     if sess.get("subject") is not None:
         subject = {**subject_info(sess), "png": entry(sess["subject"])[0]}
+    elif sess.get("fg") is not None:         # nothing but an excluded area
+        subject = subject_info(sess)
     d = sess.get("proj_dir")
     d = d if d is not None and d.is_dir() else None
     return jsonify(id=sid, width=w, height=h, gray=pl.is_grayscale(img),
@@ -1296,7 +1367,7 @@ def api_session_resume():
                    info={"projet": {"interface": sess.get("ui")}},
                    mask=mask, mask_coverage=mask_cov, zone_masks=several("zmasks"), subject=subject,
                    silmask=sil, silmask_coverage=sil_cov, flatmask=flat, flatmask_coverage=flat_cov,
-                   flat_layer_masks=several("flatforce"),
+                   flat_layer_masks=several("flatforce"), pick_masks=several("pickmasks"), ex_masks=several("exmasks"),
                    project=project_state(d, sess.get("snap") if d else None),
                    computed=sess.get("last_out") if sess.get("result") is not None else None)
 
@@ -1382,7 +1453,7 @@ def project_state(d, snap) -> dict:
 
 # session entries kept in a snapshot's dump (the image comes from the files)
 SESSION_DUMP = ("mask", "silmask", "subject", "subject_exact", "fg", "fg_ver", "flat_ver", "flatmask", "zmasks",
-                "flatforce", "prep", "prep_key", "result", "geom", "png_cache", "reco", "sem", "material", "ui",
+                "flatforce", "pickmasks", "pick_ver", "exmasks", "prep", "prep_key", "result", "geom", "png_cache", "reco", "sem", "material", "ui",
                 "last_out")
 
 

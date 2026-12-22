@@ -1237,6 +1237,7 @@ def hue_features(lab8: np.ndarray, neutral: float, light: float) -> np.ndarray:
 
 COLOR_PICKS_MAX = 8     # colours (N_LAYERS_MAX in index.html)
 COLOR_PICK_POINTS = 20  # points of one colour
+PICK_MASK_ID = re.compile(r"^c\d{1,4}$")
 PICK_PATCH_MM = 0.4     # radius of the patch measured around a point
 
 
@@ -1245,9 +1246,10 @@ class PickError(ValueError):
 
 
 def parse_color_picks(txt) -> list[dict]:
-    """Colours pointed on the image, from JSON: [{"pts": [[u, v, tol, light], ...]}, ...] with u, v in
+    """Colours pointed on the image, from JSON: [{"pts": [[u, v, tol, light, mask], ...]}, ...] with u, v in
     fractions of the source image and the settings of each point: `tol` the largest distance
-    captured (ΔE-like, 1..100), `light` the weight of the lightness in it (0..100 %). A point
+    captured (ΔE-like, 1..100), `light` the weight of the lightness in it (0..100 %). `mask`
+    (optional, "c<n>"): painted mask that limits where the point captures (see pick_areas). A point
     without them takes the "tol" and "light" of its colour (first format). Invalid entries are
     dropped."""
     try:
@@ -1268,7 +1270,8 @@ def parse_color_picks(txt) -> list[dict]:
             tol = q[2] if len(q) > 2 and num(q[2]) else tol0
             light = q[3] if len(q) > 3 and num(q[3]) else light0
             pts.append([round(float(np.clip(q[0], 0, 1)), 5), round(float(np.clip(q[1], 0, 1)), 5),
-                        round(float(np.clip(tol, 1, 100)), 1), round(float(np.clip(light, 0, 100)), 1)])
+                        round(float(np.clip(tol, 1, 100)), 1), round(float(np.clip(light, 0, 100)), 1)]
+                       + ([q[4]] if len(q) > 4 and isinstance(q[4], str) and PICK_MASK_ID.match(q[4]) else []))
         if pts:
             out.append({"pts": pts[:COLOR_PICK_POINTS]})
     return out[:COLOR_PICKS_MAX]
@@ -1319,9 +1322,19 @@ def pick_refs(img: np.ndarray, p: Params, src_rect: tuple, lab: np.ndarray, raw:
     return out
 
 
-def pick_labels(lab8: np.ndarray, refs: list, p: Params) -> np.ndarray:
-    """Picked colour of each pixel (its index; their number = captured by none, with `picks_rest`):
+def pick_areas(masks: dict | None, src_rect: tuple, shape: tuple) -> dict:
+    """Masks of the points ({id: mask at the size of the source}), brought to the area computed."""
+    x0, y0, x1, y1 = src_rect
+    H, W = shape
+    return {k: cv2.resize((m[y0:y1, x0:x1] > 0).astype(np.uint8) * 255, (W, H), interpolation=cv2.INTER_LINEAR) > 127
+            for k, m in (masks or {}).items() if m is not None}
+
+
+def pick_labels(lab8: np.ndarray, refs: list, p: Params, areas: dict | None = None) -> np.ndarray:
+    """Picked colour of each pixel (its index; their number = captured by none, with `picks_rest`
+    or where the masks leave no point):
     the smallest distance to one of the colour's points, relative to the tolerance of that point.
+    `areas` (pick_areas): a point whose mask is in it captures only there; without a mask, everywhere.
 
     Distance: ΔL* weighted by `light`, and a*, b* brought to L* = 50 as in `hue_features` the more
     the lightness is ignored (a surface in the shade loses chroma along with its lightness)."""
@@ -1333,26 +1346,31 @@ def pick_labels(lab8: np.ndarray, refs: list, p: Params) -> np.ndarray:
         return L * light, (lab[..., 1] - 128.0) * k, (lab[..., 2] - 128.0) * k
 
     best = np.full(lab8.shape[:2], 1.0 if p.picks_rest else np.inf, np.float32)
-    labels = np.full(lab8.shape[:2], len(picks) if p.picks_rest else 0, np.int32)
+    labels = np.full(lab8.shape[:2], len(picks), np.int32)
     seen = {}                 # coordinates of the image by weight of the lightness
     for i, (c, ref) in enumerate(zip(picks, refs)):
-        for (_, _, tol, light), lab_pt in zip(c["pts"], ref[0]):
+        for (_, _, tol, light, *mask), lab_pt in zip(c["pts"], ref[0]):
             light /= 100.0
             if light not in seen:
                 check_cancel()
                 seen[light] = coords(lab8, light)
             d = sum((a - v) ** 2 for a, v in zip(seen[light], coords(lab_pt, light))) / tol ** 2
             upd = d < best
+            if mask and mask[0] in (areas or {}):
+                upd &= areas[mask[0]]
             best[upd] = d[upd]
             labels[upd] = i
     return labels
 
 
 def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None = None,
-            flat_src: np.ndarray | None = None, flat_forced: dict | None = None) -> Prepared:
+            flat_src: np.ndarray | None = None, flat_forced: dict | None = None,
+            pick_masks: dict | None = None, flat_excl: np.ndarray | None = None) -> Prepared:
     """`fg_src`: subject mask at the size of the source image (removed background), or None.
     `flat_src`: painted flat zones at the size of the source image (tone chosen automatically), or
-    None. `flat_forced`: {tone index (0 = lightest): painted flat zones of that tone's layer}."""
+    None. `flat_forced`: {tone index (0 = lightest): painted flat zones of that tone's layer}.
+    `pick_masks`: masks of the points of the picked colours {id: mask, size of the source}.
+    `flat_excl`: area kept out of the automatic flat areas (size of the source)."""
     ppm = p.px_per_mm
     sx0, sy0, sx1, sy1 = lay.src_rect
     src = img[sy0:sy1, sx0:sx1]
@@ -1428,7 +1446,7 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     thr = parse_thresholds(p.thresholds) if p.manual_thresholds and not (by_hue or picked) else []
     if picked:
         refs = pick_refs(img, p, lay.src_rect, lab, raw, ppm)
-        labels = pick_labels(lab, refs, p)
+        labels = pick_labels(lab, refs, p, pick_areas(pick_masks, lay.src_rect, (H, W)))
         n_lab = len(refs) + 1
     elif thr and len(thr) == k - 1:
         # Manual thresholds: each tone = a luminance range (controlled posterisation)
@@ -1509,6 +1527,8 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
         flab = _flat_lab(lab_full, gray)
         if p.flat_auto > 0:
             labels = flatten_auto(labels, n_used, flab, p.flat_auto, inside if fg is not None else None, ppm)
+            if flat_excl is not None:
+                labels = np.where(zone_map(flat_excl), labels0, labels)
             check_cancel()
         if flat_src is not None:
             zones_m = zone_map(flat_src)

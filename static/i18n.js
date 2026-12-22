@@ -802,7 +802,7 @@ try {
     "Couleurs choisies sur l'image": "Colours picked on the image",
     "Un pochoir par couleur choisie (section Couleurs ci-dessous).": "One stencil per picked colour (Colours section below).",
     "Placer les points": "Place the points",
-    "Ouvre l'onglet Original pour placer les points sur l'image": "Opens the Original tab to place the points on the image",
+    "Placer les points sur l'image, dans l'onglet Original. Enfoncé : les clics sur l'image placent des points ; recliquer revient à l'aperçu": "Place the points on the image, in the Original tab. Pressed: clicks on the image place points; click again to go back to the preview",
     "Zones captées": "Captured areas",
     "Onglet Original : colore les zones captées par chaque couleur ; hachures = zones captées par aucune couleur": "Original tab: colours the areas captured by each colour; hatching = areas captured by no colour",
     "Clic sur l'image : nouvelle couleur. Maj + clic, ou bouton + de la couleur : point de plus, avec ses propres réglages. Glisser un point le déplace, clic droit le supprime.": "Click on the image: new colour. Shift + click, or the + button of the colour: one more point, with its own settings. Drag a point to move it, right-click to delete it.",
@@ -814,6 +814,24 @@ try {
     "Points de la couleur": "Points of the colour",
     "Régler ce point (la couleur prend tout ce que captent ses points)": "Set this point (the colour takes everything its points capture)",
     "Supprimer le point sélectionné": "Delete the selected point",
+    "Masque du point de couleur": "Colour point mask",
+    "Masque du point de couleur : zone dans laquelle le point choisi capte sa couleur (vide : toute l'image)": "Colour point mask: area in which the chosen point captures its colour (empty: the whole image)",
+    "Point de couleur dont le masque est peint": "Colour point whose mask is painted",
+    "Peindre la zone de l'image dans laquelle ce point a un effet (onglet Masques). Enfoncé : son masque est affiché ; recliquer revient au placement des points": "Paint the area of the image in which this point has an effect (Masks tab). Pressed: its mask is shown; click again to go back to placing the points",
+    "Zone d'effet": "Effect area",
+    "Image source — peignez la zone où le point de couleur a un effet": "Source image — paint the area where the colour point has an effect",
+    "Zones à inclure ou à exclure": "Areas to include or exclude",
+    "Inclure": "Include",
+    "Exclure": "Exclude",
+    "Peindre la zone dans laquelle le masque agit (X : passer aux zones exclues)": "Paint the area in which the mask acts (X: switch to the excluded areas)",
+    "Peindre des zones exclues : le masque n'y agit pas, même là où une zone incluse les recouvre. Sans zone incluse, il agit partout sauf là (X : revenir aux zones incluses)": "Paint excluded areas: the mask does not act there, even where an included area covers them. Without an included area, it acts everywhere but there (X: back to the included areas)",
+    "Peignez les zones où les détails clés ne doivent pas être cherchés.": "Paint the areas where key details must not be searched.",
+    "Peignez les zones où ce point ne doit rien capter.": "Paint the areas where this point must not capture anything.",
+    "Peignez les zones à protéger de l'aplat automatique et de l'aplat général.": "Paint the areas to protect from the automatic and general flat areas.",
+    "Peignez les zones à traiter comme du fond.": "Paint the areas to treat as background.",
+    "Fond supprimé (zone exclue peinte)": "Background removed (excluded area painted)",
+    "Zones exclues du masque affiché": "Excluded areas of the mask shown",
+    "Image source — peignez les zones exclues du masque": "Source image — paint the excluded areas of the mask",
     "Supprimer cette couleur": "Delete this colour",
     "Tolérance": "Tolerance",
     "Écart maximal avec la couleur pointée pour qu'un pixel soit capté. Plus haut : zone plus large": "Largest difference from the picked colour for a pixel to be captured. Higher: wider area",
@@ -1597,7 +1615,7 @@ try {
   // a part of a line-style stencil (see srcLabel in index.html)
   const SRC_EN = w => w.replace(/^Teinte (\d+)$/, "Tone $1").replace(/^Détails ([A-Z])$/, "Key details $1")
     .replace(/^Contour de coloriage$/, "Colouring-book outline");
-  const MASK_EN = { "contours": "outline", "sujet": "subject", "silhouette": "silhouette", "aplats": "flat areas", "contours (détails clés)": "outline (key details)" };
+  const MASK_EN = { "contours": "outline", "sujet": "subject", "silhouette": "silhouette", "aplats": "flat areas", "point de couleur": "colour point", "zones exclues": "excluded areas", "contours (détails clés)": "outline (key details)" };
   // mask name of a copy: "aplats (couche 2)" = one of the flat masks, "contours (Zone 2)" = the mask of
   // a key-detail zone (name given by the user: kept as is)
   const maskNameEn = w => {
@@ -1615,6 +1633,12 @@ try {
   }).join(" and ");
   const P = [
     [/^Couleur (\d+)$/, (m, n) => `Colour ${n}`],
+    [/^Zones exclues : ([\d.]+) % de l'image\.$/, (m, n) => `Excluded areas: ${n} % of the image.`],
+    [/^(toute l'image|([\d.]+) % de l'image), sauf ([\d.]+) %$/, (m, a, n, e) => `${n ? `${n} % of the image` : "whole image"}, except ${e} %`],
+    [/^Masque du point (\d+[a-z]?)$/, (m, n) => `Mask of point ${n}`],
+    [/^([\d.]+) % de l'image$/, (m, n) => `${n} % of the image`],
+    [/^Point (\d+[a-z]?) : il ne capte que dans la zone peinte \(([\d.]+) % de l'image\)\.$/, (m, n, a) => `Point ${n}: it captures only in the painted area (${a} % of the image).`],
+    [/^Point (\d+[a-z]?) : il capte dans toute l'image\. Peignez ou sélectionnez \(outil Objet\) la zone où il doit agir\.$/, (m, n) => `Point ${n}: it captures in the whole image. Paint or select (Object tool) the area where it must act.`],
     [/^(\d+) couleurs au plus$/, (m, n) => `${n} colours at most`],
     [/^(\d+) points au plus par couleur$/, (m, n) => `${n} points at most per colour`],
     [/^(\d+) projets?$/, (m, n) => plural(n, "project")],
@@ -1737,7 +1761,7 @@ try {
       (m, k, n, t, a) => `${k === "Couche" ? "Layer" : "Stencil"} ${n}${t ? " (lines)" : ""}: colour ${a === "verrouillée" ? "locked" : "unlocked"}`],
     [/^Couche (\d+) \(contours\) : peinture (#[0-9a-f]{6})$/i, (m, n, h) => `Layer ${n} (outline): paint ${h}`],
     [/^Couche (\d+) \(contours\) : couleur automatique$/, (m, n) => `Layer ${n} (outline): automatic colour`],
-    [/^Masque (contours(?: \(.+\))?|sujet|silhouette|aplats \(.+\)) copié dans le masque (contours(?: \(.+\))?|sujet|silhouette|aplats \(.+\))$/,
+    [/^Masque (contours(?: \(.+\))?|sujet|silhouette|point de couleur|zones exclues|aplats \(.+\)) copié dans le masque (contours(?: \(.+\))?|sujet|silhouette|point de couleur|zones exclues|aplats \(.+\))$/,
       (m, a, b) => `${maskNameEn(a).replace(/^./, c => c.toUpperCase())} mask copied into the ${maskNameEn(b)} mask`],
     [/^Masque aplats : (.+)$/, (m, n) => `Flat areas mask: ${n === "Générale" ? "General" : flatNameEn(n)}`],
     [/^Masque contours : (.+)$/, (m, n) => `Outline mask: ${n}`],

@@ -45,6 +45,8 @@ _FR = {
     "layer": "couche", "of": "sur", "overview": "apercu", "simulated_render": "rendu_simule",
     "outline_mask": "masque_contours", "subject_mask": "masque_sujet", "silhouette_mask": "masque_silhouette",
     "flat_mask": "masque_aplats",
+    "colour_point_mask": "masque_point_couleur",
+    "excluded_area": "zone_exclue",
     "_outline": "_contours", "_primer": "_sous-couche",
     "spray_sheet": "fiche_pulverisation",
     # PDF spraying sheet
@@ -1112,6 +1114,7 @@ def project_files(res: Result, material: dict | None, name: str = "stencil",
                   ui: dict | None = None, subject_png: bytes | None = None,
                   subject_exact: bool = False, zone_pngs: dict | None = None,
                   flat_png: bytes | None = None, flat_force_pngs: dict | None = None,
+                  pick_pngs: dict | None = None, excl_pngs: dict | None = None,
                   image_name: str | None = None, image_file: str = "original",
                   extra: dict | None = None) -> dict[str, bytes]:
     """Reloadable project part of an export (also a snapshot): image, painted masks and infos.json.
@@ -1133,6 +1136,16 @@ def project_files(res: Result, material: dict | None, name: str = "stencil",
     for zid, png in sorted((flat_force_pngs or {}).items()):
         flat_layer_files[zid] = f"{T('flat_mask')}_{zid}.png"
         files[flat_layer_files[zid]] = png
+    # where the points of the picked colours have an effect (id c<n>, in `color_picks`)
+    pick_files = {}
+    for zid, png in sorted((pick_pngs or {}).items()):
+        pick_files[zid] = f"{T('colour_point_mask')}_{zid}.png"
+        files[pick_files[zid]] = png
+    # areas taken out of a mask: key-detail zone z<n>, point c<n>, general flat mask "auto", "subject"
+    excl_files = {}
+    for zid, png in sorted((excl_pngs or {}).items()):
+        excl_files[zid] = f"{T('excluded_area')}_{zid}.png"
+        files[excl_files[zid]] = png
     # painted masks of the other key-detail zones (the first zone's is `masque`)
     zone_files = {}
     for zid, png in sorted((zone_pngs or {}).items()):
@@ -1153,6 +1166,8 @@ def project_files(res: Result, material: dict | None, name: str = "stencil",
             "masque_aplats": flat_file,
             "masques_aplats_couches": flat_layer_files,
             "masques_zones": zone_files,
+            "masques_points_couleur": pick_files,
+            "masques_exclusion": excl_files,
             "interface": ui,
             **(extra or {}),
         },

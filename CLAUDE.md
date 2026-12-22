@@ -101,7 +101,15 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
 - "hue" and "picks" have no luminance thresholds: `auto_thresholds` is empty, the client hides them (`noThresholds`).
 - "picks" (`color_picks`, one layer per colour, no k-means): the server sets `n_layers` from it; without any
   point the tones are automatic. `skip_support` does not apply: the bare tone is `Prepared.rest` (captured by
-  no colour, `picks_rest`). `/api/picks_preview` runs the same `pick_refs` / `pick_labels` on a reduced image.
+  no colour, `picks_rest`). A point may carry the id of a mask ("c<n>", `sess["pickmasks"]`, file key
+  `masques_points_couleur`): given at its first stroke, never reused in the session (undo). `/api/picks_preview` runs the same `pick_refs` / `pick_labels` on a reduced image.
+
+## Excluded areas of the masks
+
+- `sess["exmasks"]` (ids `EXCL_ID`, file key `masques_exclusion`, client `EXV`, mask keys "ex:<id>"): kept
+  apart from the mask they are taken out of. Offered where an empty mask means "everywhere" (key-detail
+  zones, colour points, general flat mask = the automatic flat areas) and for the subject; elsewhere
+  erasing is enough. Read the masks through `with_exclusion` / `zone_regions` / `pick_masks`, never raw.
 
 ## Structural bridges (mechanical analysis)
 
