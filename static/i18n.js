@@ -799,6 +799,8 @@ try {
     // Simplification
     "Simplification": "Simplification", "Nombre de pochoirs": "Number of stencils", "Niveau de détail": "Level of detail", "Poids de la teinte (%)": "Hue weight (%)", "Vivacité des couleurs (%)": "Colour vividness (%)", "Mode": "Mode",
     "Automatique": "Automatic", "Couleur": "Colour", "Noir & blanc / niveaux de gris": "Black & white / greyscale",
+    "Teintes (clarté ignorée)": "Hues (lightness ignored)", "Seuil des gris": "Grey threshold", "Clarté des gris (%)": "Lightness of the greys (%)",
+    "teintes bien séparées": "hues well separated",
     "Superposition des couches": "Layer stacking", "Cumulative (du clair au foncé, chevauchement)": "Cumulative (light to dark, overlapping)",
     "Exclusive (chaque couleur seule)": "Exclusive (each colour alone)",
     "Cumulatif : chaque pochoir ouvre sa couleur + les plus foncées. Moins de pièces fragiles et pas de liseré entre couleurs.": "Cumulative: each stencil opens its colour + the darker ones. Fewer fragile pieces and no gap between colours.",
@@ -1400,6 +1402,8 @@ try {
     "Petites encoches carrées en haut de la feuille : leur nombre indique le numéro de la couche.": "Small square notches at the top of the sheet: their count gives the layer number.",
     "Découpe aussi le contour de la feuille (sinon seules les ouvertures et les repères sont découpés).": "Also cuts the sheet outline (otherwise only the openings and marks are cut).",
     "Nombre de pochoirs (couleurs peintes), sans compter le support nu ni le pochoir de contours.": "Number of stencils (painted colours), not counting the bare support or the outline stencil.",
+    "Chroma sous laquelle un pixel compte comme gris, noir ou blanc (mode Teintes), jugée à clarté moyenne pour ne pas dépendre de l'ombre. Plus haut : les couleurs ternes rejoignent les gris ; plus bas : elles sont classées par leur teinte, bruit compris.": "Chroma below which a pixel counts as grey, black or white (Hues mode), judged at mid lightness so that it does not depend on the shade. Higher: dull colours join the greys; lower: they are sorted by their hue, noise included.",
+    "Poids de la clarté entre les pixels sans teinte (mode Teintes) : c'est la seule différence entre noir, gris et blanc. 0 % = tous dans une même couche ; 100 % = noir et blanc aussi éloignés que deux teintes à 60°. Les couleurs franches n'en dépendent pas.": "Weight of the lightness between the pixels without a hue (Hues mode): it is the only difference between black, grey and white. 0 % = all in one layer; 100 % = black and white as far apart as two hues 60° apart. Frank colours do not depend on it.",
     "Importance de la teinte face à la clarté pour former les couches (mode couleur). 0 % = clarté seule ; 40 % = réglage d'origine (la clarté domine) ; 100 % = équilibre perceptif ; au-delà, les couleurs différentes sont séparées même à clarté égale. Sans effet en noir et blanc ou avec des seuils manuels.": "Importance of the hue against the lightness when forming the layers (colour mode). 0 % = lightness only; 40 % = original setting (lightness dominates); 100 % = perceptual balance; above, different colours are separated even at equal lightness. No effect in black and white or with manual thresholds.",
     "Couleurs calculées des couches (bouton Auto). Elles sont mesurées sur la photo d'origine, sans le prétraitement. 0 % = moyenne des pixels de chaque ton, souvent terne (les teintes voisines, ombres et reflets se compensent) ; 100 % = même teinte et même clarté, avec la saturation des pixels les plus vifs. Ne change pas la découpe. Sans effet en noir et blanc.": "Computed layer colours (Auto button). They are measured on the original photo, without the preprocessing. 0 % = mean of the pixels of each tone, often dull (neighbouring hues, shadows and highlights average out); 100 % = same hue and lightness, with the saturation of the most vivid pixels. Does not change the cut. No effect in black and white.",
     "Réglage du détail": "Detail setting", "Expert": "Expert", "Lissage : passes": "Smoothing: passes", "Lissage : force": "Smoothing: strength",
@@ -1415,7 +1419,7 @@ try {
     "Surface ajoutée à la surface mini d'une pièce (matériau) : les pièces et les trous plus petits sont supprimés de chaque couche. 0 = surface mini du matériau seule.":
       "Area added to the minimum area of a piece (material): smaller pieces and holes are removed from each layer. 0 = minimum area of the material only.",
     "Niveau de détail : bas = formes simples et lisses, haut = plus de petits détails (plus de découpe et de ponts).": "Level of detail: low = simple smooth shapes, high = more small details (more cutting and bridges).",
-    "Couleur, noir et blanc, ou automatique (détecté selon l'image).": "Colour, black and white, or automatic (detected from the image).",
+    "Couleur, noir et blanc, ou automatique (détecté selon l'image). Teintes : regroupe les couleurs par teinte en ignorant leur clarté (un rouge à l'ombre et un rouge éclairé vont dans la même couche) ; les seuils manuels y sont sans effet.": "Colour, black and white, or automatic (detected from the image). Hues: groups the colours by hue and ignores their lightness (a red in the shade and a lit red go to the same layer); manual thresholds have no effect there.",
     "Cumulatif : chaque pochoir ouvre sa couleur et toutes les plus foncées (moins de raccords). Exclusif : chaque pochoir n'ouvre que sa couleur.": "Cumulative: each stencil opens its colour and all darker ones (fewer joins). Exclusive: each stencil opens only its colour.",
     "La teinte de l'image la plus proche de la couleur du support n'a pas de pochoir : le support reste visible à la place.": "The image tone closest to the support colour has no stencil: the support shows through instead.",
     "Retrace d'un trait fin les détails estompés par la simplification et le flou de l'aérographe, dans un pochoir séparé ou dans une couche de couleur.": "Redraws with a thin line the details faded by simplification and airbrush blur, in a separate stencil or in a colour layer.",
@@ -1644,8 +1648,8 @@ try {
     [/^Pochoir (\d+) \(traits\), (.+) : peinture (#[0-9a-f]{6})$/i, (m, n, w, c) => `Stencil ${n} (lines), ${SRC_EN(w)}: paint ${c}`],
     [/^Pochoir (\d+) \(traits\), (.+) : couleur automatique$/, (m, n, w) => `Stencil ${n} (lines), ${SRC_EN(w)}: automatic colour`],
     [/^Détails ([A-Z])$/, (m, g) => `Key details ${g}`],
-    [/^trait seul · (\d+) teintes? · détail (\d+|expert)(?: · teinte (\d+) %)?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, n, d, h, v, f, z) =>
-      `lines only · ${plural(n, "tone")} · detail ${d}${h ? ` · hue ${h} %` : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
+    [/^trait seul · (\d+) teintes? · détail (\d+|expert)(?: · teinte (\d+ %|seule))?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, n, d, h, v, f, z) =>
+      `lines only · ${plural(n, "tone")} · detail ${d}${h ? ` · hue ${h === "seule" ? "only" : h}` : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
     [/^Points de ([\d.]+) à ([\d.]+) mm : couverture de (\d+) à (\d+) %, (?:aplat au-delà de (\d+) %|(jamais d'aplat))\.( Pas porté à ([\d.]+) mm \(matériau\)\.)?( Presque aucun dégradé : pas conseillé ([\d.]+) mm ou plus\.)?$/,
       (m, a, b, c, d, e, n, p, q, x, y) => `Dots from ${a} to ${b} mm: coverage from ${c} to ${d} %, ${n ? "never flat" : `flat beyond ${e} %`}.${p ? ` Pitch raised to ${q} mm (material).` : ""}${x ? ` Hardly any gradient: pitch of ${y} mm or more advised.` : ""}`],
     [/^Lignes continues de ([\d.]+) à ([\d.]+) mm : couverture de (\d+) à (\d+) %\. Les bandes de matière entre les lignes ne tiennent que par leurs bouts : ponts structurels conseillés\.( Pas porté à ([\d.]+) mm \(matériau\)\.)?( Presque aucun dégradé : pas conseillé ([\d.]+) mm ou plus\.)?$/,
@@ -1654,10 +1658,10 @@ try {
       (m, a, b, c, d) => `Halftone: at a pitch of ${a} mm, the width only varies from ${b} to ${c} mm (minimum opening and strip of the material): hardly any gradient. Advised pitch: ${d} mm or more`],
     [/^Trame : pas porté à ([\d.]+) mm, pour laisser au matériau la place d'un point et d'une bande$/,
       (m, a) => `Halftone: pitch raised to ${a} mm, to leave the material room for a dot and a strip`],
-    [/^trame · (\d+) pochoirs? · détail (\d+|expert)(?: · teinte (\d+) %)?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, n, d, h, v, f, z) =>
-      `halftone · ${plural(n, "stencil")} · detail ${d}${h ? ` · hue ${h} %` : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
-    [/^(trait seul · )?(\d+) pochoirs? · détail (\d+|expert)(?: · teinte (\d+) %)?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, l, n, d, h, v, f, z) =>
-      `${l ? "lines only · " : ""}${plural(n, "stencil")} · detail ${d}${h ? ` · hue ${h} %` : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
+    [/^trame · (\d+) pochoirs? · détail (\d+|expert)(?: · teinte (\d+ %|seule))?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, n, d, h, v, f, z) =>
+      `halftone · ${plural(n, "stencil")} · detail ${d}${h ? ` · hue ${h === "seule" ? "only" : h}` : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
+    [/^(trait seul · )?(\d+) pochoirs? · détail (\d+|expert)(?: · teinte (\d+ %|seule))?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, l, n, d, h, v, f, z) =>
+      `${l ? "lines only · " : ""}${plural(n, "stencil")} · detail ${d}${h ? ` · hue ${h === "seule" ? "only" : h}` : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
     [/^Zones d'aplat : ([\d.]+) % de l'image — chaque zone séparée prend sa teinte principale \(tolérance (\d+)\)\.$/,
       (m, a, t) => `Flat zones: ${a} % of the image — each separate zone takes its main tone (tolerance ${t}).`],
     [/^Zones d'aplat peintes : (.+)\.$/, (m, a) => `Flat zones painted: ${a.split(", ").map(flatPartEn).join(", ")}.`],

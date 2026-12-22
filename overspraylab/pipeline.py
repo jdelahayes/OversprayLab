@@ -30,6 +30,7 @@ from . import timings
 from .cancel import Cancelled, cancellable, check_cancel  # noqa: F401  (used through this module by app.py)
 
 
+COLOR_MODES = ("auto", "color", "gray", "hue")
 OUTLINE_METHODS = ("canny", "xdog", "fdog", "ridge", "teed")
 OUTLINE_TARGETS = ("stencil", "darkest", "nearest")   # + "L<n>": into the colour layer at position n
 _LAYER_DEST = re.compile(r"^L[1-9]\d?$")
@@ -99,7 +100,8 @@ class Params:
     thresholds: str = ""           # L* thresholds (0..100) separated by commas
     # Simplification
     n_layers: int = 3              # number of stencils
-    color_mode: str = "auto"       # auto | color | gray
+    # auto | color | gray | hue (tones grouped by hue whatever their lightness, see hue_features)
+    color_mode: str = "auto"
     detail: float = 50.0           # 0 (very simplified) .. 100 (very detailed)
     # "auto": the four settings below follow `detail` (auto_detail); "expert": each one set by hand
     detail_mode: str = "auto"
@@ -110,6 +112,10 @@ class Params:
     # weight of the hue (a*, b*) against the luminance when computing the tones (colour mode), %:
     # 0 = luminance only, ~100 = perceptual balance (ΔE76), 40 = historical weighting (default)
     hue_weight: float = 40.0
+    # "hue" mode: chroma (at mid lightness) under which a pixel has no hue of its own (grey, black,
+    # white), and how much the lightness still separates these neutrals, % (0 = all in one tone)
+    hue_neutral: float = 10.0
+    hue_neutral_light: float = 100.0
     # computed tone colours, %: 0 = mean of the pixels (dull: hues and shadows average out),
     # 100 = mean hue and lightness with the saturation of the vivid pixels (75th percentile)
     color_vividness: float = 0.0
@@ -391,6 +397,10 @@ class Params:
         p.simplify_mm = float(np.clip(p.simplify_mm, 0, 5))
         p.detail_area_mm2 = float(np.clip(p.detail_area_mm2, 0, 50))
         p.hue_weight = float(np.clip(p.hue_weight, 0, 300))
+        p.hue_neutral = float(np.clip(p.hue_neutral, 1, 60))
+        p.hue_neutral_light = float(np.clip(p.hue_neutral_light, 0, 200))
+        if p.color_mode not in COLOR_MODES:
+            p.color_mode = "auto"
         p.color_vividness = float(np.clip(p.color_vividness, 0, 100))
         p.flat_auto = float(np.clip(p.flat_auto, 0, 100))
         p.flat_tolerance = float(np.clip(p.flat_tolerance, 0, 100))
@@ -1189,6 +1199,30 @@ def parse_thresholds(txt: str) -> list[float]:
     return sorted(out)
 
 
+HUE_RADIUS = 100.0   # a frank hue, against black and white 100 apart at hue_neutral_light = 100
+HUE_TARGET = 8.0    # mean distance to the tones judged good (recommend_layers)
+HUE_DISTINCT = 35.0  # distance between two distinct tones (~20 degrees of hue)
+HUE_DARK_L = 20.0    # L* under which the chroma is no longer scaled up (noise of the dark pixels)
+
+
+def hue_features(lab8: np.ndarray, neutral: float, light: float) -> np.ndarray:
+    """Coordinates (H, W, 3) in which the tones of the "hue" mode are grouped, from an OpenCV 8-bit
+    Lab image (float32). A coloured pixel lies on a circle, at the angle of its hue, whatever its
+    lightness and saturation; a neutral one lies on the axis of the circle, at its lightness
+    (`light` %: weight of that axis), since nothing else tells black from white. In between, a
+    smooth step around the chroma `neutral`.
+
+    A surface in the shade keeps a*/(L*+16) and b*/(L*+16) (all three follow the cube root of the
+    light received): the chroma compared to `neutral` is the one the pixel would have at L* = 50."""
+    L = lab8[..., 0] * (100.0 / 255.0)
+    a, b = lab8[..., 1] - 128.0, lab8[..., 2] - 128.0
+    c = np.hypot(a, b)
+    t = np.clip(c * 66.0 / (np.maximum(L, HUE_DARK_L) + 16.0) / neutral - 0.5, 0.0, 1.0)
+    w = t * t * (3.0 - 2.0 * t)
+    k = HUE_RADIUS * w / np.maximum(c, 1e-3)
+    return np.stack([(L - 50.0) * (1.0 - w) * (light / 100.0), a * k, b * k], axis=-1).astype(np.float32)
+
+
 def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None = None,
             flat_src: np.ndarray | None = None, flat_forced: dict | None = None) -> Prepared:
     """`fg_src`: subject mask at the size of the source image (removed background), or None.
@@ -1232,7 +1266,10 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     # thin strokes protected from the majority filter: searched while the tones are computed
     prot_job = (_inner_pool().submit(contextvars.copy_context().run, thin_features, L100, p.px_per_mm)
                 if p.protect_lines and PARALLEL != "none" else None)
-    if gray:
+    by_hue = p.color_mode == "hue"
+    if by_hue:
+        feat = hue_features(lab, p.hue_neutral, p.hue_neutral_light)
+    elif gray:
         feat = lab[..., :1]
     else:
         # OpenCV 8-bit Lab: L* is stretched to 0..255 while a*, b* keep their scale, so at the
@@ -1257,9 +1294,10 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     hist = np.bincount(np.clip(Lh, 0, 99.999).astype(np.int32), minlength=100).astype(np.float64)
     hist = (hist / max(1.0, hist.max())).round(4).tolist()
     cl = np.sort(centers[:, 0] * (100.0 / 255.0))
-    auto_thr = [round(float((a + b) / 2), 1) for a, b in zip(cl[:-1], cl[1:])]
+    # (hue mode: the tones are not luminance ranges, no threshold between them)
+    auto_thr = [] if by_hue else [round(float((a + b) / 2), 1) for a, b in zip(cl[:-1], cl[1:])]
 
-    thr = parse_thresholds(p.thresholds) if p.manual_thresholds else []
+    thr = parse_thresholds(p.thresholds) if p.manual_thresholds and not by_hue else []
     if thr and len(thr) == k - 1:
         # Manual thresholds: each tone = a luminance range (controlled posterisation)
         labels = np.digitize(L100, thr).astype(np.int32)
@@ -1312,7 +1350,10 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     remap = np.zeros(n_lab, np.int32)
     for i in range(n_lab):            # labels absent from the subject: attached to the nearest one
         if i not in used:
-            remap[i] = int(np.argmin(np.abs(seg_L[order] - (centers[i, 0] if i < len(centers) else 128))))
+            if by_hue:                # the centres hold no lightness: nearest hue
+                remap[i] = int(np.argmin(((centers[used][order] - centers[i]) ** 2).sum(axis=1)))
+            else:
+                remap[i] = int(np.argmin(np.abs(seg_L[order] - (centers[i, 0] if i < len(centers) else 128))))
     for new, old_pos in enumerate(order):
         remap[used[old_pos]] = new
     labels = remap[labels]
@@ -1365,7 +1406,8 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
                     flat_forced_zones=flat_forced_zones or None)
 
 
-def recommend_layers(img: np.ndarray, gray: bool, skip_lightest: bool, max_colors: int = 9) -> dict:
+def recommend_layers(img: np.ndarray, gray: bool, skip_lightest: bool, max_colors: int = 9,
+                     hue: tuple | None = None) -> dict:
     """Recommends a number of stencils for an image.
 
     The (downscaled) image is quantised with k = 1..max_colors tones and the mean difference
@@ -1373,6 +1415,8 @@ def recommend_layers(img: np.ndarray, gray: bool, skip_lightest: bool, max_color
       - reaches a difference judged "good" (ΔE <= target), or
       - is hardly improved by one more tone (elbow of the curve), or
       - whose next tone would only cover a negligible area.
+    `hue` (hue mode): (hue_neutral, hue_neutral_light); the choice is made on `hue_features`, the
+    ΔE of the curve stays the one to the image.
     """
     h, w = img.shape[:2]
     s = 240 / max(h, w)
@@ -1381,6 +1425,9 @@ def recommend_layers(img: np.ndarray, gray: bool, skip_lightest: bool, max_color
     lab = cv2.cvtColor(small.astype(np.float32) / 255, cv2.COLOR_BGR2LAB).reshape(-1, 3)
     X = lab[:, :1].copy() if gray else lab.copy()
     target = 4.0 if gray else 7.0
+    if hue is not None:
+        lab8 = lab * np.float32([2.55, 1, 1]) + np.float32([0, 128, 128])
+        X, target = hue_features(lab8, *hue), HUE_TARGET
     crit = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 0.1)
     uniq = len(np.unique(X.round(1), axis=0))
 
@@ -1391,25 +1438,29 @@ def recommend_layers(img: np.ndarray, gray: bool, skip_lightest: bool, max_color
         lab_k = lab_k.ravel()
         err = float(np.sqrt(((X - centers[lab_k]) ** 2).sum(axis=1)).mean())
         share = float(np.bincount(lab_k, minlength=k).min() / len(lab_k))
-        curve.append((k, err, share))
+        shown = err
+        if hue is not None:
+            means = np.array([lab[lab_k == i].mean(axis=0) if (lab_k == i).any() else lab[0] for i in range(k)])
+            shown = float(np.linalg.norm(lab - means[lab_k], axis=1).mean())
+        curve.append((k, err, share, shown))
 
     # Truly distinct tones: centres of k max merged when close (ΔE < 12)
-    k_max, _, _ = curve[-1]
+    k_max = curve[-1][0]
     cv2.setRNGSeed(0)
     _, lab_k, centers = cv2.kmeans(X, k_max, None, crit, 3, cv2.KMEANS_PP_CENTERS)
     shares = np.bincount(lab_k.ravel(), minlength=k_max) / len(lab_k)
     kept = [c for c, sh in sorted(zip(centers, shares), key=lambda t: -t[1]) if sh >= 0.01]
     distinct = []
     for c in kept:
-        if all(np.linalg.norm(c - d) >= (8 if gray else 12) for d in distinct):
+        if all(np.linalg.norm(c - d) >= (HUE_DISTINCT if hue is not None else 8 if gray else 12) for d in distinct):
             distinct.append(c)
 
     e1 = curve[0][1] or 1.0
     chosen, reason = curve[-1][0], "la courbe ne se stabilise pas : image riche en nuances"
     for idx in range(1, len(curve)):
-        k, err, _ = curve[idx]
+        k, err = curve[idx][:2]
         if err <= target:
-            chosen, reason = k, f"écart à l'original jugé bon (ΔE {err:.1f} ≤ {target:g})"
+            chosen, reason = k, "teintes bien séparées" if hue is not None else f"écart à l'original jugé bon (ΔE {err:.1f} ≤ {target:g})"
             break
         if idx + 1 < len(curve):
             gain = (err - curve[idx + 1][1]) / e1
@@ -1423,7 +1474,7 @@ def recommend_layers(img: np.ndarray, gray: bool, skip_lightest: bool, max_color
     offset = 1 if skip_lightest else 0
     rec = int(np.clip(chosen - offset, 1, 8))
     options = [{"layers": k - offset, "delta_e": round(err, 1)}
-               for k, err, _ in curve if 1 <= k - offset <= 8]
+               for k, _, _, err in curve if 1 <= k - offset <= 8]
     return {"layers": rec, "colors": chosen, "distinct_colors": len(distinct),
             "reason": reason, "curve": options, "gray": gray}
 

@@ -42,6 +42,7 @@ LOCK = threading.Lock()
 PREP_KEYS = ("support_w_mm", "support_h_mm", "px_per_mm", "n_layers", "color_mode", "skip_support",
              "pre_invert", "pre_auto_levels", "pre_clahe", "pre_gamma", "pre_contrast", "pre_shadows", "pre_highlights",
              "pre_black", "pre_white", "pre_curve", "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg", "protect_lines", "hue_weight", "color_vividness",
+             "hue_neutral", "hue_neutral_light",
              "flat_auto", "flat_tolerance", "flat_tolerances")
 
 
@@ -252,11 +253,12 @@ def api_recommend():
     x0, y0, x1, y1 = pl.crop_rect(p, sess["img"].shape)
     src = pl.preprocess_image(pl.source_image(sess["img"][y0:y1, x0:x1], p), p)   # recommendation on the preprocessed image
     gray = pl.is_grayscale(src) if mode == "auto" else mode == "gray"
-    key = (gray, skip, x0, y0, x1, y1, p.pre_invert, p.pre_auto_levels, p.pre_clahe, p.pre_gamma, p.pre_contrast, p.pre_shadows,
+    hue = (p.hue_neutral, p.hue_neutral_light) if mode == "hue" else None
+    key = (gray, hue, skip, x0, y0, x1, y1, p.pre_invert, p.pre_auto_levels, p.pre_clahe, p.pre_gamma, p.pre_contrast, p.pre_shadows,
            p.pre_highlights, p.pre_black, p.pre_white, p.pre_curve, p.pre_saturation, p.pre_sharpen)
     cache = sess.setdefault("reco", {})
     if key not in cache:
-        cache[key] = pl.recommend_layers(src, gray, skip)
+        cache[key] = pl.recommend_layers(src, gray, skip, hue=hue)
     return jsonify(cache[key])
 
 

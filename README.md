@@ -176,6 +176,9 @@ measured on the original photo. For a deeper preparation of the source image, se
 - **Level of detail**, **hue weight** (split colours of similar lightness), **colour vividness**.
   In **expert** mode the level of detail is replaced by the four settings it drives: smoothing passes and
   strength before the tones, shape simplification radius, and extra minimum area of a piece.
+- **Hues mode** (colour mode *Hues (lightness ignored)*): one layer per hue, shadows and highlights of a coloured
+  surface included. Black, greys and white have no hue: they are told apart by their lightness (adjustable, down to
+  none), and a threshold sets which dull colours count as grey.
 - **Flat areas**: poster-like flat layers, automatic or painted zone by zone, optionally forced into a given layer
   (a forced zone can keep its small pieces: minimum piece area without the level-of-detail supplement).
 - **Stacking**: exclusive (each layer paints its own tone) or cumulative (layers overlap, forgiving registration).
@@ -334,6 +337,7 @@ difference (ΔE).
 | Details disappear | Make the image larger, choose a finer material, add key-detail lines. |
 | Too many bridges | Raise *Merge instead of bridges*, lower the level of detail, or use cumulative stacking. |
 | Two colours end up in one tone | Raise the hue weight or the saturation, add a stencil, or set manual thresholds. |
+| Shadows split one colour into several layers | Choose the *Hues (lightness ignored)* colour mode. |
 | The subject does not stand out | Select it with the Object tool and tick *Silhouette*. |
 | Dull colours | Raise *Colour vividness*, or pick a palette with *Closest*. |
 | Computing is slow | Turn off *Auto compute* (lightning icon next to the full-screen button) and recompute with **Ctrl + Enter**. |

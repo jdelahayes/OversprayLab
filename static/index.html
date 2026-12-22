@@ -1401,9 +1401,16 @@
           <option value="auto">Automatique</option>
           <option value="color">Couleur</option>
           <option value="gray">Noir & blanc / niveaux de gris</option>
+          <option value="hue">Teintes (clarté ignorée)</option>
         </select></label>
-      <label class="row">Poids de la teinte (%) <span class="v" id="hue_weight_v"></span>
+      <label class="row" id="hueWeightRow">Poids de la teinte (%) <span class="v" id="hue_weight_v"></span>
         <input type="range" id="hue_weight" min="0" max="300" step="10" value="40"></label>
+      <div id="hueBox" hidden>
+        <label class="row">Seuil des gris <span class="v" id="hue_neutral_v"></span>
+          <input type="range" id="hue_neutral" min="1" max="40" step="1" value="10"></label>
+        <label class="row">Clarté des gris (%) <span class="v" id="hue_neutral_light_v"></span>
+          <input type="range" id="hue_neutral_light" min="0" max="200" step="10" value="100"></label>
+      </div>
       <label class="row">Vivacité des couleurs (%) <span class="v" id="color_vividness_v"></span>
         <input type="range" id="color_vividness" min="0" max="100" step="5" value="0"></label>
     </div>
@@ -2227,7 +2234,7 @@ const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_m
   "pre_invert", "pre_auto_levels", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_curve",
   "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg",
   "layer_colors", "layer_effects", "layer_parts", "layer_struct_off", "manual_bridges",
-  "n_layers", "detail", "detail_mode", "smooth_passes", "smooth_strength", "simplify_mm", "detail_area_mm2", "hue_weight", "color_vividness", "flat_auto", "flat_tolerance", "flat_tolerances", "flat_exempt", "color_mode", "layering", "skip_support", "fill_gaps", "under_darker", "protect_lines",
+  "n_layers", "detail", "detail_mode", "smooth_passes", "smooth_strength", "simplify_mm", "detail_area_mm2", "hue_weight", "hue_neutral", "hue_neutral_light", "color_vividness", "flat_auto", "flat_tolerance", "flat_tolerances", "flat_exempt", "color_mode", "layering", "skip_support", "fill_gaps", "under_darker", "protect_lines",
   "outline", "outline_target", "outline_exclusive", "outline_method", "outline_sensitivity", "outline_width_mm", "outline_min_length_mm", "outline_gap_every_mm", "outline_gap_mm", "outline_gap_jitter", "outline_subject", "outline_subject_mask", "outline_subject_pos", "outline_subject_width_mm", "outline_subject_min_length_mm", "outline_subject_weak", "outline_subject_de", "outline_subject_gap_every_mm", "outline_subject_gap_mm", "outline_subject_gap_jitter", "stencil_style", "halftone_shape", "halftone_pitch_mm", "halftone_angle", "halftone_dmin_mm", "halftone_gap_mm", "halftone_join", "halftone_hue_guard", "halftone_trim", "halftone_trim_pct", "halftone_bridges", "halftone_bridge_w_mm", "halftone_bridge_max_mm", "halftone_bridge_stagger", "halftone_flat_pct", "halftone_flat_under", "halftone_overlap", "halftone_mod", "halftone_cover_margin_mm", "halftone_under_bridges", "line_zones", "line_zones_color", "line_zones_width_mm", "line_zones_min_length_mm", "line_zones_gap_every_mm", "line_zones_gap_mm", "line_zones_gap_jitter", "line_zones_width_max_mm", "line_zones_min_de", "line_zones_min_area_mm2", "line_zones_smooth_mm", "line_zones_pos", "line_zones_mask", "line_zones_frame", "line_sil_color", "outline_auto_color", "outline_color", "outline_zones", "outline_ref", "outline_whole_lines", "outline_line_sens", "outline_close_lines", "outline_channel", "outline_follow_mm", "outline_clahe",
   ...MAT_FIELDS, "bridges", "mech_directions", "mech_refine_mm", "mech_across", "merge_amount", "merge_channel_mm", "merge_channels", "merge_islands", "merge_line_islands",
   "tolerance_mm", "smooth_curves", "spray_mm", "px_per_mm", "px_per_mm_auto"];
@@ -3402,7 +3409,7 @@ function setVals(o) {
   if (!$("support_preset").value) { $("support_preset").value = "custom"; syncPresetFromSize(); }   // ★ support absent here
   syncSheetMode(); syncStockPreset(); syncMat();   // state of the fields, sheet, cutting mat and material sheet
   syncPrimer();
-  methodHint(); syncStyle(); syncDetailMode(); syncStruct(); renderFx(true); zonesAfterLoad();
+  methodHint(); syncStyle(); syncDetailMode(); syncColorMode(); syncStruct(); renderFx(true); zonesAfterLoad();
   // settings saved before per-mask flat tolerances: "auto" = the loaded flat_tolerance
   if (o && "flat_tolerance" in o && !("flat_tolerances" in o)) $("flat_tolerances").value = JSON.stringify({ auto: +o.flat_tolerance });
   flatTolToField();
@@ -3656,7 +3663,7 @@ function restoreSettings() {
   return true;
 }
 function showValues() {
-  ["n_layers", "detail", "smooth_passes", "smooth_strength", "simplify_mm", "detail_area_mm2", "hue_weight", "color_vividness", "flat_auto", "flat_tolerance", "tolerance_mm", "spray_mm", "px_per_mm", "image_scale", "image_pos_x", "image_pos_y", "outline_sensitivity", "outline_clahe", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_saturation", "pre_sharpen", "merge_amount"].forEach(k => {
+  ["n_layers", "detail", "smooth_passes", "smooth_strength", "simplify_mm", "detail_area_mm2", "hue_weight", "hue_neutral", "hue_neutral_light", "color_vividness", "flat_auto", "flat_tolerance", "tolerance_mm", "spray_mm", "px_per_mm", "image_scale", "image_pos_x", "image_pos_y", "outline_sensitivity", "outline_clahe", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_saturation", "pre_sharpen", "merge_amount"].forEach(k => {
     const o = $(k + "_v");
     if (o) o.textContent = k.startsWith("image_") ? (+$(k).value).toFixed(1) : k === "pre_gamma" ? (+$(k).value).toFixed(2) : $(k).value;
   });
@@ -3706,14 +3713,14 @@ const SECTION_SUMMARY = {
     if (val("pre_white") < 100) a.push(`blanc ${val("pre_white")}`);
     if (Math.abs(val("pre_gamma") - 1) > 1e-3) a.push(`gamma ${val("pre_gamma").toFixed(2)}`);
     if (val("pre_curve")) a.push("courbe");
-    if (val("manual_thresholds")) a.push("seuils manuels");
+    if (val("manual_thresholds") && !hueMode()) a.push("seuils manuels");
     if (val("pre_saturation") !== 100) a.push(`saturation ${val("pre_saturation")} %`);
     if (val("pre_sharpen") > 0) a.push(`netteté ${val("pre_sharpen")}`);
     if (val("pre_remove_bg")) a.push("fond supprimé");
     return a.length ? a.join(" · ") : "aucun";
   },
   "Simplification": () => (val("stencil_style") === "line" ? `trait seul · ${val("n_layers")} teinte${val("n_layers") > 1 ? "s" : ""}` : `${val("stencil_style") === "halftone" ? "trame · " : ""}${val("n_layers")} pochoir${val("n_layers") > 1 ? "s" : ""}`) + ` · détail ${val("detail_mode") === "expert" ? "expert" : val("detail")}` +
-    (val("hue_weight") !== 40 ? ` · teinte ${val("hue_weight")} %` : "") +
+    (hueMode() ? " · teinte seule" : val("hue_weight") !== 40 ? ` · teinte ${val("hue_weight")} %` : "") +
     (val("color_vividness") > 0 ? ` · vivacité ${val("color_vividness")} %` : "") +
     (val("flat_auto") > 0 ? ` · aplats ${val("flat_auto")}` : "") + (!flatEmpty() ? " · zones d'aplat" : ""),
   "Détails clés": () => val("stencil_style") === "line"
@@ -3908,7 +3915,9 @@ const TIPS = {
   detail_area_mm2: "Surface ajoutée à la surface mini d'une pièce (matériau) : les pièces et les trous plus petits sont supprimés de chaque couche. 0 = surface mini du matériau seule.",
   hue_weight: "Importance de la teinte face à la clarté pour former les couches (mode couleur). 0 % = clarté seule ; 40 % = réglage d'origine (la clarté domine) ; 100 % = équilibre perceptif ; au-delà, les couleurs différentes sont séparées même à clarté égale. Sans effet en noir et blanc ou avec des seuils manuels.",
   color_vividness: "Couleurs calculées des couches (bouton Auto). Elles sont mesurées sur la photo d'origine, sans le prétraitement. 0 % = moyenne des pixels de chaque ton, souvent terne (les teintes voisines, ombres et reflets se compensent) ; 100 % = même teinte et même clarté, avec la saturation des pixels les plus vifs. Ne change pas la découpe. Sans effet en noir et blanc.",
-  color_mode: "Couleur, noir et blanc, ou automatique (détecté selon l'image).",
+  color_mode: "Couleur, noir et blanc, ou automatique (détecté selon l'image). Teintes : regroupe les couleurs par teinte en ignorant leur clarté (un rouge à l'ombre et un rouge éclairé vont dans la même couche) ; les seuils manuels y sont sans effet.",
+  hue_neutral: "Chroma sous laquelle un pixel compte comme gris, noir ou blanc (mode Teintes), jugée à clarté moyenne pour ne pas dépendre de l'ombre. Plus haut : les couleurs ternes rejoignent les gris ; plus bas : elles sont classées par leur teinte, bruit compris.",
+  hue_neutral_light: "Poids de la clarté entre les pixels sans teinte (mode Teintes) : c'est la seule différence entre noir, gris et blanc. 0 % = tous dans une même couche ; 100 % = noir et blanc aussi éloignés que deux teintes à 60°. Les couleurs franches n'en dépendent pas.",
   layering: "Cumulatif : chaque pochoir ouvre sa couleur et toutes les plus foncées (moins de raccords). Exclusif : chaque pochoir n'ouvre que sa couleur.",
   flat_auto: "Aplats automatiques : un îlot d'une teinte est absorbé par la zone qui l'entoure quand la frontière entre eux est peu contrastée (variation douce de luminosité coupée par un seuil, pas un vrai bord). Plus haut = contraste toléré et taille des îlots absorbés plus grands. 0 = désactivé. Les yeux, traits sombres et bords francs restent.",
   flat_tolerance: "Zones d'aplat peintes (onglet Masques, masque Aplats) : chaque zone peinte séparément prend sa teinte principale partout où l'image en est assez proche. 0 = rien ne change ; 50 = les teintes voisines rejoignent la teinte principale ; 100 = toute la zone d'une seule couleur.",
@@ -4798,7 +4807,8 @@ async function init() {
     $("manual_thresholds").checked = false; $("thresholds").value = "";
     showValues(); updateSummaries(); drawHisto(); recommend(false); schedule(); preprocessPreview();
   };
-  ["color_mode", "skip_support"].forEach(k => $(k).addEventListener("change", () => recommend(false)));
+  ["color_mode", "skip_support", "hue_neutral", "hue_neutral_light"].forEach(k => $(k).addEventListener("change", () => recommend(false)));
+  $("color_mode").addEventListener("change", () => { syncColorMode(); updateSummaries(); });
 
   // Support
   $("support_preset").addEventListener("change", () => {
@@ -5980,7 +5990,8 @@ async function recommend(apply) {
   if (!SID) return;
   const r = await fetch("/api/recommend", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id: SID, color_mode: val("color_mode"), skip_support: val("skip_support"),
-      crop: { crop_x: CROP.x, crop_y: CROP.y, crop_w: CROP.w, crop_h: CROP.h,
+      crop: { hue_neutral: val("hue_neutral"), hue_neutral_light: val("hue_neutral_light"),
+              crop_x: CROP.x, crop_y: CROP.y, crop_w: CROP.w, crop_h: CROP.h,
               pre_invert: val("pre_invert"), pre_auto_levels: val("pre_auto_levels"), pre_clahe: val("pre_clahe"), pre_gamma: val("pre_gamma"),
               pre_contrast: val("pre_contrast"), pre_shadows: val("pre_shadows"), pre_highlights: val("pre_highlights"),
               pre_black: val("pre_black"), pre_white: val("pre_white"), pre_curve: val("pre_curve"),
@@ -6593,6 +6604,14 @@ function syncStruct() {
 function syncDetailMode() {
   const expert = val("detail_mode") === "expert";
   $("detailRow").hidden = expert; $("detailExpert").hidden = !expert;
+}
+// Mode "Teintes": its own settings, and no luminance threshold between the tones
+const hueMode = () => val("color_mode") === "hue";
+function syncColorMode() {
+  const h = hueMode();
+  $("hueWeightRow").hidden = h; $("hueBox").hidden = !h;
+  $("manual_thresholds").disabled = $("thrAuto").disabled = h;
+  drawHisto();
 }
 // Halftone style: the layers are always nested (the server forces the cumulative stacking)
 const cumulOn = () => val("layering") === "cumulative" || val("stencil_style") === "halftone";
@@ -8631,7 +8650,7 @@ function setupCurve() {
 // ---------------- Preprocessing: histogram and thresholds between tones ----------------
 const parseThr = t => String(t || "").split(",").map(Number).filter(v => isFinite(v) && v > 0 && v < 100).sort((a, b) => a - b);
 function currentThr() {
-  if (!LAST || !LAST.auto_thresholds) return [];
+  if (!LAST || !LAST.auto_thresholds || hueMode()) return [];
   const man = parseThr($("thresholds").value);
   return (val("manual_thresholds") && man.length === LAST.auto_thresholds.length) ? man : LAST.auto_thresholds.slice();
 }
@@ -8645,13 +8664,13 @@ function drawHisto() {
     ctx.fillStyle = css.getPropertyValue("--muted") || "#888"; ctx.font = "12px system-ui";
     ctx.fillText(I18N.t("Chargez une image pour voir l'histogramme"), 8, H / 2); return;
   }
-  const h = LAST.histogram, bw = W / 100, thr = currentThr(), man = val("manual_thresholds");
+  const h = LAST.histogram, bw = W / 100, byHue = hueMode(), thr = currentThr(), man = val("manual_thresholds");
   // range j (dark -> light) = palette tone n-1-j (the palette goes light -> dark)
   const pal = LAST.palette || [], edges = [0, ...thr, 100];
   const byTone = new Map((LAST.layers || []).filter(L => L.tone != null).map(L => [L.tone, L]));
   const lum = hex => { const n = parseInt(String(hex).slice(1), 16); return (0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255; };
   ctx.font = "bold 10px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  for (let j = 0; j < edges.length - 1; j++) {
+  for (let j = 0; !byHue && j < edges.length - 1; j++) {   // (hue mode: a tone is not a luminance range)
     const x = edges[j] / 100 * W, w = (edges[j + 1] - edges[j]) / 100 * W, tone = pal.length - 1 - j;
     ctx.fillStyle = pal[tone] || `hsl(0,0%,${(edges[j] + edges[j + 1]) / 2}%)`;
     ctx.fillRect(x, H - strip, w + 1, toneH);
@@ -8671,7 +8690,7 @@ function drawHisto() {
     }
   }
   // separation between the two strips and between ranges
-  ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(0, H - layH - 1, W, 1);
+  if (!byHue) { ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(0, H - layH - 1, W, 1); }
   // luminance histogram (dark on the left, light on the right)
   ctx.fillStyle = "rgba(150,160,175,.85)";
   for (let i = 0; i < 100; i++) {
@@ -8720,6 +8739,7 @@ function setupHisto() {
 // After a computation: manual thresholds must match the number of tones, otherwise restart from the automatic ones
 function syncThresholds() {
   if (!LAST || !LAST.auto_thresholds) return;
+  if (hueMode()) { drawHisto(); return; }   // the manual thresholds are kept for the other modes
   const n = LAST.auto_thresholds.length, man = parseThr($("thresholds").value);
   if (val("manual_thresholds") && man.length !== n) {
     $("thresholds").value = LAST.auto_thresholds.join(",");
