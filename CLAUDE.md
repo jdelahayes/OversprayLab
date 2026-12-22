@@ -96,6 +96,13 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   smoothed logits (a skeleton gave the same lines 5x slower). Uses `outline_follow_mm`
   (advised 8 mm); the zone's channel setting is ignored (hidden in the UI).
 
+## Colour modes
+
+- "hue" and "picks" have no luminance thresholds: `auto_thresholds` is empty, the client hides them (`noThresholds`).
+- "picks" (`color_picks`, one layer per colour, no k-means): the server sets `n_layers` from it; without any
+  point the tones are automatic. `skip_support` does not apply: the bare tone is `Prepared.rest` (captured by
+  no colour, `picks_rest`). `/api/picks_preview` runs the same `pick_refs` / `pick_labels` on a reduced image.
+
 ## Structural bridges (mechanical analysis)
 
 - `overspraylab/mechanics.py` (scipy): plane-stress finite elements at MECH_PPM (2/mm), the frame

@@ -42,7 +42,7 @@ LOCK = threading.Lock()
 PREP_KEYS = ("support_w_mm", "support_h_mm", "px_per_mm", "n_layers", "color_mode", "skip_support",
              "pre_invert", "pre_auto_levels", "pre_clahe", "pre_gamma", "pre_contrast", "pre_shadows", "pre_highlights",
              "pre_black", "pre_white", "pre_curve", "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg", "protect_lines", "hue_weight", "color_vividness",
-             "hue_neutral", "hue_neutral_light",
+             "hue_neutral", "hue_neutral_light", "color_picks", "picks_rest",
              "flat_auto", "flat_tolerance", "flat_tolerances")
 
 
@@ -536,6 +536,50 @@ def api_prepreview():
     return jsonify(image=png_b64(out), size=list(size), histogram=hist, curve_histogram=curve_hist)
 
 
+PICKS_PREVIEW_MAX = 900   # px, longest side of the preview of the picked colours
+
+
+@app.post("/api/picks_preview")
+def api_picks_preview():
+    """Areas captured by the picked colours (without computing the stencils), on the visible part of
+    the source: `overlay` = their paint, hatched where nothing is captured; `src` = that part, in
+    fractions of the source; colour, share of the area (%) and colour of the points of each one."""
+    data = request.get_json(force=True)
+    sess = SESSIONS.get(data.get("id", ""))
+    if not sess:
+        return jsonify(error="Session inconnue, rechargez l'image"), 404
+    p = pl.Params.from_dict(data.get("params", {}))
+    if not pl.by_picks(p):
+        return jsonify(overlay=None, colors=[], rest=0)
+    img = sess["img"]
+    lay, _ = pl.resolve_layout(p, img.shape)
+    x0, y0, x1, y1 = lay.src_rect
+    w_mm, h_mm = lay.vis_mm[2] - lay.vis_mm[0], lay.vis_mm[3] - lay.vis_mm[1]
+    ppm = min(p.px_per_mm, PICKS_PREVIEW_MAX / max(w_mm, h_mm))
+    W, H = max(4, round(w_mm * ppm)), max(4, round(h_mm * ppm))
+    raw = pl.source_image(cv2.resize(img[y0:y1, x0:x1], (W, H), interpolation=cv2.INTER_AREA), p)
+    im = pl.preprocess_image(raw, p, ppm)
+    passes, strength, simplify_mm, _ = p.detail_settings()
+    for _ in range(min(passes, 1)):       # one pass reaches as far as several at full resolution
+        im = cv2.bilateralFilter(im, 7, 15 + strength * 55, 3 + strength * 6)
+    lab = cv2.cvtColor(im, cv2.COLOR_BGR2LAB).astype(np.float32)
+    refs = pl.pick_refs(img, p, lay.src_rect, lab, raw, ppm)
+    labels = pl.majority_filter(pl.pick_labels(lab, refs, p), len(refs) + 1, simplify_mm * ppm)
+    paints = pl.lab_to_bgr(np.array([r[1] for r in refs], np.float32))
+    inside = np.ones((H, W), bool)
+    if p.pre_remove_bg and sess.get("fg") is not None:
+        inside = cv2.resize(sess["fg"][y0:y1, x0:x1].astype(np.uint8) * 255, (W, H), interpolation=cv2.INTER_LINEAR) > 127
+        labels = np.where(inside, labels, len(refs))
+    yy, xx = np.ogrid[:H, :W]
+    hatch = np.where(((xx + yy) % 12 < 3)[..., None], np.uint8(90), np.uint8(205)).repeat(3, axis=2)
+    out = np.where((labels < len(refs))[..., None], np.vstack([paints, paints[:1]])[labels], hatch).astype(np.uint8)
+    share = 100 * np.bincount(labels[inside], minlength=len(refs) + 1) / max(1, int(inside.sum()))
+    h0, w0 = img.shape[:2]
+    return jsonify(overlay=png_b64(out), src=[x0 / w0, y0 / h0, x1 / w0, y1 / h0], rest=round(float(share[-1]), 1),
+                   colors=[dict(color=pl.bgr_hex(c), pct=round(float(s), 1), pts=[pl.bgr_hex(q) for q in pl.lab_to_bgr(r[2])])
+                           for c, s, r in zip(paints, share, refs)])
+
+
 SILHOUETTE_MASK_NAMES = {"subject": "sujet", "outline": "contours (détails clés)", "silhouette": "silhouette"}
 
 
@@ -693,8 +737,11 @@ def compute(sess, data):
            + (lay.src_rect, tuple(round(v, 3) for v in lay.vis_mm))
            + ((sess.get("fg_ver", 0),) if p.pre_remove_bg else ()) + (sess.get("flat_ver", 0),))
     if sess.get("prep_key") != key:
-        sess["prep"] = pl.prepare(sess["img"], p, lay, sess.get("fg") if p.pre_remove_bg else None,
-                                  sess.get("flatmask"), flat_forced(sess))
+        try:
+            sess["prep"] = pl.prepare(sess["img"], p, lay, sess.get("fg") if p.pre_remove_bg else None,
+                                      sess.get("flatmask"), flat_forced(sess))
+        except pl.PickError as e:
+            return jsonify(error=str(e)), 422
         sess["prep_key"] = key
     # where the computed area lies in the source: brings the picked lines (source fractions) to it
     sess["prep"].src_map = (lay.src_rect, (sess["img"].shape[1], sess["img"].shape[0]))
@@ -1736,7 +1783,7 @@ def running_here(port: int) -> bool:
 
 # Functions timed when the preference "Log computation times" is on (see overspraylab.timings)
 timings.instrument(vars(pl), (
-    "prepare", "preprocess_image", "flatten_auto", "majority_filter", "tone_histogram", "resolve_layout",
+    "prepare", "pick_refs", "pick_labels", "preprocess_image", "flatten_auto", "majority_filter", "tone_histogram", "resolve_layout",
     "build", "recolor", "rebridge", "clean_mask", "exclusive_layers", "trim_taken", "fill_gaps", "outline_entries",
     "lines_into_layers", "merge_line_islands", "subject_silhouette", "detect_key_details", "_picked_lines", "gap_lines", "_line_candidates",
     "_compute_candidates", "_image_grad", "_line_response", "thin_features", "_along_contours", "_crest", "_fdog_strength",

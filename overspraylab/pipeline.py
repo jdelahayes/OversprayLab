@@ -30,7 +30,7 @@ from . import timings
 from .cancel import Cancelled, cancellable, check_cancel  # noqa: F401  (used through this module by app.py)
 
 
-COLOR_MODES = ("auto", "color", "gray", "hue")
+COLOR_MODES = ("auto", "color", "gray", "hue", "picks")
 OUTLINE_METHODS = ("canny", "xdog", "fdog", "ridge", "teed")
 OUTLINE_TARGETS = ("stencil", "darkest", "nearest")   # + "L<n>": into the colour layer at position n
 _LAYER_DEST = re.compile(r"^L[1-9]\d?$")
@@ -100,7 +100,8 @@ class Params:
     thresholds: str = ""           # L* thresholds (0..100) separated by commas
     # Simplification
     n_layers: int = 3              # number of stencils
-    # auto | color | gray | hue (tones grouped by hue whatever their lightness, see hue_features)
+    # auto | color | gray | hue (tones grouped by hue whatever their lightness, see hue_features) |
+    # picks (colours pointed on the source image, see parse_color_picks; auto while there is none)
     color_mode: str = "auto"
     detail: float = 50.0           # 0 (very simplified) .. 100 (very detailed)
     # "auto": the four settings below follow `detail` (auto_detail); "expert": each one set by hand
@@ -116,6 +117,10 @@ class Params:
     # white), and how much the lightness still separates these neutrals, % (0 = all in one tone)
     hue_neutral: float = 10.0
     hue_neutral_light: float = 100.0
+    # "picks" mode: colours to cut (JSON, see parse_color_picks), one layer each; what none of them
+    # captures is left to the support (picks_rest), or goes to the nearest one
+    color_picks: str = ""
+    picks_rest: bool = True
     # computed tone colours, %: 0 = mean of the pixels (dull: hues and shadows average out),
     # 100 = mean hue and lightness with the saturation of the vivid pixels (75th percentile)
     color_vividness: float = 0.0
@@ -401,6 +406,10 @@ class Params:
         p.hue_neutral_light = float(np.clip(p.hue_neutral_light, 0, 200))
         if p.color_mode not in COLOR_MODES:
             p.color_mode = "auto"
+        picks = parse_color_picks(p.color_picks)           # canonical form (also the cache key)
+        p.color_picks = json.dumps(picks, separators=(",", ":")) if picks else ""
+        if by_picks(p):
+            p.n_layers = len(picks)
         p.color_vividness = float(np.clip(p.color_vividness, 0, 100))
         p.flat_auto = float(np.clip(p.flat_auto, 0, 100))
         p.flat_tolerance = float(np.clip(p.flat_tolerance, 0, 100))
@@ -954,6 +963,9 @@ class Prepared:
     # and the zones forced into the layer of a tone {tone: mask}
     flat_zones: np.ndarray | None = None
     flat_forced_zones: dict | None = None
+    # picked colours: every tone gets a stencil but `rest`, what no colour captured (None: nothing)
+    picked: bool = False
+    rest: int | None = None
 
 
 def parse_curve(txt: str) -> list[tuple[float, float]]:
@@ -1223,6 +1235,119 @@ def hue_features(lab8: np.ndarray, neutral: float, light: float) -> np.ndarray:
     return np.stack([(L - 50.0) * (1.0 - w) * (light / 100.0), a * k, b * k], axis=-1).astype(np.float32)
 
 
+COLOR_PICKS_MAX = 8     # colours (N_LAYERS_MAX in index.html)
+COLOR_PICK_POINTS = 20  # points of one colour
+PICK_PATCH_MM = 0.4     # radius of the patch measured around a point
+
+
+class PickError(ValueError):
+    """The picked colours capture nothing: no stencil to make (message shown to the user)."""
+
+
+def parse_color_picks(txt) -> list[dict]:
+    """Colours pointed on the image, from JSON: [{"pts": [[u, v, tol, light], ...]}, ...] with u, v in
+    fractions of the source image and the settings of each point: `tol` the largest distance
+    captured (ΔE-like, 1..100), `light` the weight of the lightness in it (0..100 %). A point
+    without them takes the "tol" and "light" of its colour (first format). Invalid entries are
+    dropped."""
+    try:
+        v = json.loads(txt) if isinstance(txt, str) and txt.strip() else txt
+    except ValueError:
+        return []
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    out = []
+    for c in v if isinstance(v, list) else []:
+        if not isinstance(c, dict) or not isinstance(c.get("pts"), list):
+            continue
+        tol0 = c["tol"] if num(c.get("tol")) else 25.0
+        light0 = c["light"] if num(c.get("light")) else 30.0
+        pts = []
+        for q in c["pts"]:
+            if not isinstance(q, (list, tuple)) or len(q) < 2 or not (num(q[0]) and num(q[1])):
+                continue
+            tol = q[2] if len(q) > 2 and num(q[2]) else tol0
+            light = q[3] if len(q) > 3 and num(q[3]) else light0
+            pts.append([round(float(np.clip(q[0], 0, 1)), 5), round(float(np.clip(q[1], 0, 1)), 5),
+                        round(float(np.clip(tol, 1, 100)), 1), round(float(np.clip(light, 0, 100)), 1)])
+        if pts:
+            out.append({"pts": pts[:COLOR_PICK_POINTS]})
+    return out[:COLOR_PICKS_MAX]
+
+
+def by_picks(p: Params) -> bool:
+    return p.color_mode == "picks" and bool(p.color_picks)
+
+
+def pick_refs(img: np.ndarray, p: Params, src_rect: tuple, lab: np.ndarray, raw: np.ndarray,
+              ppm: float) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """(colours looked for, paint, colour of each point) of each picked colour: 8-bit Lab (float32)
+    of its points on the image the cut is computed on (`lab`, smoothed), then on the original
+    (`raw`): their mean (the paint) and one by one. A point
+    outside the area computed (crop) is measured on the whole source, reduced."""
+    H, W = lab.shape[:2]
+    h0, w0 = img.shape[:2]
+    x0, y0, x1, y1 = src_rect
+    whole = []          # (lab, raw) of the whole source, made only when a point needs it
+
+    def patch(a, x, y, r):
+        h, w = a.shape[:2]
+        xi, yi = int(np.clip(x, 0, w - 1)), int(np.clip(y, 0, h - 1))
+        q = a[max(0, yi - r):yi + r + 1, max(0, xi - r):xi + r + 1]
+        return np.median(q.reshape(-1, 3), axis=0).astype(np.float32)
+
+    r = max(1, int(round(PICK_PATCH_MM * ppm)))
+    out = []
+    for c in parse_color_picks(p.color_picks):
+        refs, paints = [], []
+        for u, v, *_ in c["pts"]:
+            x, y = (u * w0 - x0) / (x1 - x0) * W, (v * h0 - y0) / (y1 - y0) * H
+            if 0 <= x < W and 0 <= y < H:
+                a, b, rr = lab, raw, r
+            else:
+                if not whole:
+                    s = min(1.0, 900 / max(h0, w0))
+                    small = source_image(cv2.resize(img, (max(2, round(w0 * s)), max(2, round(h0 * s))),
+                                                    interpolation=cv2.INTER_AREA), p)
+                    pre = cv2.bilateralFilter(preprocess_image(small, p), 7, 40, 5)
+                    whole[:] = [cv2.cvtColor(pre, cv2.COLOR_BGR2LAB).astype(np.float32), small]
+                a, b = whole
+                x, y, rr = u * a.shape[1], v * a.shape[0], 1
+            refs.append(patch(a, x, y, rr))
+            paints.append(patch(b, x, y, rr))
+        paint = cv2.cvtColor(np.clip(paints, 0, 255).astype(np.uint8)[None], cv2.COLOR_BGR2LAB)[0].astype(np.float32)
+        out.append((np.array(refs), paint.mean(axis=0), paint))
+    return out
+
+
+def pick_labels(lab8: np.ndarray, refs: list, p: Params) -> np.ndarray:
+    """Picked colour of each pixel (its index; their number = captured by none, with `picks_rest`):
+    the smallest distance to one of the colour's points, relative to the tolerance of that point.
+
+    Distance: ΔL* weighted by `light`, and a*, b* brought to L* = 50 as in `hue_features` the more
+    the lightness is ignored (a surface in the shade loses chroma along with its lightness)."""
+    picks = parse_color_picks(p.color_picks)
+
+    def coords(lab, light):
+        L = lab[..., 0] * (100.0 / 255.0)
+        k = (66.0 / (np.maximum(L, HUE_DARK_L) + 16.0)) ** (1.0 - light)
+        return L * light, (lab[..., 1] - 128.0) * k, (lab[..., 2] - 128.0) * k
+
+    best = np.full(lab8.shape[:2], 1.0 if p.picks_rest else np.inf, np.float32)
+    labels = np.full(lab8.shape[:2], len(picks) if p.picks_rest else 0, np.int32)
+    seen = {}                 # coordinates of the image by weight of the lightness
+    for i, (c, ref) in enumerate(zip(picks, refs)):
+        for (_, _, tol, light), lab_pt in zip(c["pts"], ref[0]):
+            light /= 100.0
+            if light not in seen:
+                check_cancel()
+                seen[light] = coords(lab8, light)
+            d = sum((a - v) ** 2 for a, v in zip(seen[light], coords(lab_pt, light))) / tol ** 2
+            upd = d < best
+            best[upd] = d[upd]
+            labels[upd] = i
+    return labels
+
+
 def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None = None,
             flat_src: np.ndarray | None = None, flat_forced: dict | None = None) -> Prepared:
     """`fg_src`: subject mask at the size of the source image (removed background), or None.
@@ -1250,7 +1375,7 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
         if not fg.any() or fg.all():
             fg = None
 
-    gray = is_grayscale(src) if p.color_mode == "auto" else p.color_mode == "gray"
+    gray = is_grayscale(src) if p.color_mode in ("auto", "picks") else p.color_mode == "gray"
     passes, strength, simplify_mm, _ = p.detail_settings()
 
     # Edge-preserving smoothing (stronger and repeated when the level of detail is low)
@@ -1267,6 +1392,7 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     prot_job = (_inner_pool().submit(contextvars.copy_context().run, thin_features, L100, p.px_per_mm)
                 if p.protect_lines and PARALLEL != "none" else None)
     by_hue = p.color_mode == "hue"
+    picked = by_picks(p)
     if by_hue:
         feat = hue_features(lab, p.hue_neutral, p.hue_neutral_light)
     elif gray:
@@ -1278,7 +1404,7 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
         feat = lab if f == 1.0 else np.concatenate([lab[..., :1], 128 + (lab[..., 1:] - 128) * f], axis=-1)
     X = feat.reshape(-1, feat.shape[-1])
 
-    # tones learnt on the subject only when the background is removed
+    # tones learnt on the subject only when the background is removed (picked colours: nothing to learn)
     pool = np.flatnonzero(fg.ravel()) if fg is not None else np.arange(len(X))
     rng = np.random.default_rng(0)
     idx = pool[rng.choice(len(pool), size=min(len(pool), 60000), replace=False)]
@@ -1286,7 +1412,9 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     k_eff = int(min(k, len(np.unique(X[idx].round(), axis=0))))
     k_eff = max(1, k_eff)
     crit = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 60, 0.2)
-    _, _, centers = cv2.kmeans(X[idx], k_eff, None, crit, 3, cv2.KMEANS_PP_CENTERS)
+    centers = np.zeros((1, X.shape[1]), np.float32)
+    if not picked:
+        _, _, centers = cv2.kmeans(X[idx], k_eff, None, crit, 3, cv2.KMEANS_PP_CENTERS)
     check_cancel()
 
     # L* luminance (0..100) of the smoothed image: histogram and equivalent automatic thresholds
@@ -1295,10 +1423,14 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     hist = (hist / max(1.0, hist.max())).round(4).tolist()
     cl = np.sort(centers[:, 0] * (100.0 / 255.0))
     # (hue mode: the tones are not luminance ranges, no threshold between them)
-    auto_thr = [] if by_hue else [round(float((a + b) / 2), 1) for a, b in zip(cl[:-1], cl[1:])]
+    auto_thr = [] if by_hue or picked else [round(float((a + b) / 2), 1) for a, b in zip(cl[:-1], cl[1:])]
 
-    thr = parse_thresholds(p.thresholds) if p.manual_thresholds and not by_hue else []
-    if thr and len(thr) == k - 1:
+    thr = parse_thresholds(p.thresholds) if p.manual_thresholds and not (by_hue or picked) else []
+    if picked:
+        refs = pick_refs(img, p, lay.src_rect, lab, raw, ppm)
+        labels = pick_labels(lab, refs, p)
+        n_lab = len(refs) + 1
+    elif thr and len(thr) == k - 1:
         # Manual thresholds: each tone = a luminance range (controlled posterisation)
         labels = np.digitize(L100, thr).astype(np.int32)
         n_lab = k
@@ -1346,11 +1478,17 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     if not used:
         used, inside = [i for i in range(n_lab) if np.any(labels == i)], np.ones((H, W), bool)
     seg_L = np.array([lab_full[..., 0][(labels == i) & inside].mean() for i in used], np.float32)
+    if picked:                        # sorted by their paint, the colour picked
+        if used == [n_lab - 1]:
+            raise PickError("Couleurs choisies : aucune zone captée. Augmentez les tolérances ou déplacez les points.")
+        seg_L = np.array([refs[i][1][0] if i < len(refs) else s for i, s in zip(used, seg_L)], np.float32)
     order = np.argsort(-seg_L)
     remap = np.zeros(n_lab, np.int32)
     for i in range(n_lab):            # labels absent from the subject: attached to the nearest one
         if i not in used:
-            if by_hue:                # the centres hold no lightness: nearest hue
+            if picked:
+                remap[i] = 0
+            elif by_hue:              # the centres hold no lightness: nearest hue
                 remap[i] = int(np.argmin(((centers[used][order] - centers[i]) ** 2).sum(axis=1)))
             else:
                 remap[i] = int(np.argmin(np.abs(seg_L[order] - (centers[i, 0] if i < len(centers) else 128))))
@@ -1395,6 +1533,13 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     # a tone absorbed everywhere by the flat areas keeps the colour of its former zone
     zones = [z if z.any() else (labels0 == i) & inside for i, z in enumerate(zones)]
     means = np.array([lab_raw[z].mean(axis=0) for z in zones], np.float32)
+    rest = None
+    if picked:                        # the paint is the colour picked, not the mean of its shades
+        for new, old_pos in enumerate(order):
+            if used[old_pos] < len(refs):
+                means[new] = refs[used[old_pos]][1]
+            else:
+                rest = new
     if not gray and p.color_vividness > 0:
         means = np.array([vivid_tone(m, lab_raw[z], p.color_vividness / 100) for m, z in zip(means, zones)], np.float32)
     if gray:
@@ -1403,7 +1548,7 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     return Prepared(resized=resized, labels=labels, palette=palette, gray=gray, off_px=(ox, oy),
                     raw=raw, hist=hist, auto_thresholds=auto_thr, thresholds_used=thr or None, fg=fg,
                     flat_zones=flat_zones if flat_zones is not None and flat_zones.any() else None,
-                    flat_forced_zones=flat_forced_zones or None)
+                    flat_forced_zones=flat_forced_zones or None, picked=picked, rest=rest)
 
 
 def recommend_layers(img: np.ndarray, gray: bool, skip_lightest: bool, max_colors: int = 9,
@@ -4662,7 +4807,9 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
 
     n_colors = len(prep.palette)
     sup = None
-    if p.skip_support and n_colors > 1:
+    if getattr(prep, "picked", False):
+        sup = prep.rest
+    elif p.skip_support and n_colors > 1:
         d = np.linalg.norm(_lab(prep.palette) - _lab(support), axis=1)
         sup = int(np.argmin(d))
     color_ids = [i for i in range(n_colors) if i != sup]

@@ -799,6 +799,30 @@ try {
     // Simplification
     "Simplification": "Simplification", "Nombre de pochoirs": "Number of stencils", "Niveau de détail": "Level of detail", "Poids de la teinte (%)": "Hue weight (%)", "Vivacité des couleurs (%)": "Colour vividness (%)", "Mode": "Mode",
     "Automatique": "Automatic", "Couleur": "Colour", "Noir & blanc / niveaux de gris": "Black & white / greyscale",
+    "Couleurs choisies sur l'image": "Colours picked on the image",
+    "Un pochoir par couleur choisie (section Couleurs ci-dessous).": "One stencil per picked colour (Colours section below).",
+    "Placer les points": "Place the points",
+    "Ouvre l'onglet Original pour placer les points sur l'image": "Opens the Original tab to place the points on the image",
+    "Zones captées": "Captured areas",
+    "Onglet Original : colore les zones captées par chaque couleur ; hachures = zones captées par aucune couleur": "Original tab: colours the areas captured by each colour; hatching = areas captured by no colour",
+    "Clic sur l'image : nouvelle couleur. Maj + clic, ou bouton + de la couleur : point de plus, avec ses propres réglages. Glisser un point le déplace, clic droit le supprime.": "Click on the image: new colour. Shift + click, or the + button of the colour: one more point, with its own settings. Drag a point to move it, right-click to delete it.",
+    "Laisser le reste au support": "Leave the rest to the support",
+    "Coché : ce qu'aucune couleur ne capte reste support nu. Décoché : chaque pixel va à la couleur la plus proche, les tolérances ne font que déplacer les frontières.": "Ticked: what no colour captures stays bare support. Unticked: every pixel goes to the nearest colour, the tolerances only move the borders.",
+    "Sélectionner cette couleur : Maj + clic sur l'image lui ajoute un point": "Select this colour: Shift + click on the image adds a point to it",
+    "Ajouter des points à cette couleur": "Add points to this colour",
+    "Ajouter des points à cette couleur : enfoncé, chaque clic sur l'image lui ajoute un point avec ses propres réglages": "Add points to this colour: while pressed, each click on the image adds a point to it, with its own settings",
+    "Points de la couleur": "Points of the colour",
+    "Régler ce point (la couleur prend tout ce que captent ses points)": "Set this point (the colour takes everything its points capture)",
+    "Supprimer le point sélectionné": "Delete the selected point",
+    "Supprimer cette couleur": "Delete this colour",
+    "Tolérance": "Tolerance",
+    "Écart maximal avec la couleur pointée pour qu'un pixel soit capté. Plus haut : zone plus large": "Largest difference from the picked colour for a pixel to be captured. Higher: wider area",
+    "Poids de la clarté (%)": "Lightness weight (%)",
+    "Poids de la clarté dans l'écart. 0 % : la teinte seule compte, ombres et reflets compris (le noir, le gris et le blanc sont alors confondus) ; 100 % : une couleur claire et sa version foncée sont distinctes": "Weight of the lightness in the difference. 0 %: only the hue counts, shadows and highlights included (black, grey and white are then the same); 100 %: a light colour and its dark version are distinct",
+    "Cliquez sur l'image pour choisir une couleur": "Click on the image to pick a colour",
+    "Zones captées par les couleurs choisies": "Areas captured by the picked colours",
+    "Couleurs choisies : aucune zone captée. Augmentez les tolérances ou déplacez les points.": "Picked colours: no area captured. Raise the tolerances or move the points.",
+    "Couleur, noir et blanc, ou automatique (détecté selon l'image). Teintes : regroupe les couleurs par teinte en ignorant leur clarté (un rouge à l'ombre et un rouge éclairé vont dans la même couche) ; les seuils manuels y sont sans effet. Couleurs choisies : vous pointez sur l'image les couleurs à découper, une par pochoir, chacune avec sa tolérance.": "Colour, black and white, or automatic (detected from the image). Hues: groups the colours by hue and ignores their lightness (a red in the shade and a lit red go to the same layer); manual thresholds have no effect there. Picked colours: you point on the image at the colours to cut, one per stencil, each with its tolerance.",
     "Teintes (clarté ignorée)": "Hues (lightness ignored)", "Seuil des gris": "Grey threshold", "Clarté des gris (%)": "Lightness of the greys (%)",
     "teintes bien séparées": "hues well separated",
     "Superposition des couches": "Layer stacking", "Cumulative (du clair au foncé, chevauchement)": "Cumulative (light to dark, overlapping)",
@@ -1419,7 +1443,6 @@ try {
     "Surface ajoutée à la surface mini d'une pièce (matériau) : les pièces et les trous plus petits sont supprimés de chaque couche. 0 = surface mini du matériau seule.":
       "Area added to the minimum area of a piece (material): smaller pieces and holes are removed from each layer. 0 = minimum area of the material only.",
     "Niveau de détail : bas = formes simples et lisses, haut = plus de petits détails (plus de découpe et de ponts).": "Level of detail: low = simple smooth shapes, high = more small details (more cutting and bridges).",
-    "Couleur, noir et blanc, ou automatique (détecté selon l'image). Teintes : regroupe les couleurs par teinte en ignorant leur clarté (un rouge à l'ombre et un rouge éclairé vont dans la même couche) ; les seuils manuels y sont sans effet.": "Colour, black and white, or automatic (detected from the image). Hues: groups the colours by hue and ignores their lightness (a red in the shade and a lit red go to the same layer); manual thresholds have no effect there.",
     "Cumulatif : chaque pochoir ouvre sa couleur et toutes les plus foncées (moins de raccords). Exclusif : chaque pochoir n'ouvre que sa couleur.": "Cumulative: each stencil opens its colour and all darker ones (fewer joins). Exclusive: each stencil opens only its colour.",
     "La teinte de l'image la plus proche de la couleur du support n'a pas de pochoir : le support reste visible à la place.": "The image tone closest to the support colour has no stencil: the support shows through instead.",
     "Retrace d'un trait fin les détails estompés par la simplification et le flou de l'aérographe, dans un pochoir séparé ou dans une couche de couleur.": "Redraws with a thin line the details faded by simplification and airbrush blur, in a separate stencil or in a colour layer.",
@@ -1591,6 +1614,9 @@ try {
     return m && LIMIT_EN[m[1]] ? `${LIMIT_EN[m[1]]} (${decEN(m[2])})` : x;
   }).join(" and ");
   const P = [
+    [/^Couleur (\d+)$/, (m, n) => `Colour ${n}`],
+    [/^(\d+) couleurs au plus$/, (m, n) => `${n} colours at most`],
+    [/^(\d+) points au plus par couleur$/, (m, n) => `${n} points at most per colour`],
     [/^(\d+) projets?$/, (m, n) => plural(n, "project")],
     [/^(\d+) couches? à colorer$/, (m, n) => `${plural(n, "layer")} to colour`],
     [/^Proposition (\d+)$/, (m, n) => `Proposal ${n}`],
@@ -1648,8 +1674,8 @@ try {
     [/^Pochoir (\d+) \(traits\), (.+) : peinture (#[0-9a-f]{6})$/i, (m, n, w, c) => `Stencil ${n} (lines), ${SRC_EN(w)}: paint ${c}`],
     [/^Pochoir (\d+) \(traits\), (.+) : couleur automatique$/, (m, n, w) => `Stencil ${n} (lines), ${SRC_EN(w)}: automatic colour`],
     [/^Détails ([A-Z])$/, (m, g) => `Key details ${g}`],
-    [/^trait seul · (\d+) teintes? · détail (\d+|expert)(?: · teinte (\d+ %|seule))?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, n, d, h, v, f, z) =>
-      `lines only · ${plural(n, "tone")} · detail ${d}${h ? ` · hue ${h === "seule" ? "only" : h}` : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
+    [/^trait seul · (\d+) teintes? · détail (\d+|expert)(?: · (?:teinte |couleurs )(\d+ %|seule|choisies))?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, n, d, h, v, f, z) =>
+      `lines only · ${plural(n, "tone")} · detail ${d}${h ? (h === "choisies" ? " · picked colours" : ` · hue ${h === "seule" ? "only" : h}`) : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
     [/^Points de ([\d.]+) à ([\d.]+) mm : couverture de (\d+) à (\d+) %, (?:aplat au-delà de (\d+) %|(jamais d'aplat))\.( Pas porté à ([\d.]+) mm \(matériau\)\.)?( Presque aucun dégradé : pas conseillé ([\d.]+) mm ou plus\.)?$/,
       (m, a, b, c, d, e, n, p, q, x, y) => `Dots from ${a} to ${b} mm: coverage from ${c} to ${d} %, ${n ? "never flat" : `flat beyond ${e} %`}.${p ? ` Pitch raised to ${q} mm (material).` : ""}${x ? ` Hardly any gradient: pitch of ${y} mm or more advised.` : ""}`],
     [/^Lignes continues de ([\d.]+) à ([\d.]+) mm : couverture de (\d+) à (\d+) %\. Les bandes de matière entre les lignes ne tiennent que par leurs bouts : ponts structurels conseillés\.( Pas porté à ([\d.]+) mm \(matériau\)\.)?( Presque aucun dégradé : pas conseillé ([\d.]+) mm ou plus\.)?$/,
@@ -1658,10 +1684,10 @@ try {
       (m, a, b, c, d) => `Halftone: at a pitch of ${a} mm, the width only varies from ${b} to ${c} mm (minimum opening and strip of the material): hardly any gradient. Advised pitch: ${d} mm or more`],
     [/^Trame : pas porté à ([\d.]+) mm, pour laisser au matériau la place d'un point et d'une bande$/,
       (m, a) => `Halftone: pitch raised to ${a} mm, to leave the material room for a dot and a strip`],
-    [/^trame · (\d+) pochoirs? · détail (\d+|expert)(?: · teinte (\d+ %|seule))?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, n, d, h, v, f, z) =>
-      `halftone · ${plural(n, "stencil")} · detail ${d}${h ? ` · hue ${h === "seule" ? "only" : h}` : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
-    [/^(trait seul · )?(\d+) pochoirs? · détail (\d+|expert)(?: · teinte (\d+ %|seule))?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, l, n, d, h, v, f, z) =>
-      `${l ? "lines only · " : ""}${plural(n, "stencil")} · detail ${d}${h ? ` · hue ${h === "seule" ? "only" : h}` : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
+    [/^trame · (\d+) pochoirs? · détail (\d+|expert)(?: · (?:teinte |couleurs )(\d+ %|seule|choisies))?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, n, d, h, v, f, z) =>
+      `halftone · ${plural(n, "stencil")} · detail ${d}${h ? (h === "choisies" ? " · picked colours" : ` · hue ${h === "seule" ? "only" : h}`) : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
+    [/^(trait seul · )?(\d+) pochoirs? · détail (\d+|expert)(?: · (?:teinte |couleurs )(\d+ %|seule|choisies))?(?: · vivacité (\d+) %)?(?: · aplats (\d+))?( · zones d'aplat)?$/, (m, l, n, d, h, v, f, z) =>
+      `${l ? "lines only · " : ""}${plural(n, "stencil")} · detail ${d}${h ? (h === "choisies" ? " · picked colours" : ` · hue ${h === "seule" ? "only" : h}`) : ""}${v ? ` · vividness ${v} %` : ""}${f ? ` · flat areas ${f}` : ""}${z ? " · flat zones" : ""}`],
     [/^Zones d'aplat : ([\d.]+) % de l'image — chaque zone séparée prend sa teinte principale \(tolérance (\d+)\)\.$/,
       (m, a, t) => `Flat zones: ${a} % of the image — each separate zone takes its main tone (tolerance ${t}).`],
     [/^Zones d'aplat peintes : (.+)\.$/, (m, a) => `Flat zones painted: ${a.split(", ").map(flatPartEn).join(", ")}.`],

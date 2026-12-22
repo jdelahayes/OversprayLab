@@ -179,6 +179,9 @@ measured on the original photo. For a deeper preparation of the source image, se
 - **Hues mode** (colour mode *Hues (lightness ignored)*): one layer per hue, shadows and highlights of a coloured
   surface included. Black, greys and white have no hue: they are told apart by their lightness (adjustable, down to
   none), and a threshold sets which dull colours count as grey.
+- **Picked colours** (colour mode *Colours picked on the image*): point at the colours to cut in the *Original* tab, one
+  stencil per colour (several points allowed for one colour). Each point has its tolerance and its lightness weight, and
+  the areas captured show at once. What no colour captures is left to the support, or goes to the nearest colour.
 - **Flat areas**: poster-like flat layers, automatic or painted zone by zone, optionally forced into a given layer
   (a forced zone can keep its small pieces: minimum piece area without the level-of-detail supplement).
 - **Stacking**: exclusive (each layer paints its own tone) or cumulative (layers overlap, forgiving registration).

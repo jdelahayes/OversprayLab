@@ -264,6 +264,22 @@
      whole line, hollow = no line found. Small and see-through, the same size on screen whatever the zoom (the
      view is scaled by --zoom). Drawn in SVG: HTML boxes are snapped to whole pixels before the zoom (dots went
      oval or lost their centre at some zooms), SVG shapes are not */
+  /* picked colours: list (left panel) and points (Original tab) */
+  .cpkbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  .cpk { border: 1px solid transparent; border-radius: 6px; padding: 4px 6px; margin: 0 0 4px -6px; }
+  .cpk.on { border-color: var(--accent); }
+  .cpkhead { display: flex; align-items: center; gap: 6px; }
+  .cpkhead .cpkname { flex: 1; text-align: left; display: flex; align-items: center; gap: 6px; background: none; border: 0; padding: 2px 0; color: inherit; font: inherit; cursor: pointer; }
+  .cpkpts { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+  .cpkp { display: inline-flex; align-items: center; gap: 4px; }
+  .cpkhead i, .cpkp i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(128,128,128,.6); }
+  .cpkwrap { position: relative; line-height: 0; touch-action: none; user-select: none; cursor: crosshair; overflow: hidden; }
+  .cpkwrap > img { width: 100%; height: 100%; display: block; }
+  .cpkwrap > img.cpkov { position: absolute; opacity: .85; pointer-events: none; }
+  .cpkpt { position: absolute; width: 0; height: 0; cursor: grab; }
+  .cpkpt span { position: absolute; left: 0; top: 0; min-width: 20px; height: 20px; box-sizing: border-box; border-radius: 10px; border: 2px solid #fff; outline: 1px solid #000;
+    transform-origin: 0 0; transform: scale(calc(1 / var(--zoom, 1))) translate(-50%, -50%); font: bold 11px/16px system-ui; text-align: center; }
+  .cpkpt.on span { outline: 3px solid var(--accent); }
   .maskwrap svg.pickov { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
   .pickov { --pz: calc(1px / var(--zoom, 1)); }
   /* coloured ring: green = forced, red = excluded (told apart at this size, where the fill hardly shows) */
@@ -1372,10 +1388,13 @@
         <p class="hint" id="htInfo"></p>
       </div>
       <p class="hint" id="styleHint" hidden>Trait seul : aucune couche pleine, seulement des pochoirs de traits (un par couleur de trait), réglés dans « Détails clés ». « Teintes du coloriage » fixe le nombre de zones de teinte du coloriage, indépendamment du nombre de pochoirs.</p>
+      <div id="nLayersBox">
       <label class="full" for="n_layers" id="nLayersLbl">Nombre de pochoirs</label>
       <div class="nchips" id="nLayerChips" role="group" aria-label="Nombre de pochoirs"></div>
       <input type="hidden" id="n_layers" value="3">
       <div class="reco" id="reco" hidden></div>
+      </div>
+      <p class="hint keep" id="nLayersPicks" hidden>Un pochoir par couleur choisie (section Couleurs ci-dessous).</p>
       <label class="row sel" for="detail_mode">Réglage du détail
         <select id="detail_mode">
           <option value="auto">Automatique</option>
@@ -1402,6 +1421,7 @@
           <option value="color">Couleur</option>
           <option value="gray">Noir & blanc / niveaux de gris</option>
           <option value="hue">Teintes (clarté ignorée)</option>
+          <option value="picks">Couleurs choisies sur l'image</option>
         </select></label>
       <label class="row" id="hueWeightRow">Poids de la teinte (%) <span class="v" id="hue_weight_v"></span>
         <input type="range" id="hue_weight" min="0" max="300" step="10" value="40"></label>
@@ -1410,6 +1430,16 @@
           <input type="range" id="hue_neutral" min="1" max="40" step="1" value="10"></label>
         <label class="row">Clarté des gris (%) <span class="v" id="hue_neutral_light_v"></span>
           <input type="range" id="hue_neutral_light" min="0" max="200" step="10" value="100"></label>
+      </div>
+      <div id="pickBox" hidden>
+        <input type="hidden" id="color_picks" value="">
+        <div class="cpkbar">
+          <button type="button" id="cpkPlace" class="vt-small" title="Ouvre l'onglet Original pour placer les points sur l'image">Placer les points</button>
+          <button type="button" id="cpkShow" class="vt-small vt-opt" aria-pressed="true" title="Onglet Original : colore les zones captées par chaque couleur ; hachures = zones captées par aucune couleur">Zones captées</button>
+        </div>
+        <p class="hint">Clic sur l'image : nouvelle couleur. Maj + clic, ou bouton + de la couleur : point de plus, avec ses propres réglages. Glisser un point le déplace, clic droit le supprime.</p>
+        <div id="cpkList"></div>
+        <div class="check"><input type="checkbox" id="picks_rest" checked><label for="picks_rest">Laisser le reste au support</label></div>
       </div>
       <label class="row">Vivacité des couleurs (%) <span class="v" id="color_vividness_v"></span>
         <input type="range" id="color_vividness" min="0" max="100" step="5" value="0"></label>
@@ -2234,7 +2264,7 @@ const PARAMS = ["support_w_mm", "support_h_mm", "support_color", "inner_margin_m
   "pre_invert", "pre_auto_levels", "pre_clahe", "pre_contrast", "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_curve",
   "manual_thresholds", "thresholds", "pre_saturation", "pre_sharpen", "pre_remove_bg",
   "layer_colors", "layer_effects", "layer_parts", "layer_struct_off", "manual_bridges",
-  "n_layers", "detail", "detail_mode", "smooth_passes", "smooth_strength", "simplify_mm", "detail_area_mm2", "hue_weight", "hue_neutral", "hue_neutral_light", "color_vividness", "flat_auto", "flat_tolerance", "flat_tolerances", "flat_exempt", "color_mode", "layering", "skip_support", "fill_gaps", "under_darker", "protect_lines",
+  "n_layers", "detail", "detail_mode", "smooth_passes", "smooth_strength", "simplify_mm", "detail_area_mm2", "hue_weight", "hue_neutral", "hue_neutral_light", "color_picks", "picks_rest", "color_vividness", "flat_auto", "flat_tolerance", "flat_tolerances", "flat_exempt", "color_mode", "layering", "skip_support", "fill_gaps", "under_darker", "protect_lines",
   "outline", "outline_target", "outline_exclusive", "outline_method", "outline_sensitivity", "outline_width_mm", "outline_min_length_mm", "outline_gap_every_mm", "outline_gap_mm", "outline_gap_jitter", "outline_subject", "outline_subject_mask", "outline_subject_pos", "outline_subject_width_mm", "outline_subject_min_length_mm", "outline_subject_weak", "outline_subject_de", "outline_subject_gap_every_mm", "outline_subject_gap_mm", "outline_subject_gap_jitter", "stencil_style", "halftone_shape", "halftone_pitch_mm", "halftone_angle", "halftone_dmin_mm", "halftone_gap_mm", "halftone_join", "halftone_hue_guard", "halftone_trim", "halftone_trim_pct", "halftone_bridges", "halftone_bridge_w_mm", "halftone_bridge_max_mm", "halftone_bridge_stagger", "halftone_flat_pct", "halftone_flat_under", "halftone_overlap", "halftone_mod", "halftone_cover_margin_mm", "halftone_under_bridges", "line_zones", "line_zones_color", "line_zones_width_mm", "line_zones_min_length_mm", "line_zones_gap_every_mm", "line_zones_gap_mm", "line_zones_gap_jitter", "line_zones_width_max_mm", "line_zones_min_de", "line_zones_min_area_mm2", "line_zones_smooth_mm", "line_zones_pos", "line_zones_mask", "line_zones_frame", "line_sil_color", "outline_auto_color", "outline_color", "outline_zones", "outline_ref", "outline_whole_lines", "outline_line_sens", "outline_close_lines", "outline_channel", "outline_follow_mm", "outline_clahe",
   ...MAT_FIELDS, "bridges", "mech_directions", "mech_refine_mm", "mech_across", "merge_amount", "merge_channel_mm", "merge_channels", "merge_islands", "merge_line_islands",
   "tolerance_mm", "smooth_curves", "spray_mm", "px_per_mm", "px_per_mm_auto"];
@@ -2659,7 +2689,7 @@ function cropInfo() {
   $("cropInfo").textContent = full ? `Image entière (${IMG.w} × ${IMG.h} px)` :
     `Recadré : ${Math.round(CROP.w * IMG.w)} × ${Math.round(CROP.h * IMG.h)} px sur ${IMG.w} × ${IMG.h}`;
 }
-function cropChanged() { cropInfo(); syncWidth(); if (editorFollowsLayout()) render(); recommend(false); schedule(); }
+function cropChanged() { cropInfo(); cpkPreview(); syncWidth(); if (editorFollowsLayout()) render(); recommend(false); schedule(); }
 
 // ---------------- "Support in every view" option ----------------
 // All views then share the same frame in mm (support in the middle, stencil sheet dashed,
@@ -3409,7 +3439,7 @@ function setVals(o) {
   if (!$("support_preset").value) { $("support_preset").value = "custom"; syncPresetFromSize(); }   // ★ support absent here
   syncSheetMode(); syncStockPreset(); syncMat();   // state of the fields, sheet, cutting mat and material sheet
   syncPrimer();
-  methodHint(); syncStyle(); syncDetailMode(); syncColorMode(); syncStruct(); renderFx(true); zonesAfterLoad();
+  methodHint(); syncStyle(); syncDetailMode(); syncColorMode(); cpkPreview(); syncStruct(); renderFx(true); zonesAfterLoad();
   // settings saved before per-mask flat tolerances: "auto" = the loaded flat_tolerance
   if (o && "flat_tolerance" in o && !("flat_tolerances" in o)) $("flat_tolerances").value = JSON.stringify({ auto: +o.flat_tolerance });
   flatTolToField();
@@ -3584,7 +3614,7 @@ function makePresetBar(cfg) {
 
 // ---------------- Automatic memory of the last settings (browser) ----------------
 const LS_KEY = "overspraylab.derniers_reglages";
-const NOT_REMEMBERED = new Set(["image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "manual_bridges", "split_guides"]); // specific to each image
+const NOT_REMEMBERED = new Set(["image_scale", "image_height_factor", "image_pos_x", "image_pos_y", "manual_bridges", "split_guides", "color_picks"]); // specific to each image
 let NO_REMEMBER = false;
 let DEFAULTS = null;   // interface state before the last settings are restored ("Default settings")
 function collectSettings(all) {
@@ -3713,14 +3743,14 @@ const SECTION_SUMMARY = {
     if (val("pre_white") < 100) a.push(`blanc ${val("pre_white")}`);
     if (Math.abs(val("pre_gamma") - 1) > 1e-3) a.push(`gamma ${val("pre_gamma").toFixed(2)}`);
     if (val("pre_curve")) a.push("courbe");
-    if (val("manual_thresholds") && !hueMode()) a.push("seuils manuels");
+    if (val("manual_thresholds") && !noThresholds()) a.push("seuils manuels");
     if (val("pre_saturation") !== 100) a.push(`saturation ${val("pre_saturation")} %`);
     if (val("pre_sharpen") > 0) a.push(`netteté ${val("pre_sharpen")}`);
     if (val("pre_remove_bg")) a.push("fond supprimé");
     return a.length ? a.join(" · ") : "aucun";
   },
   "Simplification": () => (val("stencil_style") === "line" ? `trait seul · ${val("n_layers")} teinte${val("n_layers") > 1 ? "s" : ""}` : `${val("stencil_style") === "halftone" ? "trame · " : ""}${val("n_layers")} pochoir${val("n_layers") > 1 ? "s" : ""}`) + ` · détail ${val("detail_mode") === "expert" ? "expert" : val("detail")}` +
-    (hueMode() ? " · teinte seule" : val("hue_weight") !== 40 ? ` · teinte ${val("hue_weight")} %` : "") +
+    (picksOn() ? " · couleurs choisies" : hueMode() ? " · teinte seule" : val("hue_weight") !== 40 ? ` · teinte ${val("hue_weight")} %` : "") +
     (val("color_vividness") > 0 ? ` · vivacité ${val("color_vividness")} %` : "") +
     (val("flat_auto") > 0 ? ` · aplats ${val("flat_auto")}` : "") + (!flatEmpty() ? " · zones d'aplat" : ""),
   "Détails clés": () => val("stencil_style") === "line"
@@ -3915,7 +3945,8 @@ const TIPS = {
   detail_area_mm2: "Surface ajoutée à la surface mini d'une pièce (matériau) : les pièces et les trous plus petits sont supprimés de chaque couche. 0 = surface mini du matériau seule.",
   hue_weight: "Importance de la teinte face à la clarté pour former les couches (mode couleur). 0 % = clarté seule ; 40 % = réglage d'origine (la clarté domine) ; 100 % = équilibre perceptif ; au-delà, les couleurs différentes sont séparées même à clarté égale. Sans effet en noir et blanc ou avec des seuils manuels.",
   color_vividness: "Couleurs calculées des couches (bouton Auto). Elles sont mesurées sur la photo d'origine, sans le prétraitement. 0 % = moyenne des pixels de chaque ton, souvent terne (les teintes voisines, ombres et reflets se compensent) ; 100 % = même teinte et même clarté, avec la saturation des pixels les plus vifs. Ne change pas la découpe. Sans effet en noir et blanc.",
-  color_mode: "Couleur, noir et blanc, ou automatique (détecté selon l'image). Teintes : regroupe les couleurs par teinte en ignorant leur clarté (un rouge à l'ombre et un rouge éclairé vont dans la même couche) ; les seuils manuels y sont sans effet.",
+  color_mode: "Couleur, noir et blanc, ou automatique (détecté selon l'image). Teintes : regroupe les couleurs par teinte en ignorant leur clarté (un rouge à l'ombre et un rouge éclairé vont dans la même couche) ; les seuils manuels y sont sans effet. Couleurs choisies : vous pointez sur l'image les couleurs à découper, une par pochoir, chacune avec sa tolérance.",
+  picks_rest: "Coché : ce qu'aucune couleur ne capte reste support nu. Décoché : chaque pixel va à la couleur la plus proche, les tolérances ne font que déplacer les frontières.",
   hue_neutral: "Chroma sous laquelle un pixel compte comme gris, noir ou blanc (mode Teintes), jugée à clarté moyenne pour ne pas dépendre de l'ombre. Plus haut : les couleurs ternes rejoignent les gris ; plus bas : elles sont classées par leur teinte, bruit compris.",
   hue_neutral_light: "Poids de la clarté entre les pixels sans teinte (mode Teintes) : c'est la seule différence entre noir, gris et blanc. 0 % = tous dans une même couche ; 100 % = noir et blanc aussi éloignés que deux teintes à 60°. Les couleurs franches n'en dépendent pas.",
   layering: "Cumulatif : chaque pochoir ouvre sa couleur et toutes les plus foncées (moins de raccords). Exclusif : chaque pochoir n'ouvre que sa couleur.",
@@ -4808,7 +4839,11 @@ async function init() {
     showValues(); updateSummaries(); drawHisto(); recommend(false); schedule(); preprocessPreview();
   };
   ["color_mode", "skip_support", "hue_neutral", "hue_neutral_light"].forEach(k => $(k).addEventListener("change", () => recommend(false)));
-  $("color_mode").addEventListener("change", () => { syncColorMode(); updateSummaries(); });
+  $("color_mode").addEventListener("change", () => {
+    syncColorMode(); updateSummaries(); cpkPreview();
+    if (pickMode() && LAST) cpkOpenView(); else if (VIEW === "reference") render();
+  });
+  setupColorPicks();
 
   // Support
   $("support_preset").addEventListener("change", () => {
@@ -5309,6 +5344,7 @@ function setSession(j, name) {
   CROP = { x: 0, y: 0, w: 1, h: 1 };
   $("manual_bridges").value = ""; BR.sel = null; BR.autoSeg = null; BR.draft = null;   // drawn on the former image
   $("split_guides").value = ""; SG.sel = null; SG.draft = null;
+  $("color_picks").value = ""; CPK.sel = 0; CPK.pt = []; CPK.add = null; CPK.view = null; syncColorMode();
   // paints chosen per layer / tone: they matched the tones of the former image (a project
   // opened puts its own back afterwards)
   $("layer_colors").value = ""; $("layer_locks").value = ""; showPaletteChoice(""); PAL_LAST = "";
@@ -5987,7 +6023,7 @@ function setupProjects() {
 
 let RECO = null;
 async function recommend(apply) {
-  if (!SID) return;
+  if (!SID || picksOn()) return;            // picked colours: one stencil each
   const r = await fetch("/api/recommend", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id: SID, color_mode: val("color_mode"), skip_support: val("skip_support"),
       crop: { hue_neutral: val("hue_neutral"), hue_neutral_light: val("hue_neutral_light"),
@@ -6607,11 +6643,224 @@ function syncDetailMode() {
 }
 // Mode "Teintes": its own settings, and no luminance threshold between the tones
 const hueMode = () => val("color_mode") === "hue";
+const pickMode = () => val("color_mode") === "picks";
+const picksOn = () => pickMode() && colorPicks().length > 0;   // without any point: automatic tones
+const noThresholds = () => hueMode() || picksOn();
 function syncColorMode() {
-  const h = hueMode();
-  $("hueWeightRow").hidden = h; $("hueBox").hidden = !h;
-  $("manual_thresholds").disabled = $("thrAuto").disabled = h;
+  const h = hueMode(), pk = pickMode(), on = picksOn();
+  $("hueWeightRow").hidden = h || pk; $("hueBox").hidden = !h; $("pickBox").hidden = !pk;
+  $("nLayersBox").hidden = on; $("nLayersPicks").hidden = !on;
+  $("skip_support").disabled = on;                       // what is left bare is the choice above
+  $("manual_thresholds").disabled = $("thrAuto").disabled = noThresholds();
+  if (on) $("n_layers").value = colorPicks().length;
+  renderCpkList();
   drawHisto();
+}
+// ---- Picked colours (mode "picks"): points placed on the source image, one stencil per colour
+// (pipeline.parse_color_picks). State in the hidden field `color_picks`, JSON: [{pts: [[u, v, tol,
+// light]]}], u, v in fractions of the source; `view` = answer of the last preview (areas captured);
+// `pt` = point selected in each colour; `add` = colour whose "+" button is pressed.
+const CPK = { sel: 0, pt: [], add: null, view: null, show: true, req: 0, timer: null, drag: null };
+const CPK_TOL = 25, CPK_LIGHT = 30, CPK_PTS = 20;      // defaults and limit of the server
+function colorPicks() {
+  let v;
+  try { v = JSON.parse($("color_picks").value || "[]"); } catch (e) { return []; }
+  // first format: settings kept by the colour, not by its points
+  return Array.isArray(v) ? v.map(c => ({ pts: c.pts.map(([x, y, t, l]) => [x, y, t ?? c.tol ?? CPK_TOL, l ?? c.light ?? CPK_LIGHT]) })) : [];
+}
+const cpkPt = i => clamp(CPK.pt[i] || 0, 0, colorPicks()[i].pts.length - 1);
+const cpkEditing = () => !!LAST && SEL === null && VIEW === "reference" && pickMode();
+function cpkOpenView() { VIEW = "reference"; SEL = null; render(); cpkPreview(); }
+// `live`: still dragging (preview only); otherwise the stencils are computed
+function setColorPicks(list, live) {
+  const count = colorPicks().length;
+  $("color_picks").value = list.length ? JSON.stringify(list) : "";
+  CPK.sel = clamp(CPK.sel, 0, Math.max(0, list.length - 1));
+  if (list.length !== count) { CPK.view = null; CPK.add = null; }           // its colours no longer match the list
+  cpkPreview();
+  if (live) { cpkPoints(); return; }
+  syncColorMode(); showValues(); updateSummaries(); cpkPoints(); schedule();
+  if (count && !list.length) recommend(false);           // back to the automatic tones
+}
+const cpkInfo = i => (CPK.view && CPK.view.colors[i]) || null;
+const cpkLetter = n => String.fromCharCode(97 + n);      // points of a colour: a, b, c...
+function renderCpkList() {
+  const picks = pickMode() ? colorPicks() : [];
+  $("cpkList").innerHTML = picks.map((c, i) => {
+    const n = cpkPt(i), [, , tol, light] = c.pts[n];
+    return `
+    <div class="cpk${i === CPK.sel ? " on" : ""}" data-i="${i}">
+      <div class="cpkhead"><button type="button" class="cpkname" aria-pressed="${i === CPK.sel}" title="Sélectionner cette couleur : Maj + clic sur l'image lui ajoute un point"><i></i><span>Couleur ${i + 1}</span></button>
+        <span class="v cpkpct"></span><button type="button" class="vt-small vt-opt cpkadd" aria-pressed="${CPK.add === i}" title="Ajouter des points à cette couleur : enfoncé, chaque clic sur l'image lui ajoute un point avec ses propres réglages" aria-label="Ajouter des points à cette couleur">+</button><button type="button" class="vt-small cpkdel" title="Supprimer cette couleur" aria-label="Supprimer cette couleur">×</button></div>
+      ${c.pts.length > 1 ? `<div class="cpkpts" role="group" aria-label="Points de la couleur">${c.pts.map((_, k) =>
+        `<button type="button" class="vt-small vt-opt cpkp" data-n="${k}" aria-pressed="${k === n}" title="Régler ce point (la couleur prend tout ce que captent ses points)"><i></i><span data-noi18n>${cpkLetter(k)}</span></button>`).join("")}
+        <button type="button" class="vt-small cpkpdel" title="Supprimer le point sélectionné" aria-label="Supprimer le point sélectionné">×</button></div>` : ""}
+      <label class="row" title="Écart maximal avec la couleur pointée pour qu'un pixel soit capté. Plus haut : zone plus large">Tolérance <span class="v">${tol}</span>
+        <input type="range" data-k="2" min="1" max="100" step="1" value="${tol}"></label>
+      <label class="row" title="Poids de la clarté dans l'écart. 0 % : la teinte seule compte, ombres et reflets compris (le noir, le gris et le blanc sont alors confondus) ; 100 % : une couleur claire et sa version foncée sont distinctes">Poids de la clarté (%) <span class="v">${light}</span>
+        <input type="range" data-k="3" min="0" max="100" step="5" value="${light}"></label>
+    </div>`; }).join("");
+  cpkFill();
+}
+function cpkFill() {       // colours and shares given by the preview
+  document.querySelectorAll("#cpkList .cpk").forEach(el => {
+    const j = cpkInfo(+el.dataset.i);
+    el.querySelector(".cpkname i").style.background = j ? j.color : "transparent";
+    el.querySelectorAll(".cpkp").forEach(b => b.querySelector("i").style.background = (j && j.pts[+b.dataset.n]) || "transparent");
+    el.querySelector(".cpkpct").textContent = j ? `${j.pct} %` : "";
+  });
+}
+// selects a colour, and one of its points when `n` is given (the one its sliders set)
+function cpkSelect(i, n) {
+  CPK.sel = i;
+  if (n != null) CPK.pt[i] = n;
+  if (CPK.add != null) CPK.add = CPK.add === i ? i : null;
+  renderCpkList(); cpkPoints();
+}
+function cpkPreview() {
+  clearTimeout(CPK.timer);
+  const req = ++CPK.req;
+  if (!SID || !picksOn()) { CPK.view = null; cpkFill(); cpkOverlay(); return; }
+  CPK.timer = setTimeout(async () => {
+    try {
+      const r = await fetch("/api/picks_preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: SID, params: params() }) });
+      const j = await r.json();
+      if (!r.ok || req !== CPK.req) return;
+      CPK.view = j; cpkFill(); cpkOverlay(); cpkPoints();
+    } catch (e) { /* optional preview */ }
+  }, 60);
+}
+// source fractions <-> fractions of the support shown (LAST.mask_map: the image area computed)
+function cpkMap() {
+  const { img: [a0, b0, a1, b1], src: [u0, v0, u1, v1] } = LAST.mask_map;
+  return { at: (u, v) => [a0 + (u - u0) / (u1 - u0) * (a1 - a0), b0 + (v - v0) / (v1 - v0) * (b1 - b0)],
+           from: (x, y) => [u0 + (x - a0) / (a1 - a0) * (u1 - u0), v0 + (y - b0) / (b1 - b0) * (v1 - v0)],
+           inside: (u, v) => u >= u0 && u <= u1 && v >= v0 && v <= v1 };
+}
+function cpkMount(st) {    // the image of the Original tab, with the areas and the points over it
+  const im = st.firstElementChild, w = document.createElement("div");
+  w.className = "cpkwrap"; w.dataset.mm = im.dataset.mm; im.removeAttribute("data-mm");
+  im.replaceWith(w); w.append(im);
+  im.draggable = false;
+  const uv = e => { const r = w.getBoundingClientRect(); return cpkMap().from((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); };
+  const point = e => { const p = e.target.closest(".cpkpt"); return p ? [+p.dataset.i, +p.dataset.n] : null; };
+  w.onpointerdown = e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const hit = point(e), list = colorPicks();
+    if (hit) {
+      cpkSelect(...hit); CPK.drag = { i: hit[0], n: hit[1], x: e.clientX, y: e.clientY, moved: false };
+      w.setPointerCapture(e.pointerId); DRAGGING = true;
+      return;
+    }
+    const q = uv(e).map(v => +v.toFixed(5));
+    if (!cpkMap().inside(...q)) return status("Cliquez sur l'image pour choisir une couleur");
+    if (CPK.add != null) CPK.sel = CPK.add;
+    const cur = e.shiftKey || CPK.add != null ? list[CPK.sel] : null;
+    if (cur) {
+      if (cur.pts.length >= CPK_PTS) return status(`${CPK_PTS} points au plus par couleur`, true);
+      cur.pts.push([...q, ...cur.pts[cpkPt(CPK.sel)].slice(2)]);      // starts with the settings of the selected point
+      CPK.pt[CPK.sel] = cur.pts.length - 1;
+    } else {
+      if (list.length >= N_LAYERS_MAX) return status(`${N_LAYERS_MAX} couleurs au plus`, true);
+      list.push({ pts: [[...q, CPK_TOL, CPK_LIGHT]] }); CPK.sel = list.length - 1; CPK.pt[CPK.sel] = 0;
+    }
+    setColorPicks(list);
+  };
+  w.onpointermove = e => {
+    const d = CPK.drag;
+    if (!d || !d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 3) return;
+    const q = uv(e), list = colorPicks();
+    if (!cpkMap().inside(...q) || !list[d.i] || !list[d.i].pts[d.n]) return;
+    d.moved = true;
+    list[d.i].pts[d.n].splice(0, 2, ...q.map(v => +v.toFixed(5)));
+    setColorPicks(list, true);
+  };
+  w.onpointerup = w.onpointercancel = () => {
+    const d = CPK.drag; CPK.drag = null; DRAGGING = false;
+    if (d && d.moved) setColorPicks(colorPicks());
+  };
+  w.oncontextmenu = e => {
+    e.preventDefault();
+    const hit = point(e), list = colorPicks();
+    if (!hit || CPK.drag) return;
+    cpkRemove(...hit);
+  };
+  cpkOverlay(); cpkPoints();
+}
+function cpkRemove(i, n) {          // a point, or the whole colour (n omitted, or its last point)
+  const list = colorPicks();
+  if (n == null || list[i].pts.length < 2) { list.splice(i, 1); CPK.pt.splice(i, 1); if (CPK.sel > i) CPK.sel--; }
+  else { list[i].pts.splice(n, 1); if (cpkPt(i) >= n && CPK.pt[i]) CPK.pt[i]--; }
+  setColorPicks(list);
+}
+function cpkOverlay() {
+  const w = document.querySelector("#stage .cpkwrap");
+  if (!w) return;
+  w.querySelector(".cpkov")?.remove();
+  const j = CPK.view;
+  if (!CPK.show || !j || !j.overlay) return;
+  const M = cpkMap(), [x0, y0] = M.at(j.src[0], j.src[1]), [x1, y1] = M.at(j.src[2], j.src[3]);
+  const im = new Image(); im.className = "cpkov"; im.alt = "Zones captées par les couleurs choisies"; im.src = j.overlay;
+  Object.assign(im.style, { left: x0 * 100 + "%", top: y0 * 100 + "%", width: (x1 - x0) * 100 + "%", height: (y1 - y0) * 100 + "%" });
+  w.firstElementChild.after(im);
+}
+function cpkPoints() {
+  const w = document.querySelector("#stage .cpkwrap");
+  if (!w) return;
+  w.querySelectorAll(".cpkpt").forEach(e => e.remove());
+  const M = cpkMap();
+  colorPicks().forEach((c, i) => c.pts.forEach(([u, v], n) => {
+    const info = cpkInfo(i);
+    if (!M.inside(u, v)) return;                          // cropped out: still used, not shown
+    const [x, y] = M.at(u, v), el = document.createElement("div"), col = (info && info.pts[n]) || "#888888";
+    el.className = "cpkpt" + (i === CPK.sel && n === cpkPt(i) ? " on" : ""); el.dataset.i = i; el.dataset.n = n;
+    Object.assign(el.style, { left: x * 100 + "%", top: y * 100 + "%" });
+    el.innerHTML = `<span data-noi18n style="background:${col};color:${lum(col) > 140 ? "#000" : "#fff"}">${i + 1}${c.pts.length > 1 ? cpkLetter(n) : ""}</span>`;
+    w.append(el);
+  }));
+}
+function setupColorPicks() {
+  $("cpkPlace").onclick = () => { if (LAST) cpkOpenView(); else status("Chargez d'abord une image"); };
+  $("cpkShow").onclick = () => { CPK.show = !CPK.show; $("cpkShow").setAttribute("aria-pressed", String(CPK.show)); cpkOverlay(); };
+  const L = $("cpkList"), at = e => +e.target.closest(".cpk").dataset.i;
+  L.addEventListener("click", e => {
+    const i = e.target.closest(".cpk") ? at(e) : -1, b = e.target.closest("button");
+    if (i < 0 || !b) return;
+    if (b.matches(".cpkdel")) cpkRemove(i);
+    else if (b.matches(".cpkpdel")) cpkRemove(i, cpkPt(i));
+    else if (b.matches(".cpkp")) cpkSelect(i, +b.dataset.n);
+    else if (b.matches(".cpkname")) cpkSelect(i);
+    else if (b.matches(".cpkadd")) {
+      CPK.add = CPK.add === i ? null : i;
+      cpkSelect(i);
+      if (CPK.add != null && LAST && !cpkEditing()) cpkOpenView();
+    }
+  });
+  const slide = (e, live) => {
+    const k = e.target.dataset.k, list = colorPicks(), i = at(e);
+    if (!k || !list[i]) return;
+    list[i].pts[cpkPt(i)][+k] = +e.target.value;
+    e.target.closest("label").querySelector(".v").textContent = e.target.value;
+    if (CPK.sel !== i) {                                  // selected without rebuilding the list
+      CPK.sel = i; CPK.add = null; cpkPoints();
+      L.querySelectorAll(".cpk").forEach(el => {
+        const on = +el.dataset.i === i;
+        el.classList.toggle("on", on); el.querySelector(".cpkname").setAttribute("aria-pressed", String(on));
+        el.querySelector(".cpkadd").setAttribute("aria-pressed", "false");
+      });
+    }
+    $("color_picks").value = JSON.stringify(list);       // the list is not rebuilt: the slider keeps the focus
+    cpkPreview();
+    if (!live) { updateSummaries(); schedule(); }
+  };
+  L.addEventListener("input", e => slide(e, true));
+  L.addEventListener("change", e => slide(e, false));
+  $("picks_rest").addEventListener("change", cpkPreview);
+  // what else changes the areas captured
+  ["detail", "detail_mode", "smooth_passes", "smooth_strength", "simplify_mm", "pre_invert", "pre_auto_levels", "pre_clahe", "pre_contrast",
+    "pre_shadows", "pre_highlights", "pre_black", "pre_white", "pre_gamma", "pre_saturation", "pre_sharpen", "pre_remove_bg"]
+    .forEach(k => $(k).addEventListener("change", cpkPreview));
 }
 // Halftone style: the layers are always nested (the server forces the cumulative stacking)
 const cumulOn = () => val("layering") === "cumulative" || val("stencil_style") === "halftone";
@@ -7355,7 +7604,7 @@ function preprocessPreview() {
       SHOW_PRE = true;
       // the view stays where it is: the preview is shown when the Original tab is open
       if (VIEW === "reference" && SEL === null) {
-        if (!busy) render(); else { const st = $("stage"); st.innerHTML = `<img src="${j.image}" alt="Image prétraitée sur le support" data-mm="${LAST.support_mm.join(",")}">`; fitStage(); }
+        if (!busy) render(); else { const st = $("stage"); st.innerHTML = `<img src="${j.image}" alt="Image prétraitée sur le support" data-mm="${LAST.support_mm.join(",")}">`; if (cpkEditing()) cpkMount(st); fitStage(); }
       } else if (VIEW === "compare" && SEL === null && !busy && (CMP.left === "pre" || CMP.right === "pre")) render();
       drawHisto();
     } catch (e) { /* optional preview */ }
@@ -7614,7 +7863,7 @@ function applyZoom() {
   el.style.transformOrigin = "50% 50%";
   el.style.transform = ZOOM.z > 1 ? `translate(${ZOOM.tx}px, ${ZOOM.ty}px) scale(${ZOOM.z})` : ZOOM.z < 1 ? `scale(${ZOOM.z})` : "";
   st.classList.toggle("zoomed", ZOOM.z > 1);
-  st.classList.toggle("dragpan", ZOOM.z > 1 && !editorView());
+  st.classList.toggle("dragpan", ZOOM.z > 1 && !editorView() && !cpkEditing());
   st.style.setProperty("--zoom", ZOOM.z);
   $("zoomLevel").textContent = `${Math.round(ZOOM.z * 100)} %`;
   $("zoomOut").disabled = ZOOM.z <= ZOOM.MIN;
@@ -7657,7 +7906,7 @@ function setupZoom() {
     if (ZOOM.z <= 1 || !zoomTarget()) return;
     if (e.button === 0 && !space && e.target.closest(".splitgrip")) return;   // the comparison line is dragged
     // manual bridge tool: the left button draws (middle button or Space + drag still move the view)
-    const ok = e.button === 1 || (e.button === 0 && (space || (!editorView() && !bridgeTool() && !seamTool())));
+    const ok = e.button === 1 || (e.button === 0 && (space || (!editorView() && !cpkEditing() && !bridgeTool() && !seamTool())));
     if (!ok) return;
     pan = { x: e.clientX - ZOOM.tx, y: e.clientY - ZOOM.ty, id: e.pointerId };
     st.setPointerCapture(e.pointerId); st.classList.add("panning");
@@ -7674,7 +7923,7 @@ function setupZoom() {
   st.addEventListener("mousedown", e => { if (e.button === 1 && zoomTarget()) e.preventDefault(); });
   // double-click = fit, except in Masks (a quick double stroke of the brush must not unzoom)
   st.addEventListener("dblclick", e => {
-    if (zoomTarget() && !(SEL === null && VIEW === "mask")) { e.preventDefault(); ZOOM.z = 1; applyZoom(); }
+    if (zoomTarget() && !(SEL === null && VIEW === "mask") && !cpkEditing()) { e.preventDefault(); ZOOM.z = 1; applyZoom(); }
   });
   $("zoomIn").onclick = () => zoomTo(ZOOM.z * 1.5);
   $("zoomOut").onclick = () => zoomTo(ZOOM.z / 1.5);
@@ -7823,6 +8072,7 @@ function render() {
   } else if (VIEW === "reference") {
     const pre = SHOW_PRE && LAST.reference_pre;
     st.innerHTML = `<img src="${pre || LAST.reference}" alt="${pre ? "Image prétraitée" : "Image d'origine"} sur le support" data-mm="${LAST.support_mm.join(",")}" draggable="false">`;
+    if (cpkEditing()) cpkMount(st);
     fitStage(); applyZoom();
   } else {
     renderPreview(st);   // "preview" and "compare": layers composed in the browser
@@ -7830,7 +8080,7 @@ function render() {
   renderToolbar(); renderBridgeTools(); renderSeamTools();
 
   const warns = [...(LAST.warnings || [])];   // the resolution warning is added by updateWarnings
-  if (LAST.support_tone && lum(LAST.base) < 90 && LAST.layers.length)
+  if (LAST.support_tone && !picksOn() && lum(LAST.base) < 90 && LAST.layers.length)
     warns.push("Support foncé : les zones sombres laissées au support deviennent des îlots dans les couches claires, et leurs ponts resteront visibles. Pour des aplats foncés sans pont, décochez « La teinte la plus proche du support reste nue ».");
   const fill = val("stencil_style") !== "line";
   if (fill && val("outline") && val("outline_target") !== "stencil" && !LAST.lines_added)
@@ -7863,6 +8113,7 @@ function render() {
 
   renderCalage();
   syncThresholds();
+  if (picksOn() && !CPK.view) cpkPreview();       // settings restored before the session (reload, project)
 
   $("layers").style.setProperty("--ar", LAST.sheet_mm[0] / LAST.sheet_mm[1]);   // reduced thumbnails
   $("layers").innerHTML = LAST.layers.map((L, i) => `
@@ -8650,7 +8901,7 @@ function setupCurve() {
 // ---------------- Preprocessing: histogram and thresholds between tones ----------------
 const parseThr = t => String(t || "").split(",").map(Number).filter(v => isFinite(v) && v > 0 && v < 100).sort((a, b) => a - b);
 function currentThr() {
-  if (!LAST || !LAST.auto_thresholds || hueMode()) return [];
+  if (!LAST || !LAST.auto_thresholds || noThresholds()) return [];
   const man = parseThr($("thresholds").value);
   return (val("manual_thresholds") && man.length === LAST.auto_thresholds.length) ? man : LAST.auto_thresholds.slice();
 }
@@ -8664,7 +8915,7 @@ function drawHisto() {
     ctx.fillStyle = css.getPropertyValue("--muted") || "#888"; ctx.font = "12px system-ui";
     ctx.fillText(I18N.t("Chargez une image pour voir l'histogramme"), 8, H / 2); return;
   }
-  const h = LAST.histogram, bw = W / 100, byHue = hueMode(), thr = currentThr(), man = val("manual_thresholds");
+  const h = LAST.histogram, bw = W / 100, byHue = noThresholds(), thr = currentThr(), man = val("manual_thresholds");
   // range j (dark -> light) = palette tone n-1-j (the palette goes light -> dark)
   const pal = LAST.palette || [], edges = [0, ...thr, 100];
   const byTone = new Map((LAST.layers || []).filter(L => L.tone != null).map(L => [L.tone, L]));
@@ -8739,7 +8990,7 @@ function setupHisto() {
 // After a computation: manual thresholds must match the number of tones, otherwise restart from the automatic ones
 function syncThresholds() {
   if (!LAST || !LAST.auto_thresholds) return;
-  if (hueMode()) { drawHisto(); return; }   // the manual thresholds are kept for the other modes
+  if (noThresholds()) { drawHisto(); return; }   // the manual thresholds are kept for the other modes
   const n = LAST.auto_thresholds.length, man = parseThr($("thresholds").value);
   if (val("manual_thresholds") && man.length !== n) {
     $("thresholds").value = LAST.auto_thresholds.join(",");
