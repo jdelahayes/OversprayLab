@@ -879,6 +879,12 @@ def disk(r: float) -> np.ndarray:
     return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
 
 
+def mask255(b: np.ndarray) -> np.ndarray:
+    """0 / 255 mask of a boolean array (3x faster than np.where(b, 255, 0).astype(np.uint8), which
+    goes through 64-bit integers)."""
+    return np.where(b, np.uint8(255), np.uint8(0))
+
+
 def remove_small(mask: np.ndarray, min_px: int, keep_border: bool = False,
                  exempt: np.ndarray | None = None, exempt_px: int = 0) -> np.ndarray:
     """Removes (white) components with an area < min_px. `exempt` (bool): the components that
@@ -898,7 +904,7 @@ def remove_small(mask: np.ndarray, min_px: int, keep_border: bool = False,
         touches = (x == 0) | (y == 0) | (x + bw >= w) | (y + bh >= h)
         keep |= touches
         keep[0] = False
-    return np.where(keep[lab], 255, 0).astype(np.uint8)
+    return mask255(keep)[lab]
 
 
 def lab_to_bgr(lab_colors: np.ndarray) -> np.ndarray:
@@ -967,6 +973,7 @@ class Prepared:
     # picked colours: every tone gets a stencil but `rest`, what no colour captured (None: nothing)
     picked: bool = False
     rest: int | None = None
+    digest: str = ""         # content of `resized` (see image_digest)
 
 
 def parse_curve(txt: str) -> list[tuple[float, float]]:
@@ -1162,7 +1169,7 @@ def grabcut_subject(img: np.ndarray, painted: np.ndarray, max_side: int = 700) -
         big = stats[1:, cv2.CC_STAT_AREA].max()
         keep = np.zeros(n, bool)
         keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= 0.01 * big
-        fg8 = np.where(keep[lab], 255, 0).astype(np.uint8)
+        fg8 = mask255(keep)[lab]
     full = cv2.resize(fg8, (w, h), interpolation=cv2.INTER_LINEAR)
     return full > 127
 
@@ -1346,32 +1353,37 @@ def pick_labels(lab8: np.ndarray, refs: list, p: Params, areas: dict | None = No
         k = (66.0 / (np.maximum(L, HUE_DARK_L) + 16.0)) ** (1.0 - light)
         return L * light, (lab[..., 1] - 128.0) * k, (lab[..., 2] - 128.0) * k
 
-    best = np.full(lab8.shape[:2], 1.0 if p.picks_rest else np.inf, np.float32)
     labels = np.full(lab8.shape[:2], len(picks), np.int32)
-    seen = {}                 # coordinates of the image by weight of the lightness
-    for i, (c, ref) in enumerate(zip(picks, refs)):
-        for (_, _, tol, light, *mask), lab_pt in zip(c["pts"], ref[0]):
-            light /= 100.0
-            if light not in seen:
-                check_cancel()
-                seen[light] = coords(lab8, light)
-            d = sum((a - v) ** 2 for a, v in zip(seen[light], coords(lab_pt, light))) / tol ** 2
-            upd = d < best
-            if mask and mask[0] in (areas or {}):
-                upd &= areas[mask[0]]
-            best[upd] = d[upd]
-            labels[upd] = i
+
+    def band(rows):
+        lab_b, lbl = lab8[rows], labels[rows]
+        best = np.full(lbl.shape, 1.0 if p.picks_rest else np.inf, np.float32)
+        seen = {}             # coordinates of the image by weight of the lightness
+        for i, (c, ref) in enumerate(zip(picks, refs)):
+            for (_, _, tol, light, *mask), lab_pt in zip(c["pts"], ref[0]):
+                light /= 100.0
+                if light not in seen:
+                    check_cancel()
+                    seen[light] = coords(lab_b, light)
+                d = sum((a - v) ** 2 for a, v in zip(seen[light], coords(lab_pt, light))) / tol ** 2
+                upd = d < best
+                if mask and mask[0] in (areas or {}):
+                    upd &= areas[mask[0]][rows]
+                np.copyto(best, d, where=upd, casting="same_kind")
+                lbl[upd] = i
+    run_bands(band, len(labels))
     return labels
 
 
 def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None = None,
             flat_src: np.ndarray | None = None, flat_forced: dict | None = None,
-            pick_masks: dict | None = None, flat_excl: np.ndarray | None = None) -> Prepared:
+            pick_masks: dict | None = None, flat_excl: np.ndarray | None = None, on_image=None) -> Prepared:
     """`fg_src`: subject mask at the size of the source image (removed background), or None.
     `flat_src`: painted flat zones at the size of the source image (tone chosen automatically), or
     None. `flat_forced`: {tone index (0 = lightest): painted flat zones of that tone's layer}.
     `pick_masks`: masks of the points of the picked colours {id: mask, size of the source}.
-    `flat_excl`: area kept out of the automatic flat areas (size of the source)."""
+    `flat_excl`: area kept out of the automatic flat areas (size of the source).
+    `on_image(resized, raw, fg)`: called as soon as these are ready, before the tones (prefetch_early)."""
     ppm = p.px_per_mm
     sx0, sy0, sx1, sy1 = lay.src_rect
     src = img[sy0:sy1, sx0:sx1]
@@ -1393,6 +1405,8 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
                         interpolation=cv2.INTER_LINEAR) > 127
         if not fg.any() or fg.all():
             fg = None
+    if on_image is not None:
+        on_image(resized, raw, fg)
 
     gray = is_grayscale(src) if p.color_mode in ("auto", "picks") else p.color_mode == "gray"
     passes, strength, simplify_mm, _ = p.detail_settings()
@@ -1408,7 +1422,7 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     lab = cv2.cvtColor(sm, cv2.COLOR_BGR2LAB).astype(np.float32)
     L100 = lab[..., 0] * (100.0 / 255.0)
     # thin strokes protected from the majority filter: searched while the tones are computed
-    prot_job = (_inner_pool().submit(contextvars.copy_context().run, thin_features, L100, p.px_per_mm)
+    prot_job = (_thread_pool().submit(contextvars.copy_context().run, thin_features, L100, p.px_per_mm)
                 if p.protect_lines and PARALLEL != "none" else None)
     by_hue = p.color_mode == "hue"
     picked = by_picks(p)
@@ -1483,7 +1497,8 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     check_cancel()
     if p.protect_lines:
         # thin strokes (dark or light) keep their own tone instead of being swallowed by the area around
-        prot = prot_job.result() if prot_job is not None else thin_features(L100, p.px_per_mm)
+        # (still waiting behind other jobs, e.g. the lines searched in advance: made here)
+        prot = (thin_features(L100, p.px_per_mm) if prot_job is None or prot_job.cancel() else prot_job.result())
         if fg is not None:
             prot &= fg
         labels = np.where(prot, before, labels)
@@ -1493,10 +1508,15 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     # (the image the cut is computed on)
     lab_full = lab.reshape(H, W, 3)
     inside = fg if fg is not None else np.ones((H, W), bool)
-    used = [i for i in range(n_lab) if np.any((labels == i) & inside)]
-    if not used:
-        used, inside = [i for i in range(n_lab) if np.any(labels == i)], np.ones((H, W), bool)
-    seg_L = np.array([lab_full[..., 0][(labels == i) & inside].mean() for i in used], np.float32)
+    def light_of(i):                  # mean lightness of a tone, None when it is absent
+        v = lab_full[..., 0][(labels == i) & inside]
+        return v.mean() if len(v) else None
+    seg = run_inner([functools.partial(light_of, i) for i in range(n_lab)])
+    if all(v is None for v in seg):
+        inside = np.ones((H, W), bool)
+        seg = [light_of(i) for i in range(n_lab)]
+    used = [i for i, v in enumerate(seg) if v is not None]
+    seg_L = np.array([seg[i] for i in used], np.float32)
     if picked:                        # sorted by their paint, the colour picked
         if used == [n_lab - 1]:
             raise PickError("Couleurs choisies : aucune zone captée. Augmentez les tolérances ou déplacez les points.")
@@ -1550,10 +1570,14 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
     # zones: preprocessing helps the cut but must not dull or shift the colours
     check_cancel()
     lab_raw = cv2.cvtColor(raw, cv2.COLOR_BGR2LAB).astype(np.float32)
-    zones = [(labels_c == new) & inside for new in range(len(used))]
-    # a tone absorbed everywhere by the flat areas keeps the colour of its former zone
-    zones = [z if z.any() else (labels0 == i) & inside for i, z in enumerate(zones)]
-    means = np.array([lab_raw[z].mean(axis=0) for z in zones], np.float32)
+
+    def tone_pixels(i):
+        z = (labels_c == i) & inside
+        # a tone absorbed everywhere by the flat areas keeps the colour of its former zone
+        pix = lab_raw[z if z.any() else (labels0 == i) & inside]
+        return pix, pix.mean(axis=0)
+    tones = run_inner([functools.partial(tone_pixels, i) for i in range(len(used))])
+    means = np.array([m for _, m in tones], np.float32)
     rest = None
     if picked:                        # the paint is the colour picked, not the mean of its shades
         for new, old_pos in enumerate(order):
@@ -1562,7 +1586,7 @@ def prepare(img: np.ndarray, p: Params, lay: Layout, fg_src: np.ndarray | None =
             else:
                 rest = new
     if not gray and p.color_vividness > 0:
-        means = np.array([vivid_tone(m, lab_raw[z], p.color_vividness / 100) for m, z in zip(means, zones)], np.float32)
+        means = np.array([vivid_tone(m, pix, p.color_vividness / 100) for m, (pix, _) in zip(means, tones)], np.float32)
     if gray:
         means[:, 1:] = 128
     palette = lab_to_bgr(means)
@@ -1650,15 +1674,22 @@ def majority_filter(labels: np.ndarray, k: int, r: float) -> np.ndarray:
         return labels
     acc = np.full(labels.shape, -1.0, np.float32)
     out = labels.copy()
-    for i in range(k):
+
+    def share(i):
         check_cancel()
-        m = (labels == i).astype(np.float32)
-        if not m.any():
-            continue
-        b = cv2.GaussianBlur(m, (0, 0), r / 2)
-        upd = b > acc
-        out[upd] = i
-        acc[upd] = b[upd]
+        m = labels == i
+        return cv2.GaussianBlur(m.astype(np.float32), (0, 0), r / 2) if m.any() else None
+
+    def vote(shares, rows):
+        a, o = acc[rows], out[rows]
+        for i, b in shares:
+            upd = b[rows] > a
+            o[upd] = i
+            np.copyto(a, b[rows], where=upd)
+    for i0 in range(0, k, 4):            # a few tones at a time (memory)
+        ids = range(i0, min(i0 + 4, k))
+        blurred = run_inner([functools.partial(share, i) for i in ids])
+        run_bands(functools.partial(vote, [(i, b) for i, b in zip(ids, blurred) if b is not None]), len(labels))
     return out
 
 
@@ -1677,7 +1708,7 @@ def _flat_lab(lab8: np.ndarray, gray: bool) -> np.ndarray:
 def _tone_gap(labels: np.ndarray, k: int, lab: np.ndarray, inside: np.ndarray | None = None) -> float:
     """Typical colour difference (ΔE76) between two neighbouring tones: median of the differences
     between the mean colours of tones that follow each other from light to dark."""
-    flat = labels.ravel() if inside is None else labels[inside]
+    flat = (labels.ravel() if inside is None else labels[inside]).astype(np.intp)   # (as bincount wants)
     pix = lab.reshape(-1, 3) if inside is None else lab[inside]
     cnt = np.bincount(flat, minlength=k)[:k]
     sums = np.stack([np.bincount(flat, weights=pix[:, c].astype(np.float64), minlength=k)[:k]
@@ -1689,59 +1720,75 @@ def _tone_gap(labels: np.ndarray, k: int, lab: np.ndarray, inside: np.ndarray | 
     return float(max(2.0, np.median(np.linalg.norm(np.diff(means, axis=0), axis=1))))
 
 
-def _components(labels: np.ndarray, k: int) -> tuple[np.ndarray, int, np.ndarray]:
-    """Connected areas of every tone (4-connectivity): id map (1..n), n, tone of each id (index 0
-    unused)."""
+def _components(labels: np.ndarray, k: int) -> tuple[np.ndarray, int, np.ndarray, np.ndarray]:
+    """Connected areas of every tone (4-connectivity): id map (1..n), n, tone of each id and its
+    size in pixels (index 0 unused)."""
     comp = np.zeros(labels.shape, np.int32)
-    tones = [0]
+    tones, sizes = [0], [np.zeros(1)]
     n = 0
-    for t in range(k):
+
+    def areas(t):
         m = (labels == t).view(np.uint8)
-        c, cl = cv2.connectedComponents(m, connectivity=4)
+        return (m, *cv2.connectedComponentsWithStats(m, connectivity=4)[:3])
+    for t, (m, c, cl, st) in enumerate(run_inner([functools.partial(areas, t) for t in range(k)])):
         if c < 2:                       # tone absent
             continue
         if n:
             cv2.add(cl, n, dst=cl, mask=m)  # ids after those of the tones before
         cv2.add(comp, cl, dst=comp)     # the tones do not overlap: a sum places each one
         tones += [t] * (c - 1)
+        sizes.append(st[1:, cv2.CC_STAT_AREA].astype(np.float64))
         n += c - 1
-    return comp, n, np.array(tones, np.int32)
+    return comp, n, np.array(tones, np.int32), np.concatenate(sizes)
 
 
-def _borders(comp: np.ndarray, n: int, lab: np.ndarray, reach: int):
-    """Borders between neighbouring areas, seen from both sides: source area, neighbour area,
-    border length in pixels, mean contrast across the border (ΔE76 between the image `reach`
-    pixels on each side: low on a smooth gradient cut by a threshold, high on a real edge) and the
-    mean colour of the neighbour along the border."""
+def _border_pairs(comp: np.ndarray, inside: np.ndarray | None, reach: int) -> list:
+    """The pairs of neighbouring pixels of different areas, horizontal then vertical, as flat
+    indices: (first, second, `reach` pixels before the first and after the second in the image padded
+    by `reach`). Areas only merge from one pass of flatten_auto to the next: these pairs hold the
+    borders of every pass (with `inside`, also those along the removed background, where an area
+    may be cut in two)."""
     H, W = comp.shape
-    P = np.pad(lab, ((reach, reach), (reach, reach), (0, 0)), mode="edge")
     WP = W + 2 * reach
-    flat_c, flat_l, flat_p = comp.ravel(), np.ascontiguousarray(lab).reshape(-1, 3), P.reshape(-1, 3)
-    srcs, dsts, conts, nbs = [], [], [], []
-    # the pixel pairs across a border are gathered by flat index (same values and order as
-    # boolean indexing of the shifted views, much faster on these 3-channel images)
-    for axis in (1, 0):
-        if axis == 1:       # horizontal neighbours (x, x+1)
-            ys, xs = np.nonzero(comp[:, :-1] != comp[:, 1:])
-            ia, ib = ys * W + xs, ys * W + xs + 1
-            pa, pb = (ys + reach) * WP + xs, (ys + reach) * WP + xs + 2 * reach + 1
-        else:               # vertical neighbours (y, y+1)
-            ys, xs = np.nonzero(comp[:-1, :] != comp[1:, :])
-            ia, ib = ys * W + xs, (ys + 1) * W + xs
-            pa, pb = ys * WP + xs + reach, (ys + 2 * reach + 1) * WP + xs + reach
-        if not len(ys):
-            continue
+
+    def along(axis):
+        a, b = (np.s_[:, :-1], np.s_[:, 1:]) if axis == 1 else (np.s_[:-1, :], np.s_[1:, :])
+        d = comp[a] != comp[b]
+        if inside is not None:
+            d |= inside[a] != inside[b]
+        ys, xs = np.divmod(np.flatnonzero(d), d.shape[1])
+        if axis == 1:
+            return ys * W + xs, ys * W + xs + 1, (ys + reach) * WP + xs, (ys + reach) * WP + xs + 2 * reach + 1
+        return ys * W + xs, (ys + 1) * W + xs, ys * WP + xs + reach, (ys + 2 * reach + 1) * WP + xs + reach
+    return run_inner([functools.partial(along, axis) for axis in (1, 0)])
+
+
+def _borders(comp: np.ndarray, n: int, lab: np.ndarray, padded: np.ndarray, pairs: list, area: np.ndarray,
+             max_area: float):
+    """Borders of the areas that a neighbour may absorb (`area`: size of each one; at most `max_area`
+    and smaller than the neighbour), among `pairs` (_border_pairs; `padded`: the image `lab` padded
+    for them): source area, neighbour area, border length in pixels, mean
+    contrast across the border (ΔE76 between the image `reach` pixels on each side: low on a smooth
+    gradient cut by a threshold, high on a real edge) and the mean colour of the neighbour along
+    the border. The other borders, most of their pixels, are left out before anything is measured."""
+    flat_c, flat_l, flat_p = comp.ravel(), lab.reshape(-1, 3), padded.reshape(-1, 3)
+    small = area <= max_area
+
+    def along(ia, ib, pa, pb):
         a, b = flat_c[ia], flat_c[ib]
-        c = np.linalg.norm(flat_p[pa] - flat_p[pb], axis=1)
-        srcs += [a, b]
-        dsts += [b, a]
-        conts += [c, c]
-        nbs += [flat_l[ib], flat_l[ia]]
-    if not srcs:
+        aa, ab = area[a], area[b]
+        out = []
+        # each border seen from its smaller side (none for a pair now in one area)
+        for s, d, keep, idx in ((a, b, small[a] & (aa < ab), ib), (b, a, small[b] & (ab < aa), ia)):
+            c = np.linalg.norm(flat_p.take(pa[keep], axis=0) - flat_p.take(pb[keep], axis=0), axis=1)
+            out.append((s[keep], d[keep], c, flat_l.take(idx[keep], axis=0)))
+        return out
+    parts = [q for side in run_inner([functools.partial(along, *q) for q in pairs]) for q in side]
+    src, dst, cont, nb = (np.concatenate(v) for v in zip(*parts))
+    if not len(src):
         e = np.zeros(0, np.int64)
         return e, e, np.zeros(0), np.zeros(0), np.zeros((0, 3))
-    src, dst = np.concatenate(srcs).astype(np.int64), np.concatenate(dsts).astype(np.int64)
-    cont, nb = np.concatenate(conts), np.concatenate(nbs)
+    src, dst = src.astype(np.int64), dst.astype(np.int64)
     uk, inv = np.unique(src * (n + 1) + dst, return_inverse=True)
     length = np.bincount(inv).astype(np.float64)
     contrast = np.bincount(inv, weights=cont) / length
@@ -1764,28 +1811,35 @@ def flatten_auto(labels: np.ndarray, k: int, lab: np.ndarray, strength: float,
     max_area = total * 0.03 * s * s
     reach = max(1, int(round(0.6 * ppm)))
     blur = cv2.GaussianBlur(lab, (0, 0), max(0.6, reach / 2))
-    # channels as the weights bincount uses (float64, contiguous): converted once, not at each pass
-    lab_ch = [lab[..., ch].astype(np.float64).ravel() for ch in range(3)]
+    padded = np.pad(blur, ((reach, reach), (reach, reach), (0, 0)), mode="edge")
+    pix = np.ascontiguousarray(lab).reshape(-1, 3)
     out = labels.copy()
+    pairs = None
     for _ in range(4):
-        comp, n, tone = _components(out, k)
+        comp, n, tone, area = _components(out, k)
         if n < 2:
             break
         flat_c = comp.ravel()
-        area = np.bincount(flat_c, minlength=n + 1).astype(np.float64)
-        src, dst, ln, ct, nb_mean = _borders(comp, n, blur, reach)
+        if pairs is None:
+            pairs = _border_pairs(comp, inside, reach)
+        src, dst, ln, ct, nb_mean = _borders(comp, n, blur, padded, pairs, area, max_area)
         if not len(src):
             break
+        ok = ct < max_contrast
         # contrast of an area with a neighbour: across their border (a real edge) and between the
         # mean colour of the area and that of the neighbour along the border (a thin line is
         # thinner than the reach: only its mean colour shows it)
-        mean = np.stack([np.bincount(flat_c, weights=lab_ch[ch], minlength=n + 1)
+        # (measured on the areas still in question only: a small part of the image)
+        asked = np.zeros(n + 1, bool)
+        asked[src[ok]] = True
+        at = np.flatnonzero(asked[flat_c])
+        ids, vals = flat_c[at], pix.take(at, axis=0)
+        mean = np.stack([np.bincount(ids, weights=vals[:, ch], minlength=n + 1)
                          for ch in range(3)], 1) / np.maximum(area, 1)[:, None]
-        ct = np.maximum(ct, np.linalg.norm(mean[src] - nb_mean, axis=1))
-        ok = (ct < max_contrast) & (area[src] < area[dst]) & (area[src] <= max_area)
+        ok &= np.linalg.norm(mean[src] - nb_mean, axis=1) < max_contrast
         if inside is not None:      # removed background: left as it is
             ins = np.zeros(n + 1, bool)
-            ins[np.unique(comp[inside])] = True
+            ins[comp[inside]] = True
             ok &= ins[src] & ins[dst]
         if not ok.any():
             break
@@ -1828,26 +1882,28 @@ def flatten_zones(labels: np.ndarray, k: int, lab: np.ndarray, zones: np.ndarray
         return labels
     gap = _tone_gap(labels, k, lab)
     limit = np.inf if tol >= 100 else gap * tol / 40.0
-    nz, zmap = cv2.connectedComponents(zones.astype(np.uint8), connectivity=8)
+    nz, zmap, stats, _ = cv2.connectedComponentsWithStats(zones.astype(np.uint8), connectivity=8)
     out = labels.copy()
-    comp, n, tone = _components(labels, k)
-    pix = lab.reshape(-1, 3)
+    comp, n, tone, _ = _components(labels, k)
     for z in range(1, nz):
-        zm = zmap == z
-        zl = labels[zm]
+        x, y, w, h = stats[z, :4]
+        win = slice(y, y + h), slice(x, x + w)      # the blob's window: everything below stays in it
+        zm = zmap[win] == z
+        zl = labels[win][zm]
         cnt = np.bincount(zl, minlength=k)
         t = int(np.argmax(cnt))
-        ref = lab[zm & (labels == t)].mean(axis=0)
+        zp = lab[win][zm]
+        ref = zp[zl == t].mean(axis=0)
         # mean colour of each area, over its part inside the blob
-        ids = comp[zm]
-        u, inv = np.unique(ids, return_inverse=True)
-        c = np.bincount(inv).astype(np.float64)
-        zp = pix[zm.ravel()]
-        mean = np.stack([np.bincount(inv, weights=zp[:, ch]) for ch in range(3)], 1) / c[:, None]
-        join = (np.linalg.norm(mean - ref, axis=1) < limit) | (tone[u] == t)
+        ids = comp[win][zm]
+        c = np.bincount(ids, minlength=n + 1).astype(np.float64)
+        u = np.flatnonzero(c)
+        mean = np.stack([np.bincount(ids, weights=zp[:, ch], minlength=n + 1)[u] for ch in range(3)], 1) / c[u, None]
+        join = np.zeros(n + 1, bool)
+        join[u] = (np.linalg.norm(mean - ref, axis=1) < limit) | (tone[u] == t)
         dest = t if forced is None else forced
         if join.any():
-            out[zm & np.isin(comp, u[join])] = dest
+            out[win][zm & join[comp[win]]] = dest
     return out
 
 
@@ -1916,6 +1972,9 @@ def area_exempt(prep: "Prepared", p: Params, color_ids: list) -> list:
     return out
 
 
+TRIM_CELL = 64             # px: the pixels taken in neighbouring cells share a window (trim_taken)
+
+
 def trim_taken(mask: np.ndarray, taken: np.ndarray, p: Params, extra_area_mm2: float = 0.0,
                exempt: tuple | None = None) -> np.ndarray:
     """`mask` without `taken` (bool), then the material limits that only remove opening: the parts
@@ -1925,20 +1984,82 @@ def trim_taken(mask: np.ndarray, taken: np.ndarray, p: Params, extra_area_mm2: f
     if not (taken & (mask > 0)).any():
         return mask
     ppm = p.px_per_mm
-    t = m
     r_open = p.min_opening_mm * ppm / 2
-    if r_open >= 0.5:
-        t = cv2.morphologyEx(t, cv2.MORPH_OPEN, disk(r_open))
     amin = int((p.min_area_mm2 + extra_area_mm2) * ppm * ppm)
-    if amin > 1:
-        t = remove_small(t, amin, exempt=exempt[0] if exempt is not None else None,
-                         exempt_px=int(p.min_area_mm2 * ppm * ppm))
-    gone = (m > 0) & (t == 0)
-    if gone.any():
-        near = cv2.dilate(taken.astype(np.uint8), disk(max(r_open, 1.0) * 2 + 1)) > 0
-        n, lab = cv2.connectedComponents(gone.astype(np.uint8), connectivity=8)
-        hit = np.unique(lab[gone & near])
-        m = np.where(np.isin(lab, hit[hit > 0]), np.uint8(0), m)
+    a0 = int(p.min_area_mm2 * ppm * ppm)
+    pieces = exempt[0] if exempt is not None else None
+    t8 = taken.astype(np.uint8)
+    H, W = m.shape
+    r_near = max(1, int(round(max(r_open, 1.0) * 2 + 1)))
+    r_cut = 2 * max(1, int(round(r_open))) + 1 if r_open >= 0.5 else 0     # reach of the opening
+    d_open, d_near = disk(r_open), disk(r_near)
+
+    def parts(x0, y0, x1, y1):
+        """What to remove around the pixels taken in this window: ((slices), mask), or None when the
+        window is too small to tell: a part reaches its side, or is made of a piece cut by it."""
+        xa, ya, xb, yb = max(0, x0 - r_cut), max(0, y0 - r_cut), min(W, x1 + r_cut), min(H, y1 + r_cut)
+        at = slice(y0, y1), slice(x0, x1)
+        inner = slice(y0 - ya, y1 - ya), slice(x0 - xa, x1 - xa)
+        t = m[ya:yb, xa:xb]
+        if r_open >= 0.5:
+            t = cv2.morphologyEx(t, cv2.MORPH_OPEN, d_open)
+        t = t[inner]
+        sides = np.zeros((y1 - y0, x1 - x0), bool)      # sides of the window inside the image
+        for side, inside in ((np.s_[0], y0 > 0), (np.s_[-1], y1 < H), (np.s_[:, 0], x0 > 0), (np.s_[:, -1], x1 < W)):
+            if inside:
+                sides[side] = True
+        kept, unsure = t > 0, None
+        if amin > 1:
+            n, lab, st, _ = cv2.connectedComponentsWithStats(t, connectivity=8)
+            keep = st[:, cv2.CC_STAT_AREA] >= amin
+            cut = np.zeros(n, bool)
+            cut[lab[sides]] = True
+            cut &= ~keep                                # small in the window, but it goes on outside
+            cut[0] = False
+            if pieces is not None and a0 < amin:
+                on = np.zeros(n, bool)
+                on[lab[pieces[at] & (t > 0)]] = True
+                keep |= on & (st[:, cv2.CC_STAT_AREA] >= a0)
+            keep[0] = False
+            kept = keep[lab]
+            if cut.any():
+                unsure = cut[lab]
+                kept &= ~unsure
+        gone = (m[at] > 0) & ~kept
+        near = gone & (cv2.dilate(t8[at], d_near) > 0)
+        if not near.any():
+            return at, None
+        n, lab = cv2.connectedComponents(gone.view(np.uint8), connectivity=8)
+        hit = np.zeros(n, bool)                         # the parts touching what was taken
+        hit[lab[near]] = True
+        hit[0] = False
+        if hit[lab[sides]].any() or (unsure is not None and hit[lab[unsure]].any()):
+            return None
+        return at, hit[lab]
+
+    # The pixels taken are few and spread: only windows around them are looked at (wider ones when
+    # a part is larger), the whole image when they would cover much of it
+    cell = TRIM_CELL
+    ys, xs = np.divmod(np.flatnonzero(taken), W)
+    grid = np.zeros((H // cell + 1, W // cell + 1), np.uint8)
+    grid[ys // cell, xs // cell] = 1
+    n, _, st, _ = cv2.connectedComponentsWithStats(grid, connectivity=8)
+    boxes = [(x * cell, y * cell, (x + w) * cell, (y + h) * cell) for x, y, w, h in st[1:, :4].tolist()]
+    found = []
+    for grow in (r_near + 24, r_near + 120):
+        wins = [(max(0, x0 - grow), max(0, y0 - grow), min(W, x1 + grow), min(H, y1 + grow)) for x0, y0, x1, y1 in boxes]
+        if sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in wins) > 0.4 * H * W:
+            break
+        res = [parts(*w) for w in wins]
+        found += [r for r in res if r is not None]
+        boxes = [b for b, r in zip(boxes, res) if r is None]
+        if not boxes:
+            break
+    if boxes:
+        found = [parts(0, 0, W, H)]
+    for at, gone in found:
+        if gone is not None:
+            m[at][gone] = 0
     return m
 
 
@@ -1984,14 +2105,14 @@ def exclusive_layers(masks: list, targets: list, p: Params, extra_area_mm2: floa
 
 
 def _grow_layers(grown_f: list, gained: list, todo_f: np.ndarray, refused_f: list, tone_f: np.ndarray,
-                 dist: np.ndarray, w: int) -> None:
+                 dist: np.ndarray, w: int) -> list:
     """Grows the layers together into the `todo` pixels, one pixel (4-neighbours) per step, until
     none can grow: a pixel reached by several layers in the same step goes to the one whose tone is
     the closest to its own (lowest layer index on a tie); a layer never takes the pixels `refused`
     to it. Only the front of each layer is followed (the gaps are a small part of the image): the
     steps work on pixel indices of arrays padded by one pixel (`*_f`: flat, `w` the width without the
     padding), so that neighbours never wrap. Updates `grown_f` (uint8), `todo_f` and `gained` (bool,
-    not padded) in place."""
+    not padded) in place; returns the pixels each layer received (flat indices)."""
     W = w + 2
     K = len(grown_f)
     steps = np.array([-W, -1, 1, W])
@@ -2032,11 +2153,11 @@ def _grow_layers(grown_f: list, gained: list, todo_f: np.ndarray, refused_f: lis
         fronts = [idx[kk == k] for k in range(K)]
         for k, f in enumerate(fronts):
             won[k].append(f)
-    for k, parts in enumerate(won):
-        if parts:
-            f = np.concatenate(parts)
-            grown_f[k][f] = 255
-            gained[k][f // W - 1, f % W - 1] = True
+    won = [np.concatenate(parts) if parts else np.zeros(0, np.int64) for parts in won]
+    for k, f in enumerate(won):
+        grown_f[k][f] = 255
+        gained[k][f // W - 1, f % W - 1] = True
+    return won
 
 
 def fill_gaps(masks: list, targets: list, labels: np.ndarray, palette: np.ndarray,
@@ -2072,31 +2193,33 @@ def fill_gaps(masks: list, targets: list, labels: np.ndarray, palette: np.ndarra
         v = f.reshape(h + 2, w + 2)[1:-1, 1:-1]
         v[:] = a
         return f, v
-    todo_f, todo_v = padded(todo[y0:y1, x0:x1], bool)
+    todo_f = padded(todo[y0:y1, x0:x1], bool)[0]
     tone_f = padded(labels[y0:y1, x0:x1], labels.dtype)[0]
     grown_f, grown = map(list, zip(*[padded(m[y0:y1, x0:x1], np.uint8) for m in masks]))
-    refused_f, refused = map(list, zip(*[
-        padded(refuse[k][y0:y1, x0:x1] if refuse and k in refuse else False, bool) for k in range(len(masks))]))   # too thin for this layer
+    refused_f = [padded(refuse[k][y0:y1, x0:x1] if refuse and k in refuse else False, bool)[0]
+                 for k in range(len(masks))]                             # too thin for this layer
     gained = [np.zeros((h, w), bool) for _ in masks]
 
-    def thin(k):
-        """What layer k received that is too thin for it, or None."""
-        if r_open < .5 or not gained[k].any():
-            return None
-        t = gained[k] & ~(cv2.morphologyEx(grown[k], cv2.MORPH_OPEN, disk(r_open)) > 0)
-        return t if t.any() else None
+    def thin(k, new):
+        """The pixels layer k just received (`new`) that are too thin for it. Tested around them only;
+        what it received before still fits: it lies in the opening of the mask, which only grows."""
+        if r_open < .5 or not len(new):
+            return new[:0]
+        y, x = new // (w + 2) - 1, new % (w + 2) - 1
+        m = 2 * max(1, int(round(r_open))) + 1       # reach of the opening
+        ya, xa = max(0, int(y.min()) - m), max(0, int(x.min()) - m)
+        t = cv2.morphologyEx(grown[k][ya:int(y.max()) + m + 1, xa:int(x.max()) + m + 1], cv2.MORPH_OPEN, disk(r_open))
+        return new[t[y - ya, x - xa] == 0]
     for _ in range(4):
-        _grow_layers(grown_f, gained, todo_f, refused_f, tone_f, dist, w)
-        again = False
+        won = _grow_layers(grown_f, gained, todo_f, refused_f, tone_f, dist, w)
         # (each layer tested on its own: in parallel)
-        for k, t in enumerate(run_inner([functools.partial(thin, k) for k in range(len(masks))])):
-            if t is not None:
-                grown[k][t] = 0
-                gained[k] &= ~t
-                refused[k] |= t
-                todo_v |= t
-                again = True
-        if not again:
+        back = run_inner([functools.partial(thin, k, f) for k, f in enumerate(won)])
+        for k, f in enumerate(back):
+            grown_f[k][f] = 0
+            gained[k][f // (w + 2) - 1, f % (w + 2) - 1] = False
+            refused_f[k][f] = True
+            todo_f[f] = True
+        if not any(len(f) for f in back):
             break
 
     def final(k):
@@ -2106,8 +2229,8 @@ def fill_gaps(masks: list, targets: list, labels: np.ndarray, palette: np.ndarra
         if r_close >= .5:                # no material strip too narrow between the old and new parts
             add = add | ((cv2.morphologyEx(grown[k], cv2.MORPH_CLOSE, disk(r_close)) > 0) & area)
         m, t = masks[k].copy(), targets[k].copy()
-        m[y0:y1, x0:x1][add] = 255
-        t[y0:y1, x0:x1][gained[k]] = 255
+        np.copyto(m[y0:y1, x0:x1], 255, where=add)
+        np.copyto(t[y0:y1, x0:x1], 255, where=gained[k])
         return m, t
     out = run_inner([functools.partial(final, k) for k in range(len(masks))])
     return [m for m, _ in out], [t for _, t in out]
@@ -4383,7 +4506,7 @@ def halftone_masks(prep: Prepared, p: Params, color_ids: list, sup: int | None, 
                 full |= flat & (seg >= k)
         if inside is not None:
             full &= inside
-        full = clean_mask(np.where(full, 255, 0).astype(np.uint8), p, extra_area_mm2)
+        full = clean_mask(mask255(full), p, extra_area_mm2)
         room = cv2.distanceTransform((full == 0).astype(np.uint8), cv2.DIST_L2, 5) / ppm - strip
         return full, room
 
@@ -4635,7 +4758,7 @@ def halftone_masks(prep: Prepared, p: Params, color_ids: list, sup: int | None, 
         m = (full > 0) | dots
         if inside is not None:
             m &= inside
-        out.append(np.where(m, 255, 0).astype(np.uint8))
+        out.append(mask255(m))
     return out[::-1] if mode == "darkest" else out
 
 
@@ -4725,6 +4848,7 @@ def run_threads(funcs: list) -> list:
 
 _INNER = None
 _INNER_LOCK = threading.Lock()
+BAND_ROWS = 96             # rows of a band (run_bands): small enough for its arrays to stay in the cache
 
 
 def _inner_pool():
@@ -4746,6 +4870,12 @@ def run_inner(funcs: list) -> list:
     return [f.result() for f in futures]
 
 
+def run_bands(func, h: int) -> None:
+    """run_inner over the `h` rows of an image in bands: `func(rows)` (a slice) fills its rows of an
+    array made by the caller. For steps that treat each pixel on its own."""
+    run_inner([functools.partial(func, slice(a, min(a + BAND_ROWS, h))) for a in range(0, h, BAND_ROWS)])
+
+
 # Results of the last layer jobs, by content of their inputs: a change that leaves a layer as it
 # was (e.g. an effect of another layer) does not recompute its merges, bridges and paths.
 _JOB_CACHE: dict = {}
@@ -4753,6 +4883,11 @@ _JOB_CACHE_MAX = 24
 # fields with no influence on layer_job (or already reflected in its masks)
 _JOB_KEY_SKIP = {"layer_colors", "layer_effects", "layer_parts", "layer_struct_off", "spray_mm", "manual_bridges",
                  "primer", "primer_color", "primer_inset_mm", "primer_lines"}
+
+
+def _buffer(a: np.ndarray) -> memoryview:
+    """Bytes of an array for a hash, without the copy of tobytes()."""
+    return memoryview(np.ascontiguousarray(a)).cast("B")
 
 
 def _job_key(job) -> bytes:
@@ -4764,7 +4899,7 @@ def _job_key(job) -> bytes:
             h.update(b"-")
         else:
             h.update(repr((a.shape, a.dtype.str)).encode())
-            h.update(np.ascontiguousarray(a).tobytes())
+            h.update(_buffer(a))
     h.update(repr((round(weight, 6), manual, more, [(f.name, getattr(p, f.name)) for f in fields(p)
                                       if f.name not in _JOB_KEY_SKIP])).encode())
     return h.digest()
@@ -4863,7 +4998,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
         targets = halftone_masks(prep, p, color_ids, sup, support, extra_area,
                                  ht_covered if p.halftone_under_bridges and p.halftone_bridges else None,
                                  ht_bridges)
-        limit = None if prep.fg is None else np.where(prep.fg, 255, 0).astype(np.uint8)
+        limit = None if prep.fg is None else mask255(prep.fg)
         cleaned_all = run_threads([(lambda t=t: halftone_clean(t, p, limit)) for t in targets])
     for li, ci in enumerate(color_ids if not halftone else []):
         if cumulative(p):
@@ -4872,7 +5007,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
             t = labels == ci
         if prep.fg is not None:            # removed background: left as bare support
             t &= prep.fg
-        targets.append(np.where(t, 255, 0).astype(np.uint8))
+        targets.append(mask255(t))
     # layers cut into several stencils: cleaned relaxed (strips their stencils can hold)
     shares = layer_shares(p)
     relax = {li for li in range(len(color_ids)) if shares.get(li + 1, (0, 0, 0, False))[3]} if not halftone else set()
@@ -4891,9 +5026,9 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
     fx_under = {}                         # Overlap effect: under the next layers on purpose
     fx_given = {}                         # areas the effects removed, given to the layers around
     if fx:
-        limit = None if prep.fg is None else np.where(prep.fg, 255, 0).astype(np.uint8)
+        limit = None if prep.fg is None else mask255(prep.fg)
         cleaned_all = fxmod.apply_all(cleaned_all, fx, p, prep.resized, prep.off_px, limit,
-                                      fxmod.options(p.layer_effects), fx_under, fx_given, prep.fx_areas)
+                                      fxmod.options(p.layer_effects), fx_under, fx_given, prep.fx_areas, run_inner)
     excl = not cumulative(p)
     if excl:                              # each spot painted by one layer only (material limits)
         cleaned_all = exclusive_layers(cleaned_all, targets, p, extra_area, fx_under, exempts)
@@ -4959,12 +5094,16 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
                     alone[li] = stroke if li not in alone else (alone[li] | stroke)
         detect_painted = painted
         cleaned_lines = {}                # layer -> (stroke, its line cleaned): not cleaned twice
-        for li, stroke in strokes.items():
+
+        def with_line(li, stroke):        # each layer with its own lines: cleaned in parallel
             line = clean_mask(stroke, p)
+            return line, clean_mask(cleaned_all[li] | line, p, relaxed=li in relax)
+        lined = run_threads([functools.partial(with_line, li, stroke) for li, stroke in strokes.items()])
+        for (li, stroke), (line, with_l) in zip(strokes.items(), lined):
             cleaned_lines[li] = (stroke, line)
             targets[li] = targets[li] | stroke
             before = cleaned_all[li]
-            cleaned_all[li] = clean_mask(cleaned_all[li] | line, p, relaxed=li in relax)
+            cleaned_all[li] = with_l
             if li + 1 in fx:
                 pre_fx[li] = pre_fx[li] | line
             if excl:
@@ -5058,7 +5197,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
     # are computed once, in the second one, which every colour layer then goes through.
     two_pass = bool(excl and color_ids and any(group_exclusive(p, groups[g]) for g in order))
     p_first = replace(pj, bridges=False) if two_pass and p.bridges and not FIRST_PASS_BRIDGES else None
-    jobs1 = [layer_job_of(li, ci) for li, ci in enumerate(color_ids)]
+    jobs1 = run_inner([functools.partial(layer_job_of, li, ci) for li, ci in enumerate(color_ids)])
     # A layer cut into several stencils is one stencil in the first computation: what it paints once
     # its bridges are retouched is its opening after the merges either way, and it is computed again
     # (second_jobs) with its stencils. Not when relaxed: its stencils close strips, or it is cleaned
@@ -5077,7 +5216,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
             if piece is None:
                 continue
             u = np.where(piece, np.uint8(255), np.uint8(0))
-            limit = None if prep.fg is None else np.where(prep.fg, 255, 0).astype(np.uint8)
+            limit = None if prep.fg is None else mask255(prep.fg)
             cleaned_all[li] = halftone_clean(cleaned_all[li] | u, p, limit)   # no stray pixel of material
             targets[li] = targets[li] | u
             jobs1[li] = layer_job_of(li, color_ids[li])
@@ -5482,12 +5621,15 @@ def _picked_lines(edges: np.ndarray, p: Params, prep: "Prepared") -> tuple:
     e8 = edges.view(np.uint8) if edges.dtype == bool else (edges > 0).astype(np.uint8)
     # branches = candidate lines cut at their crossings: pixels from which 3 lines or more leave
     # (crossing number: 0 -> 1 transitions around the pixel; a step of a diagonal line has 2)
-    P = np.pad(e8, 1)
-    ring = [P[:-2, 1:-1], P[:-2, 2:], P[1:-1, 2:], P[2:, 2:], P[2:, 1:-1], P[2:, :-2], P[1:-1, :-2], P[:-2, :-2]]
-    cross = sum(((ring[i] == 0) & (ring[(i + 1) % 8] == 1)).astype(np.uint8) for i in range(8))
+    P, w = np.pad(e8, 1).ravel(), W + 2
+    at = np.flatnonzero(P)
+    ring = P[at[:, None] + np.array([-w, 1 - w, 1, w + 1, w, w - 1, -1, -w - 1])]
+    cross = ((ring == 0) & (np.roll(ring, -1, axis=1) == 1)).sum(axis=1)
+    multi = np.zeros(P.size, np.uint8)
+    multi[at[cross >= 3]] = 1
     k3 = np.ones((3, 3), np.uint8)
     # (with its neighbours: the arms of a crossing also touch each other diagonally around it)
-    junction = edges & (cv2.dilate((edges & (cross >= 3)).view(np.uint8), k3) > 0)
+    junction = edges & (cv2.dilate(multi.reshape(H + 2, w)[1:-1, 1:-1].copy(), k3) > 0)
     branch = edges & ~junction
     lab_w = lab_b = None
     tol = max(3, int(round(PICK_TOL_MM * p.px_per_mm)))
@@ -5816,16 +5958,18 @@ def thin_features(L100: np.ndarray, ppm: float, floor: float = 6.0) -> np.ndarra
     for smm in scales:
         sig = max(0.8, smm * ppm)
         g = cv2.GaussianBlur(L100, (0, 0), sig)
-        dxx = cv2.Sobel(g, cv2.CV_32F, 2, 0, ksize=3)
-        dyy = cv2.Sobel(g, cv2.CV_32F, 0, 2, ksize=3)
-        dxy = cv2.Sobel(g, cv2.CV_32F, 1, 1, ksize=3)
-        tr, root = dxx + dyy, np.sqrt((dxx - dyy) ** 2 + 4 * dxy * dxy)
-        gx = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3) / 8
-        gy = cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3) / 8
-        slope = np.sqrt(gx * gx + gy * gy) * sig
-        for lam, resp in (((tr + root) / 2, dark), (-(tr - root) / 2, light)):
-            r = np.maximum(lam, 0) * sig * sig
-            np.maximum(resp, r * np.exp(-(slope / (r + 1e-3)) ** 2 / 2), out=resp)
+        slopes = run_inner([functools.partial(cv2.Sobel, g, cv2.CV_32F, dx, dy, ksize=3)
+                            for dx, dy in ((2, 0), (0, 2), (1, 1), (1, 0), (0, 1))])
+
+        def respond(rows):
+            dxx, dyy, dxy, gx, gy = (s[rows] for s in slopes)
+            tr, root = dxx + dyy, np.sqrt((dxx - dyy) ** 2 + 4 * dxy * dxy)
+            gx, gy = gx / 8, gy / 8
+            slope = np.sqrt(gx * gx + gy * gy) * sig
+            for lam, resp in (((tr + root) / 2, dark[rows]), (-(tr - root) / 2, light[rows])):
+                r = np.maximum(lam, 0) * sig * sig
+                np.maximum(resp, r * np.exp(-(slope / (r + 1e-3)) ** 2 / 2), out=resp)
+        run_bands(respond, len(L100))
     r = np.maximum(dark, light)
     m = (r > floor).astype(np.uint8) * 255
     return remove_small(m, max(4, int(1.0 * ppm * ppm))) > 0
@@ -5949,8 +6093,8 @@ def _lines_into_layer(st: dict, sil, k: np.ndarray, li: int, painted: np.ndarray
     present = line & ~keep
     stroke = cv2.dilate(keep.astype(np.uint8) * 255, k)
     if sil is not None and k_sil is not None and k_sil.shape != k.shape:   # silhouette: its own width
-        stroke = cv2.dilate(np.where(keep & ~sil, 255, 0).astype(np.uint8), k) \
-            | cv2.dilate(np.where(keep & sil, 255, 0).astype(np.uint8), k_sil)
+        stroke = cv2.dilate(mask255(keep & ~sil), k) \
+            | cv2.dilate(mask255(keep & sil), k_sil)
     if stages:
         return dict(st, stroke=stroke > 0, present=present)
     if not keep.any():
@@ -6575,7 +6719,7 @@ def _image_grad(img: np.ndarray, ppm: float, make) -> np.ndarray:
     the zones and the silhouette of one computation measure it on the same images (original,
     render of the layers), each zone once otherwise. Read-only (shared)."""
     h = blake2b(digest_size=16)
-    h.update(np.ascontiguousarray(img).tobytes())
+    h.update(_buffer(img))
     key = (h.hexdigest(), img.shape, img.dtype.str, round(ppm, 3))
     with _GRAD_LOCK:
         if key in _GRAD_CACHE:
@@ -6590,30 +6734,65 @@ def _image_grad(img: np.ndarray, ppm: float, make) -> np.ndarray:
     return g
 
 
+_BYTE01 = np.arange(256, dtype=np.float32) / 255.0
+
+
 def _lab01(img: np.ndarray) -> np.ndarray:
     """CIE L*a*b* (float) of a BGR 8-bit image."""
-    return cv2.cvtColor(img.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
+    return cv2.cvtColor(cv2.LUT(img, _BYTE01), cv2.COLOR_BGR2LAB)
 
 
 def _lab_grad(labimg: np.ndarray, ppm: float) -> np.ndarray:
     """Gradient magnitude of a L*a*b* image (local contrast, the three channels together)."""
     sig = max(0.7, 0.12 * ppm)
-    g2 = np.zeros(labimg.shape[:2], np.float32)
-    for c in range(3):
+
+    def slope2(c):
         ch = cv2.GaussianBlur(labimg[..., c], (0, 0), sig)
         gx = cv2.Sobel(ch, cv2.CV_32F, 1, 0, ksize=3)
         gy = cv2.Sobel(ch, cv2.CV_32F, 0, 1, ksize=3)
-        g2 += gx * gx + gy * gy
-    return np.sqrt(g2)
+        return gx * gx + gy * gy
+    g2, *more = run_inner([functools.partial(slope2, c) for c in range(3)])
+    for g in more:                        # (summed in the order of the channels)
+        g2 += g
+    return np.sqrt(g2, out=g2)
+
+
+def _follow(sel: np.ndarray, weak: np.ndarray, steps: int) -> np.ndarray:
+    """`sel` grown inside `weak` (bool), one pixel (8 neighbours) per step. Only the front is
+    followed: the lines are a small part of the image, that many dilations of it are slow."""
+    H, W = sel.shape
+    w = W + 2                             # padded by one pixel: the neighbours never wrap
+    out, free = np.zeros((H + 2, w), bool), np.zeros((H + 2, w), bool)
+    out[1:-1, 1:-1] = sel
+    free[1:-1, 1:-1] = weak & ~sel
+    of, ff = out.ravel(), free.ravel()
+    around = np.array([-w - 1, -w, 1 - w, -1, 1, w - 1, w, w + 1])
+    front = np.flatnonzero(ff)
+    front = front[of[front[:, None] + around].any(axis=1)]
+    for _ in range(steps):
+        if not len(front):
+            break
+        of[front] = True
+        ff[front] = False
+        near = (front[:, None] + around).ravel()
+        front = np.unique(near[ff[near]])
+    return out[1:-1, 1:-1].copy()
 
 
 # Candidate lines of the last zones (step 1 of detect_key_details, from the image alone): computed
 # in advance while the colour layers are made (_prefetch_lines), and kept for the next computations
-# (most changes leave the image and the zone's method as they are). Keyed by the identity of the
-# prepared image (kept alive by the entry, so the id cannot be reused) and the settings involved.
-_CAND_CACHE: OrderedDict = OrderedDict()     # key -> (prepared image, Future of (ref, strength, edges))
+# (most changes leave the image and the zone's method as they are). Keyed by the content of the
+# preprocessed image (a change of the tones, their number or the detail, prepares the same one again)
+# and the settings involved.
+_CAND_CACHE: OrderedDict = OrderedDict()     # key -> Future of (ref, strength, edges)
 _CAND_LOCK = threading.Lock()
 _CAND_MAX = 3
+
+
+def image_digest(prep: Prepared) -> str:
+    if not prep.digest:
+        prep.digest = blake2b(_buffer(prep.resized), digest_size=16).hexdigest()
+    return prep.digest
 
 
 def _cand_key(prep: Prepared, p: Params, dark: bool, region: np.ndarray | None) -> tuple:
@@ -6621,9 +6800,9 @@ def _cand_key(prep: Prepared, p: Params, dark: bool, region: np.ndarray | None) 
     rkey = None
     if method in ("xdog", "fdog") and region is not None:   # their noise floor is measured in the zone
         h = blake2b(digest_size=16)
-        h.update(np.ascontiguousarray(region).tobytes())
+        h.update(_buffer(region))
         rkey = (h.hexdigest(), region.shape)
-    return (id(prep.resized), round(p.px_per_mm, 3), float(p.outline_clahe), method,
+    return (image_digest(prep), prep.resized.shape, round(p.px_per_mm, 3), float(p.outline_clahe), method,
             None if method == "teed" else p.outline_channel,
             bool(dark) if method in ("xdog", "fdog", "ridge") else None, rkey)
 
@@ -6684,13 +6863,12 @@ def _line_candidates(prep: Prepared, p: Params, dark: bool, region: np.ndarray |
     key = _cand_key(prep, p, dark, region)
     for _ in range(3):
         with _CAND_LOCK:
-            ent = _CAND_CACHE.get(key)
-            if ent is not None and ent[0] is prep.resized:
+            fut, mine = _CAND_CACHE.get(key), False
+            if fut is not None:
                 _CAND_CACHE.move_to_end(key)
-                fut, mine = ent[1], False
             else:
                 fut, mine = Future(), True
-                _CAND_CACHE[key] = (prep.resized, fut)
+                _CAND_CACHE[key] = fut
                 while len(_CAND_CACHE) > _CAND_MAX:
                     _CAND_CACHE.popitem(last=False)
         if mine:
@@ -6699,7 +6877,7 @@ def _line_candidates(prep: Prepared, p: Params, dark: bool, region: np.ndarray |
             except BaseException as e:
                 fut.set_exception(e)
                 with _CAND_LOCK:
-                    if _CAND_CACHE.get(key, (None, None))[1] is fut:
+                    if _CAND_CACHE.get(key) is fut:
                         del _CAND_CACHE[key]
                 raise
             return fut.result()
@@ -6716,7 +6894,8 @@ def _prefetch_lines(prep: Prepared, p: Params, entries: list, groups: dict, supp
     found while the colour layers are cleaned and cut, and the detection then finds them in the
     caches (_line_candidates, _image_grad).
     Not cancelled with the computation (the next one usually needs the same); errors are left to
-    the detection itself."""
+    the detection itself. `prep` may have no palette yet (prefetch_early): the zones whose lines
+    depend on an automatic outline colour are then left for later."""
     if PARALLEL == "none" or not entries:
         return
     # local contrast of the original photo, which every detection compares the render with
@@ -6744,7 +6923,12 @@ def _prefetch_lines(prep: Prepared, p: Params, entries: list, groups: dict, supp
             pg = group_params(p, groups[dest])
         else:
             continue
-        dark = True if pg is None else outline_is_dark(outline_color(prep, support, pg), support)
+        if pg is None or (prep.palette is None and pe.outline_method in ("canny", "teed")):
+            dark = True                 # (no polarity for these methods, see _cand_key)
+        elif prep.palette is None and pg.outline_auto_color:
+            continue
+        else:
+            dark = outline_is_dark(outline_color(prep, support, pg), support)
 
         def run(pe=pe, reg=reg, dark=dark):
             try:
@@ -6753,6 +6937,14 @@ def _prefetch_lines(prep: Prepared, p: Params, entries: list, groups: dict, supp
             except Exception:
                 pass
         _thread_pool().submit(run)
+
+
+def prefetch_early(resized: np.ndarray, raw: np.ndarray, fg: np.ndarray | None, p: Params,
+                   zone_regions: dict | None) -> None:
+    """_prefetch_lines while the tones are still computed (see `prepare`, on_image)."""
+    prep = Prepared(resized=resized, labels=None, palette=None, gray=False, raw=raw, fg=fg)
+    entries, groups = outline_entries(p, prep, zone_regions, None)
+    _prefetch_lines(prep, p, entries, groups, hex_to_bgr(p.support_color))
 
 
 def detect_key_details(prep: Prepared, sim: np.ndarray, p: Params,
@@ -6837,17 +7029,7 @@ def detect_key_details(prep: Prepared, sim: np.ndarray, p: Params,
     # selected in dashes that the minimum length removes. Canny and ridges start from fewer
     # points (`hyst_seed_share`), which sets how much line a sensitivity keeps.
     weak = edges & (loss >= HYST_LOSS * loss_min) & (score >= HYST_SCORE * thr)
-    # (0 / 1 masks with OpenCV: the selection only grows, so the same count = nothing new)
-    k3 = np.ones((3, 3), np.uint8)
-    s8, w8 = sel.view(np.uint8), np.ascontiguousarray(weak).view(np.uint8)
-    n_sel = cv2.countNonZero(s8)
-    for _ in range(int(round((p.outline_follow_mm if method in FOLLOW_METHODS else HYST_MM) * ppm))):
-        grown = cv2.bitwise_or(cv2.bitwise_and(cv2.dilate(s8, k3), w8), s8)
-        n = cv2.countNonZero(grown)
-        if n == n_sel:
-            break
-        s8, n_sel = grown, n
-    sel = s8.view(bool)
+    sel = _follow(sel, weak, int(round((p.outline_follow_mm if method in FOLLOW_METHODS else HYST_MM) * ppm)))
     if p.outline_whole_lines:
         # whole lines: their own detection sensitivity, a minimum mark measured against the most
         # marked lines of the zone
@@ -6877,8 +7059,8 @@ def detect_key_details(prep: Prepared, sim: np.ndarray, p: Params,
     def draw(e8):
         stroke = cv2.dilate(e8, disk(width * ppm / 2))
         if sil is not None and silhouette_width(p) != width:     # the silhouette has its own width
-            stroke = cv2.dilate(np.where((e8 > 0) & ~sil, 255, 0).astype(np.uint8), disk(width * ppm / 2)) \
-                | cv2.dilate(np.where((e8 > 0) & sil, 255, 0).astype(np.uint8), disk(silhouette_width(p) * ppm / 2))
+            stroke = cv2.dilate(mask255((e8 > 0) & ~sil), disk(width * ppm / 2)) \
+                | cv2.dilate(mask255((e8 > 0) & sil), disk(silhouette_width(p) * ppm / 2))
         return stroke
     stroke = draw(e8)
     if p.outline_close_lines:
@@ -6898,7 +7080,7 @@ def detect_key_details(prep: Prepared, sim: np.ndarray, p: Params,
         cut, gap_zones = gap_lines(own, ppm, p.outline_gap_every_mm, p.outline_gap_mm, width,
                                    p.outline_gap_jitter)
         if gap_zones is not None:
-            e8 = np.where(cut | ((e8 > 0) & sil) if sil is not None else cut, 255, 0).astype(np.uint8)
+            e8 = mask255(cut | ((e8 > 0) & sil) if sil is not None else cut)
             stroke = cv2.bitwise_and(stroke, draw(e8))
     out = result(sel, e8 > 0, short, stroke)
     if stages:
@@ -7092,7 +7274,7 @@ def positioning(res: Result) -> dict:
 # so their ids cannot be reused while it lives.
 _SIM_PREFIX: list = []
 _SIM_LOCK = threading.Lock()
-SIM_BANDS = 8              # the render paints each layer in this many bands of rows, in parallel
+SIM_AHEAD = 4              # layers of the render blurred at the same time (a float sheet each)
 
 
 def simulate_sheet(res: Result, keep: bool = False) -> np.ndarray:
@@ -7125,37 +7307,40 @@ def simulate_sheet(res: Result, keep: bool = False) -> np.ndarray:
     # canvas * (1 - a) + colour * a, in place.
     r = (int(round(sig * 8 + 1)) | 1) // 2 + 2
     H, W = shape
-    bands = np.linspace(0, H, SIM_BANDS + 1).astype(int)
 
-    def paint(mask, x0, y0, x1, y1, col, b0, b1):
-        """The layer over the rows b0..b1 of the canvas. canvas * (1 - a) + colour * a with OpenCV on
-        3-channel copies of a: the same float32 operations as numpy, without its slow broadcast of
-        a over the 3 channels."""
-        r0, r1 = max(y0, b0), min(y1, b1)
-        if r0 >= r1:
-            return
-        a = 0.97 * mask[r0 - y0:r1 - y0]
-        sub = canvas[r0:r1, x0:x1]
-        cv2.multiply(sub, cv2.merge([1 - a] * 3), dst=sub)
-        cv2.add(sub, cv2.multiply(cv2.merge([a] * 3), col), dst=sub)
-
-    for L in layers[start:]:
+    def spray(L):
+        """(blurred opening, its window, colour) of a layer; None when it paints nothing."""
         check_cancel()
         x, y, w, h = cv2.boundingRect(L.opening)
         if w == 0 or h == 0:
-            continue
+            return None
         x0, y0, x1, y1 = max(0, x - r), max(0, y - r), min(W, x + w + r), min(H, y + h + r)
         mask = cv2.GaussianBlur(L.opening[y0:y1, x0:x1].astype(np.float32) / 255.0, (0, 0), sig)
+        return mask, x0, y0, x1, y1, tuple(float(c) for c in np.asarray(L.color, np.float32)) + (0.0,)
+
+    def paint(sprays, rows):
+        """The layers, in their order, over some rows of the canvas. canvas * (1 - a) + colour * a with
+        OpenCV on 3-channel copies of a: the same float32 operations as numpy, without its slow
+        broadcast of a over the 3 channels."""
+        for mask, x0, y0, x1, y1, col in sprays:
+            r0, r1 = max(y0, rows.start), min(y1, rows.stop)
+            if r0 >= r1:
+                continue
+            a = 0.97 * mask[r0 - y0:r1 - y0]
+            sub = canvas[r0:r1, x0:x1]
+            cv2.multiply(sub, cv2.merge([1 - a] * 3), dst=sub)
+            cv2.add(sub, cv2.multiply(cv2.merge([a] * 3), col), dst=sub)
+
+    # the blurs are independent; each pixel then goes through the same operations: by bands
+    for i in range(start, len(layers), SIM_AHEAD):
+        sprays = run_inner([functools.partial(spray, L) for L in layers[i:i + SIM_AHEAD]])
         check_cancel()
-        col = tuple(float(c) for c in np.asarray(L.color, np.float32)) + (0.0,)
-        # each pixel goes through the same operations: painted band by band, in parallel
-        run_inner([functools.partial(paint, mask, x0, y0, x1, y1, col, b0, b1)
-                   for b0, b1 in zip(bands[:-1], bands[1:])])
+        run_bands(functools.partial(paint, [s for s in sprays if s is not None]), H)
     out = np.empty(canvas.shape, np.uint8)
 
-    def to_bytes(b0, b1):
-        out[b0:b1] = np.clip(canvas[b0:b1], 0, 255).astype(np.uint8)
-    run_inner([functools.partial(to_bytes, b0, b1) for b0, b1 in zip(bands[:-1], bands[1:])])
+    def to_bytes(rows):
+        out[rows] = np.clip(canvas[rows], 0, 255).astype(np.uint8)
+    run_bands(to_bytes, H)
     if keep and layers:
         with _SIM_LOCK:
             _SIM_PREFIX[:] = [(setting, [(L.opening, np.array(L.color)) for L in layers], canvas)]
@@ -7224,15 +7409,17 @@ def layer_view(res: Result, L: Layer, sheet_bgr=(200, 211, 220), bridges: bool =
     ppm = p.px_per_mm
     SW, SH = res.support_px
     ox, oy = res.sup_off_px
-    op = L.opening > 0
-    img = np.empty(op.shape + (3,), np.uint8)
-    img[:] = sheet_bgr
-    # support outline (visual guide, not cut)
-    cv2.rectangle(img, (ox, oy), (ox + SW - 1, oy + SH - 1), (150, 150, 150), 1)
-    light = (L.color.astype(np.float32) * 0.55 + 255 * 0.45).astype(np.uint8)
-    img[op] = light
+    # number of the colour of each pixel, then the colours: 0 material, 1 support outline (visual
+    # guide, not cut), 2 opening, 3 its edge
+    num = np.zeros(L.opening.shape, np.uint8)
+    cv2.rectangle(num, (ox, oy), (ox + SW - 1, oy + SH - 1), 1, 1)
+    np.copyto(num, 2, where=L.opening > 0)
     edge = cv2.morphologyEx(L.opening, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0
-    img[edge] = (40, 40, 40)
+    np.copyto(num, 3, where=edge)
+    light = (L.color.astype(np.float32) * 0.55 + 255 * 0.45).astype(np.uint8)
+    lut = np.zeros((256, 1, 3), np.uint8)
+    lut[:4, 0] = sheet_bgr, (150, 150, 150), light, (40, 40, 40)
+    img = cv2.LUT(cv2.merge([num] * 3), lut)
     if lost:
         sel = _lost_mask(res, L, edge)
         img[sel] = (img[sel] * (1 - LOST_ALPHA) + np.array(LOST_BGR) * LOST_ALPHA).astype(np.uint8)
@@ -7321,41 +7508,38 @@ def opening_without_bridges(res: Result, L: Layer) -> np.ndarray:
 
 
 def layer_overlays(res: Result, L: Layer) -> tuple:
-    """Transparent overlays (BGRA, sheet size) of the bridges, removed details, merged zones and
-    painted flat zones (None when the layer has none), to stack on
+    """Overlays (colour, opacity 0..255 at sheet size) of the bridges, removed details, merged zones
+    and painted flat zones (None when the layer has none), to stack on
     `layer_view(..., bridges=False, lost=False)` so they can be shown or hidden."""
     # colour everywhere, only transparency varies: sharp edges once the image is downscaled
-    shape = L.opening.shape
-    br = np.empty(shape + (4,), np.uint8)
-    br[..., :3] = BRIDGE_BGR
-    a = np.zeros(shape, np.uint8)
-    _draw_bridges(a, res, L, 255)
-    br[..., 3] = a
-    lo = np.empty(shape + (4,), np.uint8)
-    lo[..., :3] = LOST_BGR
-    lo[..., 3] = np.where(_lost_mask(res, L), int(round(255 * LOST_ALPHA)), 0).astype(np.uint8)
-    mg = np.empty(shape + (4,), np.uint8)
-    mg[..., :3] = MERGE_BGR
-    mg[..., 3] = 0 if L.merged is None else np.where(L.merged, int(round(255 * MERGE_ALPHA)), 0).astype(np.uint8)
+    def alpha(m, share):
+        return np.where(m, np.uint8(round(255 * share)), np.uint8(0))
+    br = np.zeros(L.opening.shape, np.uint8)
+    _draw_bridges(br, res, L, 255)
+    lo = alpha(_lost_mask(res, L), LOST_ALPHA)
+    mg = None if L.merged is None or not L.n_merged else alpha(L.merged, MERGE_ALPHA)
     fz = _flat_mask(res, L)
     fl = None
     if fz is not None:
         # light fill and a solid outline: the zone stays readable over the layer
         u8 = fz.astype(np.uint8)
         edge = cv2.morphologyEx(u8, cv2.MORPH_GRADIENT, disk(max(1.0, res.params.px_per_mm * 0.25))) > 0
-        fl = np.empty(shape + (4,), np.uint8)
-        fl[..., :3] = FLAT_BGR
-        fl[..., 3] = np.where(edge, 255, np.where(fz, int(round(255 * FLAT_ALPHA)), 0)).astype(np.uint8)
-    return br, lo, mg, fl
+        fl = np.where(edge, np.uint8(255), alpha(fz, FLAT_ALPHA))
+    return tuple(None if a is None else (bgr, a)
+                 for bgr, a in ((BRIDGE_BGR, br), (LOST_BGR, lo), (MERGE_BGR, mg), (FLAT_BGR, fl)))
 
 
 def delta_e(res: Result, sheet_sim: np.ndarray | None = None) -> float:
     """Mean difference (Lab ΔE) between the original image and the simulated render, over the image area."""
-    a = cv2.cvtColor(original(res.prepared).astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
-    b = cv2.cvtColor(image_sim(res, sheet_sim).astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+    a, b = _lab01(original(res.prepared)), _lab01(image_sim(res, sheet_sim))
     if res.prepared.gray:
         return float(np.abs(a[..., 0] - b[..., 0]).mean())
-    return float(np.sqrt(((a - b) ** 2).sum(axis=2)).mean())
+    d = np.empty(a.shape[:2], np.float32)
+
+    def diff(rows):
+        np.sqrt(((a[rows] - b[rows]) ** 2).sum(axis=2), out=d[rows])
+    run_bands(diff, len(d))
+    return float(d.mean())
 
 
 def layer_stats(L: Layer) -> dict:

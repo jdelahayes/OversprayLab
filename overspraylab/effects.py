@@ -507,7 +507,7 @@ def _disk(r: float) -> np.ndarray:
 
 
 def _u8(b: np.ndarray) -> np.ndarray:
-    return np.where(b, 255, 0).astype(np.uint8)
+    return np.where(b, np.uint8(255), np.uint8(0))
 
 
 def _dist_inside(mask: np.ndarray) -> np.ndarray:
@@ -1281,54 +1281,54 @@ def pass_on(orig: list, out: list, ctx: Context, changed: set, opts: dict) -> se
     """Exclusive stacking: passes the changes made by the effects on to the other layers.
     Returns the layers changed here."""
     n = len(out)
-    gained, lost = {}, {}
+    gained, lost = {}, {}                             # flat indices: the changes are a small part of
+    touched = set()                                   # the image
+
+    def on(m, px):
+        """Which of the pixels `px` the mask `m` paints."""
+        return m.reshape(-1)[px] > 0
+
+    def put(k, px, value):
+        if len(px):
+            m = out[k].copy()
+            m.reshape(-1)[px] = value
+            out[k] = m
+            touched.add(k)
     for i in changed:
-        gained[i] = out[i] & ~orig[i] & 255
+        gained[i] = np.flatnonzero((out[i] > 0) & (orig[i] == 0))
         if i in ctx.under:                            # Overlap: meant to stay under the next layers
-            gained[i] &= ~ctx.under[i] & 255
-        lost[i] = orig[i] & ~out[i] & 255
+            gained[i] = gained[i][~on(ctx.under[i], gained[i])]
+        lost[i] = np.flatnonzero((orig[i] > 0) & (out[i] == 0))
         if ctx.bare is not None:                      # halo left as bare support on purpose
-            lost[i] &= ~ctx.bare & 255
-    touched = set()
+            lost[i] = lost[i][~on(ctx.bare, lost[i])]
     for i in sorted(gained):
-        if not gained[i].any():
-            continue
+        g = gained[i]
         if opts["sync"]:
             for k in range(i + 1, n):                 # darker layers, painted later: they would hide it
-                if (out[k] & gained[i]).any():
-                    out[k] = out[k] & ~gained[i] & 255
-                    touched.add(k)
+                put(k, g[on(out[k], g)], 0)
         else:                                         # the darker layers keep their areas: what they
-            hidden = np.zeros_like(gained[i])         # would hide is not cut in this layer
+            hidden = np.zeros(len(g), bool)           # would hide is not cut in this layer
             for k in range(i + 1, n):
-                hidden |= out[k]
-            hidden &= gained[i]
-            if hidden.any():
-                out[i] = out[i] & ~hidden & 255
-                touched.add(i)
+                hidden |= on(out[k], g)
+            put(i, g[hidden], 0)
     # each spot of the support painted by one layer only: what a layer gained (and still has after
     # the step above) is removed from the lighter layers, painted before and hidden by it anyway.
     # Overlap is kept: it goes under the darker layers on purpose.
     for i in sorted(gained):
-        g = gained[i] & out[i]
-        if not g.any():
-            continue
+        g = gained[i][on(out[i], gained[i])]
         for k in range(i):
-            rm = g & ~ctx.under[k] & 255 if k in ctx.under else g
-            if (out[k] & rm).any():
-                out[k] = out[k] & ~rm & 255
-                touched.add(k)
+            rm = g[~on(ctx.under[k], g)] if k in ctx.under else g
+            put(k, rm[on(out[k], rm)], 0)
     if opts["freed"] != "support":
         for i in sorted(lost):
-            free = lost[i].copy()
+            free = lost[i]
             for k in range(n):                        # already painted by another layer: nothing to do
-                free &= ~out[k] & 255
-            if not free.any():
+                free = free[~on(out[k], free)]
+            if not len(free):
                 continue
             if opts["freed"] == "lighter":
                 if i > 0:
-                    out[i - 1] = out[i - 1] | free
-                    touched.add(i - 1)
+                    put(i - 1, free, 255)
                 continue
             # surrounding layer: each area of the layer (as it was before the effects) gives what was
             # freed in it to the layer found most along its border, or leaves it bare when the
@@ -1342,24 +1342,19 @@ def pass_on(orig: list, out: list, ctx: Context, changed: set, opts: dict) -> se
                 continue
             k3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
             near = cv2.dilate(comp.astype(np.float32), k3).astype(np.int32)   # area touching each border pixel
-            ring = (filled == 0) & (near > 0)
-            union = np.zeros_like(free)
+            ring = np.flatnonzero((filled == 0) & (near > 0))
+            touching = near.reshape(-1)[ring]
+            bare = np.ones(len(ring), bool)
             for m in orig:
-                union |= m
+                bare &= ~on(m, ring)
             cands = [k for k in range(n) if k != i]
-            votes = [np.bincount(near[ring & (out[k] > 0)], minlength=ncomp) for k in cands]
-            votes.append(np.bincount(near[ring & (union == 0)], minlength=ncomp))   # bare support
+            votes = [np.bincount(touching[on(out[k], ring)], minlength=ncomp) for k in cands]
+            votes.append(np.bincount(touching[bare], minlength=ncomp))   # bare support
             best = np.argmax(np.stack(votes), axis=0)          # per area: index in cands (len = bare)
-            sel = free > 0
+            area = comp.reshape(-1)[free]
+            free, to = free[area > 0], best[area[area > 0]]
             for c, k in enumerate(cands):
-                areas = np.nonzero(best == c)[0]
-                areas = areas[areas > 0]
-                if not len(areas):
-                    continue
-                part = sel & np.isin(comp, areas)
-                if part.any():
-                    out[k] = out[k] | _u8(part)
-                    touched.add(k)
+                put(k, free[to == c], 255)
     return touched
 
 
@@ -1370,14 +1365,14 @@ def _cumulative(p) -> bool:
 
 def apply_all(masks: list, effects: dict, p, image_bgr: np.ndarray, off_px: tuple,
               limit: np.ndarray | None = None, opts: dict | None = None, under: dict | None = None,
-              given: dict | None = None, areas: dict | None = None) -> list:
+              given: dict | None = None, areas: dict | None = None, run=None) -> list:
     """Applies the stacks to the colour layer masks (image area), in spraying order.
     `limit`: area the openings must stay in (removed background), None = whole image.
     `opts`: see `options` (exclusive stacking only; None = no passing on).
     `under`: filled with {layer position: what the Overlap effect added under the next layers}.
     `given`: filled, when what the effects remove goes to the surrounding layer, with "zone" (all
     that the layers must paint, before the material limits) and "lost" ({layer: removed from it}).
-    `areas`: see `run_effect`."""
+    `areas`: see `run_effect`. `run`: runs independent functions in parallel (pipeline.run_inner)."""
     orig = list(masks)
     out = list(masks)
     ctx = Context(ppm=p.px_per_mm, off_px=off_px, image_bgr=image_bgr, masks=out,
@@ -1400,8 +1395,10 @@ def apply_all(masks: list, effects: dict, p, image_bgr: np.ndarray, off_px: tupl
         if given is not None and opts["freed"] == "nearest" and any(m.any() for m in lost.values()):
             zone = np.logical_or.reduce([m > 0 for m in out])
             given.update(zone=zone if limit is None else zone & (limit > 0), lost=lost)
-    for i in sorted(done | ctx.touched):
-        out[i] = clean_after(out[i], p, limit)
+    todo = sorted(done | ctx.touched)
+    jobs = [(lambda m=out[i]: clean_after(m, p, limit)) for i in todo]
+    for i, m in zip(todo, run(jobs) if run else [f() for f in jobs]):
+        out[i] = m
     if under is not None:
         under.update(ctx.under)
     return out

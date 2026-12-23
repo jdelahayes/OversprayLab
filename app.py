@@ -131,6 +131,18 @@ def png_b64(img: np.ndarray, max_side: int = 1100) -> str:
     return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode()
 
 
+def tint_b64(color_bgr, alpha: np.ndarray, max_side: int = 1100) -> str:
+    """png_b64 of an image of one colour, transparency = `alpha` (0..255): only that is downscaled."""
+    h, w = alpha.shape
+    s = max_side / max(h, w)
+    if s < 1:
+        alpha = cv2.resize(alpha, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
+    img = np.empty(alpha.shape + (4,), np.uint8)
+    img[..., :3] = color_bgr
+    img[..., 3] = alpha
+    return png_b64(img, max_side)
+
+
 PREVIEW_MAX = 1100  # longest side of the preview images (px)
 
 
@@ -355,14 +367,18 @@ def with_exclusion(sess, m, zid: str):
     ex = (sess.get("exmasks") or {}).get(zid)
     if ex is None:
         return m
-    return np.where(ex > 0, 0, 255 if m is None else m).astype(np.uint8)
+    return np.where(ex > 0, np.uint8(0), np.uint8(255) if m is None else m).astype(np.uint8)
+
+
+def pick_mask_ids(sess) -> set:
+    """Ids of the points of the picked colours that have a mask or an excluded area."""
+    return {*(sess.get("pickmasks") or {}), *(k for k in (sess.get("exmasks") or {}) if k.startswith("c"))}
 
 
 def pick_masks(sess) -> dict:
     """Where each point of the picked colours has an effect: {mask id: mask (full source image)}."""
     own = sess.get("pickmasks") or {}
-    ids = {*own, *(k for k in (sess.get("exmasks") or {}) if k.startswith("c"))}
-    return {k: with_exclusion(sess, own.get(k), k) for k in ids}
+    return {k: with_exclusion(sess, own.get(k), k) for k in pick_mask_ids(sess)}
 
 
 def fx_areas(sess, p, lay, shape) -> dict:
@@ -807,19 +823,30 @@ def compute(sess, data):
     key = (tuple(getattr(p, k) for k in PREP_KEYS) + p.detail_settings()[:3]
            + (lay.src_rect, tuple(round(v, 3) for v in lay.vis_mm))
            + ((sess.get("fg_ver", 0),) if p.pre_remove_bg else ()) + (sess.get("flat_ver", 0),)
-           + ((sess.get("pick_ver", 0),) if pl.by_picks(p) and pick_masks(sess) else ()))
+           + ((sess.get("pick_ver", 0),) if pl.by_picks(p) and pick_mask_ids(sess) else ()))
+    regions = None
     if sess.get("prep_key") != key:
+        def on_image(resized, raw, fg):
+            # the key-detail lines depend on the image only: searched while its tones are computed
+            nonlocal regions
+            if p.outline:
+                regions = zone_regions(sess, lay, resized.shape[:2])
+                pl.prefetch_early(resized, raw, fg, p, regions)
         try:
             sess["prep"] = pl.prepare(sess["img"], p, lay, sess.get("fg") if p.pre_remove_bg else None,
                                       with_exclusion(sess, sess["flatmask"], "auto") if sess.get("flatmask") is not None else None,
-                                      flat_forced(sess), pick_masks(sess), (sess.get("exmasks") or {}).get("auto"))
+                                      flat_forced(sess), pick_masks(sess), (sess.get("exmasks") or {}).get("auto"),
+                                      on_image)
         except pl.PickError as e:
             return jsonify(error=str(e)), 422
         sess["prep_key"] = key
     # where the computed area lies in the source: brings the picked lines (source fractions) to it
     sess["prep"].src_map = (lay.src_rect, (sess["img"].shape[1], sess["img"].shape[0]))
     # Key-detail mask (painted in the Masks tab, outline mask), brought to the computed image area
-    regions = zone_regions(sess, lay, sess["prep"].labels.shape) if p.outline else {}
+    if not p.outline:
+        regions = {}
+    elif regions is None:
+        regions = zone_regions(sess, lay, sess["prep"].labels.shape)
     sess["prep"].subject = subject_area(sess, lay, sess["prep"].labels.shape, p.outline_subject_mask)
     if p.outline_subject and sess["prep"].subject is None:
         warnings.append(f"Silhouette : le masque {SILHOUETTE_MASK_NAMES[p.outline_subject_mask]} est vide "
@@ -1007,7 +1034,7 @@ def compute(sess, data):
             # registration marks + layer-number notches (sheet coordinates, mm), drawn by the browser
             "reg": pl.reg_shapes_json(pl.registration_shapes(res, L.index, L.part)[0]),
             **cached((kid, "overlays"), lambda: {
-                k: (png_b64(o, 900) if o is not None and (k != "img_merged" or L.n_merged) else None)
+                k: (tint_b64(*o, 900) if o is not None else None)
                 for k, o in zip(("img_bridges", "img_lost", "img_merged", "img_flat"), pl.layer_overlays(res, L))}),
             # how well the material is held (structural bridges): asked for when shown
             # (/api/support_map), unless already made for this cut
@@ -1877,14 +1904,16 @@ def running_here(port: int) -> bool:
 
 # Functions timed when the preference "Log computation times" is on (see overspraylab.timings)
 timings.instrument(vars(pl), (
-    "prepare", "pick_refs", "pick_labels", "preprocess_image", "flatten_auto", "majority_filter", "tone_histogram", "resolve_layout",
+    "prepare", "pick_refs", "pick_labels", "preprocess_image", "flatten_auto", "flatten_zones", "majority_filter", "tone_histogram", "resolve_layout",
     "build", "recolor", "rebridge", "clean_mask", "exclusive_layers", "trim_taken", "fill_gaps", "outline_entries",
     "lines_into_layers", "merge_line_islands", "subject_silhouette", "detect_key_details", "_picked_lines", "gap_lines", "_line_candidates",
-    "_compute_candidates", "_image_grad", "_line_response", "thin_features", "_along_contours", "_crest", "_fdog_strength",
+    "_compute_candidates", "_image_grad", "_line_response", "thin_features", "_along_contours", "_crest", "_fdog_strength", "_follow", "_close_lines",
     "run_layer_jobs", "layer_job", "_parts_job", "strict_again", "fill_specks", "apply_manual_bridges", "merge_zones", "hold_material", "add_bridges",
     "add_struct_bridges", "_thin_close", "_ray_bridge", "_still_weak", "late_manual",
     "loose_pieces", "vectorize", "image_sim", "simulate_sheet", "delta_e",
     "layer_view", "layer_overlays", "opening_without_bridges", "registration_shapes", "positioning"))
+# effects of the layers: the stacks, what they pass on to the other layers, the material limits
+timings.instrument(vars(fxmod), ("apply_all", "pass_on", "clean_after"))
 # stencil pieces: a layer's split (_make: seam search, lost material, crossings, holes), the crosses
 # of the pieces (all layers), the cut of the pieces (export)
 timings.instrument(vars(splitmod), ("layer_split", "_make", "_search", "_lost", "_crossings", "_holes",
@@ -1894,7 +1923,7 @@ timings.instrument(vars(partsmod), ("split_layer", "_split", "_seams", "_tip_sea
 # mechanical analysis (structural bridges, support map): the grid, the factorisation and its solve
 timings.instrument(vars(mechmod), ("mobility", "reference", "sim_grid", "solve", "fine_grid", "refine_zone",
                                     "solve_fine", "_reach"))
-timings.instrument(globals(), ("compute", "pre_view", "png_b64", "rgba_b64", "zone_regions", "subject_area"))
+timings.instrument(globals(), ("compute", "pre_view", "png_b64", "rgba_b64", "tint_b64", "zone_regions", "subject_area"))
 
 
 def main() -> None:

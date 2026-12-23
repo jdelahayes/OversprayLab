@@ -65,8 +65,10 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   strength map is cached (LRU of 4, keyed by a hash of the channels). An iterative ETF flow gave
   the same lines, rounded T-junctions and was 3x slower: not used.
 - Step 1 of `detect_key_details` (candidate lines + strength, image only) is cached and started in
-  the background at the start of `build` (`_line_candidates`, `_prefetch_lines`), keyed by the
-  identity of `prep.resized` and the zone settings it uses (`_cand_key`): a new setting that
+  the background as soon as the image is preprocessed, while `prepare` still computes the tones
+  (`prefetch_early`; again at the start of `build`, `_prefetch_lines`), keyed by the content of
+  `prep.resized` (`image_digest`: the number of layers or the detail do not change it) and the zone
+  settings it uses (`_cand_key`): a new setting that
   changes the candidates must be added to that key.
 - An outline stencil excluded from the colour layers (exclusive stacking) makes `build` compute the
   colour layers twice: the first time without the automatic bridges (`FIRST_PASS_BRIDGES`, author's
@@ -95,6 +97,17 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   saturates at 1 on every line and leaves the sensitivity without effect); lines = crest of the
   smoothed logits (a skeleton gave the same lines 5x slower). Uses `outline_follow_mm`
   (advised 8 mm); the zone's channel setting is ignored (hidden in the UI).
+
+## Speed of the steps before the bridges
+
+- Whole-image steps are the cost here (a few ms each, many of them): `mask255(b)` instead of
+  `np.where(b, 255, 0).astype(np.uint8)` (64-bit detour), a table `keep[lab]` instead of `np.isin`,
+  flat indices when few pixels change (`pass_on`, `_follow`, `fill_gaps`), `run_bands` for per-pixel
+  arithmetic (bands small enough for the cache). `run_inner` / `run_bands` must not be nested.
+- `trim_taken` works in windows around the pixels taken; a part or a piece cut by the side of its window
+  makes it start again wider, then on the whole image: same result as on the whole image, always.
+- All of it was checked bit for bit against the former code (openings, lost details, answer of
+  `/api/compute`) on 8 projects and ~240 settings: keep it so when changing these functions.
 
 ## Colour modes
 
