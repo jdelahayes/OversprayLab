@@ -231,6 +231,8 @@ def api_downscale():
             sess["flatforce"][zid] = fit(m)
         for zid, m in (sess.get("pickmasks") or {}).items():
             sess["pickmasks"][zid] = fit(m)
+        for zid, m in (sess.get("fxmasks") or {}).items():
+            sess["fxmasks"][zid] = fit(m)
         for zid, m in (sess.get("exmasks") or {}).items():
             sess["exmasks"][zid] = fit(m)
         if sess.get("fg") is not None:
@@ -266,7 +268,7 @@ def api_recommend():
     return jsonify(cache[key])
 
 
-MASK_KEYS = {"outline": "mask", "silhouette": "silmask", "flat": "flatmask", "pick": "pickmasks", "exclude": "exmasks"}
+MASK_KEYS = {"outline": "mask", "silhouette": "silmask", "flat": "flatmask", "pick": "pickmasks", "exclude": "exmasks", "fx": "fxmasks"}
 
 
 @app.post("/api/mask")
@@ -276,7 +278,8 @@ def api_mask():
     outline the outline stencil draws; kind "flat": flat zones (each painted blob takes its main tone;
     zone "auto", or "t<n>": zones forced into the layer of tone n); kind "pick": where a point of the
     picked colours has an effect (zone = id of its mask, "c<n>"); kind
-    "exclude": area taken out of another mask (zone = EXCL_ID), kept apart from it."""
+    "exclude": area taken out of another mask (zone = EXCL_ID), kept apart from it; kind "fx": where an effect acts
+    (zone = id of its mask, "e<n>")."""
     data = request.get_json(force=True)
     sess = SESSIONS.get(data.get("id", ""))
     if not sess:
@@ -296,6 +299,10 @@ def api_mask():
             return jsonify(error="Zone inconnue"), 400
         store = sess.setdefault(key, {})
         sess["pick_ver"] = sess.get("pick_ver", 0) + 1       # changes the tones: new preparation
+    elif key == "fxmasks":
+        if not fxmod.MASK_ID.match(zone):
+            return jsonify(error="Zone inconnue"), 400
+        store = sess.setdefault(key, {})
     elif key == "exmasks":
         if not EXCL_ID.match(zone):
             return jsonify(error="Zone inconnue"), 400
@@ -339,8 +346,8 @@ def api_mask():
 ZONE_ID = re.compile(r"^z\d{1,3}$")
 FLAT_ID = re.compile(r"^t\d{1,2}$")       # flat zones forced into the layer of tone n
 # masks that take an exclusion: those that act on the whole image when empty (key-detail zones, points
-# of the picked colours, general flat mask with the automatic flat areas) and the subject
-EXCL_ID = re.compile(r"^(z\d{1,3}|c\d{1,4}|auto|subject)$")
+# of the picked colours, effects, general flat mask with the automatic flat areas) and the subject
+EXCL_ID = re.compile(r"^(z\d{1,3}|[ce]\d{1,4}|auto|subject)$")
 
 
 def with_exclusion(sess, m, zid: str):
@@ -356,6 +363,14 @@ def pick_masks(sess) -> dict:
     own = sess.get("pickmasks") or {}
     ids = {*own, *(k for k in (sess.get("exmasks") or {}) if k.startswith("c"))}
     return {k: with_exclusion(sess, own.get(k), k) for k in ids}
+
+
+def fx_areas(sess, p, lay, shape) -> dict:
+    """Where each active effect acts, brought to the computed image area: {mask id: boolean mask}
+    (an effect whose mask is empty is absent: it acts everywhere)."""
+    own, ex = sess.get("fxmasks") or {}, sess.get("exmasks") or {}
+    ids = [k for k in fxmod.mask_ids(p.layer_effects, active=True) if k in own or k in ex]
+    return pl.pick_areas({k: with_exclusion(sess, own.get(k), k) for k in ids}, lay.src_rect, shape)
 
 
 def flat_forced(sess) -> dict:
@@ -821,13 +836,17 @@ def compute(sess, data):
     # not searched against the render: pl.render_shapes)
     render_free = () if pl.render_shapes(p) else ("spray_mm",)
     # (the effects: only the active ones count, fxmod.canonical)
+    # (the masks of the effects, by their identity as the others)
+    sess["prep"].fx_areas = fx_areas(sess, p, lay, sess["prep"].labels.shape)
+    fx_ids = sorted(fxmod.mask_ids(p.layer_effects, active=True))
     geom = ({f.name: fxmod.canonical(p.layer_effects) if f.name == "layer_effects" else getattr(p, f.name)
              for f in fields(p)
              if f.name not in ("layer_colors", "primer_color", "px_per_mm_auto", *pl.OUTPUT_KEYS, *pl.CUT_KEYS,
                                *render_free)},
             (sess["prep"], sess.get("mask"), sess.get("silmask"), sess.get("fg"),
              *[m for _, m in sorted((sess.get("zmasks") or {}).items())],
-             *[m for k, m in sorted((sess.get("exmasks") or {}).items()) if k.startswith("z")]))
+             *[m for k, m in sorted((sess.get("exmasks") or {}).items()) if k.startswith("z")],
+             *[(sess.get(key) or {}).get(k) for k in fx_ids for key in ("fxmasks", "exmasks")]))
     old = sess.get("geom")
     if old is not None and "layer_effects" in old[0]:   # session restored from an older dump: raw text
         old = ({**old[0], "layer_effects": fxmod.canonical(old[0]["layer_effects"])}, old[1])
@@ -1209,13 +1228,15 @@ def project_args(sess) -> dict:
     """Painted masks and interface state of the session, as `project_files` arguments."""
     def one(k):
         return png_bytes(sess[k]) if sess.get(k) is not None else None
-    # masks of the picked colours: only those a point still uses (the others: undone or deleted points)
-    picks = ((sess.get("ui") or {}).get("values") or {}).get("color_picks")
-    used = {q[4] for c in pl.parse_color_picks(picks) for q in c["pts"] if len(q) > 4}
+    # masks of the picked colours and of the effects: only those still used (the others: undone or deleted)
+    values = (sess.get("ui") or {}).get("values") or {}
+    picks = values.get("color_picks")
+    used = fxmod.mask_ids(values.get("layer_effects") or "") | {q[4] for c in pl.parse_color_picks(picks) for q in c["pts"] if len(q) > 4}
     return dict(mask_png=one("mask"), subject_png=one("subject"), sil_png=one("silmask"), flat_png=one("flatmask"),
                 flat_force_pngs={zid: png_bytes(m) for zid, m in (sess.get("flatforce") or {}).items()},
                 pick_pngs={k: png_bytes(m) for k, m in (sess.get("pickmasks") or {}).items() if k in used},
-                excl_pngs={k: png_bytes(m) for k, m in (sess.get("exmasks") or {}).items() if k[0] != "c" or k in used},
+                excl_pngs={k: png_bytes(m) for k, m in (sess.get("exmasks") or {}).items() if k[0] not in "ce" or k in used},
+                fx_pngs={k: png_bytes(m) for k, m in (sess.get("fxmasks") or {}).items() if k in used},
                 zone_pngs={zid: png_bytes(m) for zid, m in (sess.get("zmasks") or {}).items()},
                 ui=sess.get("ui"), subject_exact=bool(sess.get("subject_exact")), image_name=sess.get("filename"))
 
@@ -1294,10 +1315,11 @@ def restore_session(info: dict, read, image: tuple[bytes, str], original: tuple[
     mask_b64, coverage = single("masque", "mask")
     sil_b64, sil_coverage = single("masque_silhouette", "silmask")
     flat_b64, flat_coverage = single("masque_aplats", "flatmask")
-    zones, flat_layers, point_masks, excluded = {}, {}, {}, {}
+    zones, flat_layers, point_masks, excluded, effect_masks = {}, {}, {}, {}, {}
     for entry, pattern, key, dest in (("masques_zones", ZONE_ID, "zmasks", zones),
                                       ("masques_aplats_couches", FLAT_ID, "flatforce", flat_layers),
                                       ("masques_points_couleur", pl.PICK_MASK_ID, "pickmasks", point_masks),
+                                      ("masques_effets", fxmod.MASK_ID, "fxmasks", effect_masks),
                                       ("masques_exclusion", EXCL_ID, "exmasks", excluded)):
         for zid, z_name in (proj.get(entry) or {}).items():
             if not (isinstance(zid, str) and pattern.match(zid)):
@@ -1323,7 +1345,7 @@ def restore_session(info: dict, read, image: tuple[bytes, str], original: tuple[
             "zone_masks": zones,
             "silmask": sil_b64, "silmask_coverage": sil_coverage,
             "flatmask": flat_b64, "flatmask_coverage": flat_coverage, "flat_layer_masks": flat_layers,
-            "pick_masks": point_masks, "ex_masks": excluded}
+            "pick_masks": point_masks, "ex_masks": excluded, "fx_masks": effect_masks}
 
 
 @app.post("/api/session/resume")
@@ -1368,6 +1390,7 @@ def api_session_resume():
                    mask=mask, mask_coverage=mask_cov, zone_masks=several("zmasks"), subject=subject,
                    silmask=sil, silmask_coverage=sil_cov, flatmask=flat, flatmask_coverage=flat_cov,
                    flat_layer_masks=several("flatforce"), pick_masks=several("pickmasks"), ex_masks=several("exmasks"),
+                   fx_masks=several("fxmasks"),
                    project=project_state(d, sess.get("snap") if d else None),
                    computed=sess.get("last_out") if sess.get("result") is not None else None)
 
@@ -1453,7 +1476,7 @@ def project_state(d, snap) -> dict:
 
 # session entries kept in a snapshot's dump (the image comes from the files)
 SESSION_DUMP = ("mask", "silmask", "subject", "subject_exact", "fg", "fg_ver", "flat_ver", "flatmask", "zmasks",
-                "flatforce", "pickmasks", "pick_ver", "exmasks", "prep", "prep_key", "result", "geom", "png_cache", "reco", "sem", "material", "ui",
+                "flatforce", "pickmasks", "pick_ver", "exmasks", "fxmasks", "prep", "prep_key", "result", "geom", "png_cache", "reco", "sem", "material", "ui",
                 "last_out")
 
 

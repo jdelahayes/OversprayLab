@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 
 import cv2
@@ -377,6 +378,22 @@ def _param_value(spec: dict, v):
 FREED = ("support", "nearest", "lighter")
 
 
+MASK_ID = re.compile(r"^e\d{1,4}$")
+
+
+def mask_ids(txt: str, active: bool = False) -> set:
+    """Ids of the painted masks used by the effects of a `layer_effects` text (`active`: only by the
+    effects switched on)."""
+    if active:
+        return {a["mask"] for stack in parse(txt).values() for _, a in stack if "mask" in a}
+    try:
+        layers = (json.loads(txt) if txt else {}).get("layers") or {}
+        ids = [f.get("m") for L in layers.values() for f in L.get("fx") or []]
+    except (ValueError, TypeError, AttributeError):
+        return set()
+    return {m for m in ids if isinstance(m, str) and MASK_ID.match(m)}
+
+
 def options(txt: str) -> dict:
     """Options of the effects in exclusive stacking:
     sync: what an effect adds to a layer is removed from the darker layers (painted later, they
@@ -396,7 +413,8 @@ def options(txt: str) -> dict:
 
 
 def parse(txt: str) -> dict[int, list[tuple[str, dict]]]:
-    """Active effects per layer number: {layer: [(type, params), ...]} (empty = no effect)."""
+    """Active effects per layer number: {layer: [(type, params), ...]} (empty = no effect). An effect
+    limited by a painted mask ("m") has its id in the params, key "mask"."""
     if not txt:
         return {}
     try:
@@ -418,8 +436,10 @@ def parse(txt: str) -> dict[int, list[tuple[str, dict]]]:
             if not isinstance(fx, dict) or fx.get("on") is False or fx.get("type") not in EFFECTS:
                 continue
             raw = fx.get("p") or {}
-            stack.append((fx["type"], {s["key"]: _param_value(s, raw.get(s["key"], s["default"]))
-                                       for s in EFFECTS[fx["type"]]["params"]}))
+            args = {s["key"]: _param_value(s, raw.get(s["key"], s["default"])) for s in EFFECTS[fx["type"]]["params"]}
+            if isinstance(fx.get("m"), str) and MASK_ID.match(fx["m"]):
+                args["mask"] = fx["m"]
+            stack.append((fx["type"], args))
         if stack:
             out[idx] = stack
     return out
@@ -1211,6 +1231,24 @@ assert all(e["category"] in CATEGORIES for e in EFFECTS.values())
 # Stack application
 # --------------------------------------------------------------------------
 
+def run_effect(kind: str, m: np.ndarray, ctx: Context, args: dict, areas: dict | None) -> np.ndarray:
+    """One effect on the mask `m`. `areas` ({mask id: boolean image area}): an effect with a mask in it
+    changes nothing outside it, neither its layer nor the others (halo, shadow, blend...)."""
+    area = (areas or {}).get(args.get("mask"))
+    if area is None:
+        return APPLY[kind](m, ctx, args)
+    masks, under, bare = list(ctx.masks), ctx.under.get(ctx.index), ctx.bare
+    new = APPLY[kind](m, ctx, args)
+    for k, old in enumerate(masks):
+        if ctx.masks[k] is not old:
+            ctx.masks[k] = np.where(area, ctx.masks[k], old)
+    if ctx.under.get(ctx.index) is not under:
+        ctx.under[ctx.index] = np.where(area, ctx.under[ctx.index], 0 if under is None else under).astype(np.uint8)
+    if ctx.bare is not bare:
+        ctx.bare = np.where(area, ctx.bare, 0 if bare is None else bare).astype(np.uint8)
+    return np.where(area, new, m)
+
+
 def clean_after(mask: np.ndarray, p, limit: np.ndarray | None) -> np.ndarray:
     """Material limits after the effects: minimum opening, minimum strip, no tiny loose piece of
     material. Small openings are kept (a halftone is made of them)."""
@@ -1332,13 +1370,14 @@ def _cumulative(p) -> bool:
 
 def apply_all(masks: list, effects: dict, p, image_bgr: np.ndarray, off_px: tuple,
               limit: np.ndarray | None = None, opts: dict | None = None, under: dict | None = None,
-              given: dict | None = None) -> list:
+              given: dict | None = None, areas: dict | None = None) -> list:
     """Applies the stacks to the colour layer masks (image area), in spraying order.
     `limit`: area the openings must stay in (removed background), None = whole image.
     `opts`: see `options` (exclusive stacking only; None = no passing on).
     `under`: filled with {layer position: what the Overlap effect added under the next layers}.
     `given`: filled, when what the effects remove goes to the surrounding layer, with "zone" (all
-    that the layers must paint, before the material limits) and "lost" ({layer: removed from it})."""
+    that the layers must paint, before the material limits) and "lost" ({layer: removed from it}).
+    `areas`: see `run_effect`."""
     orig = list(masks)
     out = list(masks)
     ctx = Context(ppm=p.px_per_mm, off_px=off_px, image_bgr=image_bgr, masks=out,
@@ -1352,7 +1391,7 @@ def apply_all(masks: list, effects: dict, p, image_bgr: np.ndarray, off_px: tupl
         m = out[i]
         for kind, args in stack:
             check_cancel()
-            m = APPLY[kind](m, ctx, args)
+            m = run_effect(kind, m, ctx, args, areas)
         out[i] = m
         done.add(i)
     if opts and not _cumulative(p):
@@ -1369,7 +1408,7 @@ def apply_all(masks: list, effects: dict, p, image_bgr: np.ndarray, off_px: tupl
 
 
 def apply_alone(mask: np.ndarray, stack: list, p, image_bgr: np.ndarray, off_px: tuple,
-                below: list) -> np.ndarray:
+                below: list, areas: dict | None = None) -> np.ndarray:
     """Applies a stack to a stencil painted over the others (outline stencils: key details,
     silhouette, lines-only style). `below`: masks of the layers painted before it, numbered from 1
     (image area), seen by the effects but never changed: only this stencil changes, what an effect
@@ -1380,5 +1419,5 @@ def apply_alone(mask: np.ndarray, stack: list, p, image_bgr: np.ndarray, off_px:
     m = mask
     for kind, args in stack:
         check_cancel()
-        m = APPLY[kind](m, ctx, args)
+        m = run_effect(kind, m, ctx, args, areas)
     return clean_after(m, p, None)

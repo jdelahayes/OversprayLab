@@ -956,6 +956,7 @@ class Prepared:
     # area the colouring-book limits are limited to (option `line_zones_mask`), computed image size
     # (set by the server for each computation; None = the whole image)
     zones_area: np.ndarray | None = None
+    fx_areas: dict | None = None         # painted masks of the effects {id: boolean image area}
     # ((x0, y0, x1, y1) part of the source image computed, (width, height) of the source), set by
     # the server: brings the picked lines (`outline_picks`, source fractions) to the image area
     src_map: tuple | None = None
@@ -4892,7 +4893,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
     if fx:
         limit = None if prep.fg is None else np.where(prep.fg, 255, 0).astype(np.uint8)
         cleaned_all = fxmod.apply_all(cleaned_all, fx, p, prep.resized, prep.off_px, limit,
-                                      fxmod.options(p.layer_effects), fx_under, fx_given)
+                                      fxmod.options(p.layer_effects), fx_under, fx_given, prep.fx_areas)
     excl = not cumulative(p)
     if excl:                              # each spot painted by one layer only (material limits)
         cleaned_all = exclusive_layers(cleaned_all, targets, p, extra_area, fx_under, exempts)
@@ -5147,7 +5148,7 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
             n_out = len(layers) + 1
             if fx_all.get(n_out):          # effects of the outline stencil: on it alone
                 cleaned = fxmod.apply_alone(cleaned, fx_all[n_out], p, prep.resized, prep.off_px,
-                                            cleaned_all + out_masks)
+                                            cleaned_all + out_masks, prep.fx_areas)
             out_masks.append(cleaned)
             o = dict(pos=len(layers), n_out=n_out, g=g, base=place(cleaned), color=color, target=target,
                      lost=lost, exclusive=bool(excl and color_ids and group_exclusive(p, groups[g])))
@@ -6272,7 +6273,7 @@ def line_stencils(prep: Prepared, p: Params, entries: list, groups: dict, suppor
         cleaned = clean_mask(target, p)
         lost = cv2.bitwise_xor(cleaned, target)
         if fx and fx.get(i + 1):
-            cleaned = fxmod.apply_alone(cleaned, fx[i + 1], p, prep.resized, prep.off_px, done)
+            cleaned = fxmod.apply_alone(cleaned, fx[i + 1], p, prep.resized, prep.off_px, done, prep.fx_areas)
         done.append(cleaned)
         opening = place(cleaned)
         mine = by_layer.get(i + 1, [])

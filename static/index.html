@@ -2105,15 +2105,18 @@
         <button type="button" class="vt-opt vt-ico mkind" data-kind="silhouette" aria-pressed="false" aria-label="Masque silhouette" title="Masque silhouette (contour tracé) : zone dont le contour est tracé par les contours"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c1-4.3 4-6.8 7.5-6.8s6.5 2.5 7.5 6.8"/></svg><i class="mdot"></i></button>
         <button type="button" class="vt-opt vt-ico mkind" data-kind="flat" aria-pressed="false" aria-label="Masque aplats" title="Masque aplats : chaque zone peinte (ou objet sélectionné) est remplie de sa teinte principale, sans îlots d'autres teintes (tolérance : section Simplification)"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13 11 6l7 7-7 7z" fill="currentColor" fill-opacity=".35"/><path d="M8 3l3 3"/><path d="M19.5 15.5s1.5 2 1.5 3a1.5 1.5 0 0 1-3 0c0-1 1.5-3 1.5-3z" fill="currentColor"/></svg><i class="mdot"></i></button>
         <button type="button" class="vt-opt vt-ico mkind" id="mKindPick" data-kind="pick" hidden aria-pressed="false" aria-label="Masque du point de couleur" title="Masque du point de couleur : zone dans laquelle le point choisi capte sa couleur (vide : toute l'image)"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg><i class="mdot"></i></button>
+        <button type="button" class="vt-opt vt-ico mkind" id="mKindFx" data-kind="fx" hidden aria-pressed="false" aria-label="Masque de l'effet" title="Masque de l'effet : zone dans laquelle l'effet choisi agit (vide : toute l'image)"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z" fill="currentColor" fill-opacity=".35"/></svg><i class="mdot"></i></button>
       <span class="mzones" id="mZones" hidden role="group" aria-label="Zone de contours à peindre"></span>
       <span class="mzones" id="mFlat" hidden role="group" aria-label="Couche de l'aplat à peindre"></span>
       <span class="mzones" id="mPick" hidden role="group" aria-label="Point de couleur dont le masque est peint"></span>
+      <span class="mzones" id="mFx" hidden role="group" aria-label="Effet dont le masque est peint"></span>
       <select id="maskKind" hidden aria-label="Masque à peindre" title="Masque à peindre" style="width:auto; flex:none">
         <option value="outline">Masque contours (toutes les zones)</option>
         <option value="subject">Masque sujet (fond supprimé)</option>
         <option value="silhouette">Masque silhouette (contour tracé)</option>
         <option value="flat">Masque aplats</option>
         <option value="pick">Masque du point de couleur</option>
+        <option value="fx">Masque de l'effet</option>
       </select>
       </span>
       <span class="mgroup">
@@ -4120,6 +4123,7 @@ function fxSave(s, compute = true) {
   $("layer_effects").value = (Object.keys(s.layers).length || custom) ? JSON.stringify(s) : "";
   renderFx(true); updateSummaries();
   if (compute) schedule();
+  if (VIEW === "mask" && maskKind() === "fx") render();       // the effect shown may be gone or moved
 }
 // What a layer paints: a colour layer (not an outline stencil, nor the primer, layer 0)
 const isPaint = L => L.kind !== "outline" && L.kind !== "primer";
@@ -4152,7 +4156,7 @@ function fxFmt(spec, v) {
 }
 function fxSummary(f) {
   const d = FXCAT[f.type]; if (!d) return "";
-  return d.params.filter(q => fxShown(q, f)).map(q => fxFmt(q, fxValue(q, f))).join(" · ");
+  return d.params.filter(q => fxShown(q, f)).map(q => fxFmt(q, fxValue(q, f))).concat(fxMasked(f) ? [I18N.t("masque")] : []).join(" · ");
 }
 // Active effects of a layer (for the layer cards)
 function fxActive(n) {
@@ -4202,7 +4206,9 @@ function renderFx(force) {
           <button type="button" class="fxtog" aria-expanded="${open}" title="${escH(d.tip)}"><span class="chev" aria-hidden="true">${open ? "▾" : "▸"}</span><span class="fxname">${escH(d.label)}</span><span class="fxsum" data-noi18n>${escH(fxSummary(f))}</span></button>
           <button type="button" class="fxdel" aria-label="Supprimer l'effet" title="Supprimer cet effet">×</button>
         </div>
-        <div class="fxparams"${open ? "" : " hidden"}>${d.params.map(q => fxParamHtml(f, q)).join("")}</div>
+        <div class="fxparams"${open ? "" : " hidden"}>${d.params.map(q => fxParamHtml(f, q)).join("")}
+          <div class="cpkzone"><button type="button" class="vt-small vt-opt fxmask" aria-pressed="${fxMasking() && fxCur()?.f.id === f.id}" title="Peindre la zone de l'image dans laquelle cet effet agit (onglet Masques). Enfoncé : son masque est affiché ; recliquer revient à la vue précédente">Zone d'effet</button>
+            <span class="v">${areaText(f.m, FXM.cov)}</span></div></div>
       </div>`;
     }).join("");
     return `<div class="fxlayer${L.on ? "" : " off"}${Ly.orphan ? " orphan" : ""}" data-l="${Ly.n}">
@@ -4246,9 +4252,11 @@ function setupFx() {
     if (t.classList.contains("fxcopy")) {
       const src = fxLayerOf(s, ly.dataset.l), to = t.value; if (!to) return;
       const targets = to === "all" ? fxLayers().filter(o => !o.orphan && String(o.n) !== ly.dataset.l).map(o => o.n) : [to];
-      targets.forEach(n => { s.layers[n] = { on: true, fx: src.fx.map(f => ({ ...f, id: fxId(), p: { ...f.p } })) }; });
+      const send = [];
+      targets.forEach(n => { s.layers[n] = { on: true, fx: src.fx.map(f => fxCloneMask(s, { ...f, id: fxId(), p: { ...f.p } }, send)) }; });
       status(to === "all" ? "Effets copiés vers toutes les couches" : `Effets copiés vers la couche ${to}`);
-      return fxSave(s);
+      fxSave(s);
+      return send.forEach(k => sendMask(k));
     }
     if (t.classList.contains("fxlon")) { fxLayerOf(s, ly.dataset.l).on = t.checked; return fxSave(s); }
     const hit = it && fxFind(s, it.dataset.id); if (!hit) return;
@@ -4280,6 +4288,7 @@ function setupFx() {
       const id = it.dataset.id; FXOPEN.has(id) ? FXOPEN.delete(id) : FXOPEN.add(id);
       return renderFx(true);
     }
+    if (e.target.closest(".fxmask")) return fxOpenMask(it.dataset.id);
     if (e.target.closest(".fxdel")) {
       const s = fxState(), hit = fxFind(s, it.dataset.id); if (!hit) return;
       hit.L.fx.splice(hit.i, 1); FXOPEN.delete(it.dataset.id);
@@ -4331,7 +4340,7 @@ function setupFx() {
     e.preventDefault();
     const s = fxState(), hit = fxFind(s, id); if (!hit) return;
     const copy = e.ctrlKey || e.metaKey;
-    const f = copy ? { ...hit.f, id: fxId(), p: { ...hit.f.p } } : hit.f;
+    const send = [], f = copy ? fxCloneMask(s, { ...hit.f, id: fxId(), p: { ...hit.f.p } }, send) : hit.f;
     const dest = fxReceive(s, d.ly.dataset.l);      // before the move: the effect still counts where it was
     if (!copy) hit.L.fx.splice(hit.i, 1);
     let j = dest.fx.length;
@@ -4339,6 +4348,7 @@ function setupFx() {
     dest.fx.splice(j, 0, f);
     if (FXOPEN.has(id)) FXOPEN.add(f.id);
     fxSave(s);
+    send.forEach(k => sendMask(k));
   });
 }
 // Layer card badge: number of active effects, click = settings of that layer
@@ -5118,6 +5128,7 @@ async function init() {
     $("flat_exempt").value = [...s].sort((a, b) => a.slice(1) - b.slice(1)).join(",");
     flatTolToField(); schedule();
   });
+  $("mFx").addEventListener("click", e => { const c = e.target.closest(".fchip"); if (c) { SEM_LAST = null; FXM.sel = c.dataset.id; render(); renderFx(true); } });
   $("mPick").addEventListener("click", e => { const c = e.target.closest(".fchip"); if (c) { SEM_LAST = null; cpkSelect(+c.dataset.i, +c.dataset.n); } });
   $("mFlat").addEventListener("click", e => { const c = e.target.closest(".fchip"); if (c) flatSelect(c.dataset.f); });
   setupMaskBg();
@@ -5368,7 +5379,7 @@ function setSession(j, name) {
   // paints chosen per layer / tone: they matched the tones of the former image (a project
   // opened puts its own back afterwards)
   $("layer_colors").value = ""; $("layer_locks").value = ""; showPaletteChoice(""); PAL_LAST = "";
-  createMask(); createSubj(); createSil(); createFlat(); createPickMasks(); createEx();
+  createMask(); createSubj(); createSil(); createFlat(); createPickMasks(); createFxMasks(); createEx();
   $("crop_ratio").value = "free";
   $("image_scale").value = 100; $("image_pos_x").value = 50; $("image_pos_y").value = 50;
   setHF(1); $("keep_ratio").checked = true;
@@ -5522,6 +5533,7 @@ function loadMaskImage(src, coverage, kind = "outline:z1") {
       if (kind === "subject") createSubj(); else if (kind === "silhouette") createSil();
       else if (kind.startsWith("flat:")) { const fc = flatCanvas(kind.slice(5)); fc.getContext("2d").clearRect(0, 0, fc.width, fc.height); }
       else if (isPickMask(kind)) PKM.cv[kind.slice(5)] = maskCanvas();
+      else if (isFxMask(kind)) FXM.cv[kind.slice(3)] = maskCanvas();
       else if (isEx(kind)) EXV.cv[kind.slice(3)] = maskCanvas();
       else { const zid = kind.slice(8); ZCV[zid] = maskCanvas(); ZOBJ[zid] = false; if (zid === ZONE_CUR) MASK = ZCV[zid]; }
       const CV = maskCv(kind), c = CV.getContext("2d");
@@ -5537,6 +5549,7 @@ function loadMaskImage(src, coverage, kind = "outline:z1") {
       else if (kind === "silhouette") { SIL_EMPTY = !(coverage > 0); silInfo(coverage); }
       else if (kind.startsWith("flat:")) { FLAT_COVS[kind.slice(5)] = coverage > 0 ? coverage : 0; flatInfo(); }
       else if (isPickMask(kind)) PKM.cov[kind.slice(5)] = coverage || 0.1;
+      else if (isFxMask(kind)) FXM.cov[kind.slice(3)] = coverage || 0.1;
       else if (isEx(kind)) EXV.cov[kind.slice(3)] = coverage || 0.1;
       else if (kind.slice(8) === ZONE_CUR) { MASK_EMPTY = !(coverage > 0); maskInfo(coverage); }
       MASKV[kind] = { png: coverage > 0 ? CV.toDataURL("image/png") : null, exact: false };
@@ -5605,7 +5618,7 @@ function saveResume() {
     sessionStorage.setItem(RESUME_KEY, JSON.stringify({
       sid: SID, ui: uiState(), name: PROJECT_NAME, note: PROJECT_NOTE, file: IMG_FILE,
       upToDate: !!LAST && !DIRTY && CALC_KEY === snapKey(), saved: isSaved(), snapKey: SNAP_KEY,
-      dir: PROJ.dir, snap: PROJ.current, view: VIEW, kind: maskKind(), zone: ZONE_CUR, flat: FLAT_CUR,
+      dir: PROJ.dir, snap: PROJ.current, view: VIEW, kind: maskKind(), zone: ZONE_CUR, flat: FLAT_CUR, fx: FXM.sel,
       zobj: { ...ZOBJ }, silObj: !!MASK_OBJ.silhouette, flatObj: !!MASK_OBJ.flat }));
   } catch (e) { /* storage unavailable: the reloaded page starts empty */ }
 }
@@ -5635,6 +5648,7 @@ async function resumeSession() {
   if (s.flat && (FLAT_COVS[s.flat] > 0 || flatTargets().some(t => t.id === s.flat))) flatSelect(s.flat);
   if (s.zone && zState().zones.some(z => z.id === s.zone)) zoneSelect(s.zone);
   if (s.view && $("tabs").querySelector(`button[data-v="${s.view}"]`)) VIEW = s.view;
+  FXM.sel = s.fx || null;
   if (s.kind && [...$("maskKind").options].some(o => o.value === s.kind)) $("maskKind").value = s.kind;
   render(); renderSnaps();
   status("Session reprise après le rechargement de la page");
@@ -5657,9 +5671,10 @@ async function applyOpened(j, name) {
   if (j.flatmask) await loadMaskImage(j.flatmask, j.flatmask_coverage, "flat:auto");
   for (const [fid, m] of Object.entries(j.flat_layer_masks || {})) await loadMaskImage(m.png, m.coverage, "flat:" + fid);
   for (const [k, m] of Object.entries(j.pick_masks || {})) await loadMaskImage(m.png, m.coverage, "pick:" + k);
+  for (const [k, m] of Object.entries(j.fx_masks || {})) await loadMaskImage(m.png, m.coverage, "fx:" + k);
   for (const [k, m] of Object.entries(j.ex_masks || {})) await loadMaskImage(m.png, m.coverage, "ex:" + k);
   if (j.subject && !j.subject.png) { FG_OVERLAY = j.subject.overlay; subjInfo(j.subject); }     // excluded areas only
-  renderCpkList();
+  renderCpkList(); renderFx(true);
   PROJ = j.project || PROJ;
   render();
   await recommend(false);
@@ -6308,14 +6323,14 @@ let SUBJ = null, SUBJ_EMPTY = true, FG_OVERLAY = null, SUBJ_SENDING = null;
 let SUBJ_EXACT = false;
 let OUT_INFO = "", SUBJ_INFO = "";
 const maskKind = () => $("maskKind").value;
-const MASK_COLORS = { outline: "#e61e1e", subject: "#1fbf4f", silhouette: "#1f6fe6", flat: "#ff8c00", pick: "#e01ee0", ex: "#000000" };
+const MASK_COLORS = { outline: "#e61e1e", subject: "#1fbf4f", silhouette: "#1f6fe6", flat: "#ff8c00", pick: "#e01ee0", fx: "#00c8e6", ex: "#000000" };
 // display colours offered for the masks (only the display: the server reads the transparency)
 const MASK_PALETTE = [["Rouge", "#e61e1e"], ["Vert", "#1fbf4f"], ["Bleu", "#1f6fe6"], ["Jaune", "#f5d000"],
   ["Orange", "#ff8c00"], ["Magenta", "#e01ee0"], ["Cyan", "#00c8e6"], ["Violet", "#8a2be2"], ["Noir", "#000000"], ["Blanc", "#ffffff"]];
 // mask icons: the one shown is pressed, each with a bar of its display colour
 function syncMaskKinds() {
   if ($("mZones")) $("mZones").hidden = maskKind() !== "outline";
-  renderFlatChips(); renderPickChips();
+  renderFlatChips(); renderPickChips(); renderFxChips();
   $("optDetect").setAttribute("aria-pressed", String($("mDetect").checked));
   document.querySelectorAll(".mkind").forEach(b => {
     b.setAttribute("aria-pressed", String(b.dataset.kind === maskKind()));
@@ -6346,11 +6361,11 @@ function setupMaskLook() {
     syncMaskKinds();
   });
 }
-const MASK_NAMES = { outline: "contours", subject: "sujet", silhouette: "silhouette", flat: "aplats", pick: "point de couleur", ex: "zones exclues" };
+const MASK_NAMES = { outline: "contours", subject: "sujet", silhouette: "silhouette", flat: "aplats", pick: "point de couleur", fx: "effet", ex: "zones exclues" };
 // Third mask: area whose outline the outline stencil draws (option "Draw the silhouette")
 let SIL = null, SIL_EMPTY = true, SIL_INFO = "", SIL_SENDING = null;
 // masks containing an object selection (exact outline): kept exact when copied into the subject mask
-const MASK_OBJ = { outline: false, silhouette: false, flat: false, pick: false };
+const MASK_OBJ = { outline: false, silhouette: false, flat: false, pick: false, fx: false };
 // Fourth mask: flat zones (each painted blob takes its main tone)
 // one canvas per target: "auto" (main tone of each zone) or "t<n>" (zones forced into the layer of
 // tone n); mask kind "flat" = the target shown (FLAT_CUR), "flat:<id>" = a given one
@@ -6361,8 +6376,8 @@ const flatKey = id => "flat:" + id;
 const flatId = k => k === "flat" ? FLAT_CUR : String(k).slice(5);
 const isFlat = k => k === "flat" || String(k).startsWith("flat:");
 const flatEmpty = () => !Object.values(FLAT_COVS).some(c => c > 0);
-const maskCv = k => isEx(k) ? exCanvas(k.slice(3)) : k === "subject" ? SUBJ : k === "silhouette" ? SIL : isFlat(k) ? flatCanvas(flatId(k)) : isPickMask(k) ? pickCanvas(pickMaskId(k)) : String(k).startsWith("outline:") ? zoneCanvas(k.slice(8)) : MASK;
-const createFor = k => k === "subject" ? createSubj : k === "silhouette" ? createSil : isFlat(k) ? createFlat : isPickMask(k) ? createPickMasks : createMask;
+const maskCv = k => isEx(k) ? exCanvas(k.slice(3)) : k === "subject" ? SUBJ : k === "silhouette" ? SIL : isFlat(k) ? flatCanvas(flatId(k)) : isPickMask(k) ? pickCanvas(pickMaskId(k)) : isFxMask(k) ? fxCanvas(fxMaskId(k)) : String(k).startsWith("outline:") ? zoneCanvas(k.slice(8)) : MASK;
+const createFor = k => k === "subject" ? createSubj : k === "silhouette" ? createSil : isFlat(k) ? createFlat : isPickMask(k) ? createPickMasks : isFxMask(k) ? createFxMasks : createMask;
 // Fifth mask: where a point of the picked colours has an effect, one canvas per mask id ("c<n>",
 // 5th value of the point in `color_picks`); mask kind "pick" = the point selected (cpkPt), "pick:<id>"
 // = a given one. A point gets its id at its first stroke (`fresh` until then); empty = everywhere.
@@ -6412,8 +6427,8 @@ function pickMaskOwn(id, empty) {
   $("color_picks").value = JSON.stringify(list); PKM.fresh = null;
   return true;
 }
-const pickAreaText = pt => {
-  const own = pt[4] && PKM.cov[pt[4]], ex = pt[4] && exCov(pt[4]);
+const areaText = (id, covs) => {       // mask `id` and its exclusion, for the settings of its owner
+  const own = id && covs[id], ex = id && exCov(id);
   return `${own > 0 ? `${own} % de l'image` : "toute l'image"}${ex > 0 ? `, sauf ${ex} %` : ""}`;
 };
 async function sendPickMask(id) {
@@ -6439,20 +6454,105 @@ function cpkOpenMask(i) {        // button of the list: paint the mask of the po
   $("maskKind").value = "pick"; VIEW = "mask"; SEL = null; SEM_LAST = null;
   cpkSelect(i);
 }
+// Sixth mask: where an effect acts, one canvas per mask id ("e<n>", key "m" of the effect in
+// `layer_effects`), as for the points: id given at the first stroke, empty = everywhere. Mask kind
+// "fx" = the effect chosen (FXM.sel, its id), "fx:<id>" = a given mask.
+const FXM = { cv: {}, cov: {}, sending: {}, fresh: null, sel: null, back: "preview" };
+const isFxMask = k => k === "fx" || String(k).startsWith("fx:");
+const fxMasked = f => !!f.m && (FXM.cov[f.m] > 0 || exCov(f.m) > 0);
+const fxAll = (s = fxState()) => Object.keys(s.layers).map(Number).sort((a, b) => a - b)
+  .flatMap(n => s.layers[n].fx.filter(f => FXCAT[f.type]).map(f => ({ n, f })));
+function fxCur(s) { const l = fxAll(s); return l.find(o => o.f.id === FXM.sel) || l[0] || null; }
+const fxMasking = () => SEL === null && VIEW === "mask" && maskKind() === "fx" && !!fxCur();
+function fxNewMask(s) {          // id never used in the session, undone masks included
+  return "e" + (Math.max(0, ...Object.keys(MASKV).filter(k => /^(fx|ex):e/.test(k)).map(k => +k.split(":e")[1]),
+                         ...fxAll(s).map(o => o.f.m ? +o.f.m.slice(1) : 0)) + 1);
+}
+function fxMaskCur() {
+  const c = fxCur(); if (!c) return null;
+  return c.f.m || FXM.fresh || (FXM.fresh = fxNewMask());
+}
+const fxMaskId = k => k === "fx" ? fxMaskCur() : String(k).slice(3);
+const fxCanvas = id => FXM.cv[id] || (FXM.cv[id] = maskCanvas());
+function createFxMasks() {       // new image: the effects kept from the previous one act everywhere
+  Object.assign(FXM, { cv: {}, cov: {}, sending: {}, fresh: null, sel: null });
+  for (const k of Object.keys(MASKV)) if (isFxMask(k)) delete MASKV[k];
+  const s = fxState();
+  if (fxAll(s).some(o => o.f.m)) { fxAll(s).forEach(o => delete o.f.m); $("layer_effects").value = JSON.stringify(s); }
+  MASK_OBJ.fx = false;
+}
+// copied effect: its own copy of the mask (keys to send once the state is saved added to `send`)
+function fxCloneMask(s, f, send) {
+  const from = f.m; delete f.m;
+  FXM.fresh = null;              // may be the id given here (kept from an undone first stroke)
+  if (!from || !fxMasked({ m: from })) return f;
+  const used = send.map(k => +k.split(":e")[1]);
+  f.m = "e" + Math.max(+fxNewMask(s).slice(1), ...used.map(n => n + 1));
+  if (FXM.cov[from] > 0) { fxCanvas(f.m).getContext("2d").drawImage(fxCanvas(from), 0, 0); send.push("fx:" + f.m); }
+  if (exCov(from) > 0) { exCanvas(f.m).getContext("2d").drawImage(exCanvas(from), 0, 0); send.push("ex:" + f.m); }
+  return f;
+}
+const fxMaskName = o => `${o.n} · ${I18N.t(FXCAT[o.f.type].label)}`;
+function renderFxChips() {       // effects, in the bar of the Masks tab
+  const list = fxAll(), cur = fxCur(), layers = fxLayers(), box = $("mFx");
+  $("mKindFx").hidden = !list.length;
+  box.hidden = maskKind() !== "fx";
+  box.innerHTML = box.hidden ? "" : list.map(o =>
+    `<button type="button" class="vt-opt fchip${fxMasked(o.f) ? " painted" : ""}" data-id="${o.f.id}" aria-pressed="${o.f.id === cur.f.id}" title="Masque d'un effet de la couche ${o.n}">` +
+    `<i class="fsw" style="background:${layers.find(L => L.n === o.n)?.color || "transparent"}"></i><span data-noi18n>${escH(fxMaskName(o))}</span></button>`).join("");
+}
+function fxMaskInfo() {
+  const c = fxCur(); if (!c) return "";
+  return c.f.m && FXM.cov[c.f.m] > 0 ? `Effet limité à la zone peinte (${FXM.cov[c.f.m]} % de l'image).`
+    : "Effet appliqué à toute la couche. Peignez ou sélectionnez (outil Objet) la zone où il doit agir.";
+}
+function fxMaskOwn(id, empty) {  // first stroke: the mask now belongs to the effect (as pickMaskOwn)
+  if (id !== FXM.fresh || MASK_RESTORE) return true;
+  if (empty) return false;
+  const s = fxState(), c = fxCur(s); if (!c) return false;
+  c.f.m = id; FXM.fresh = null;
+  $("layer_effects").value = JSON.stringify(s);
+  return true;
+}
+async function sendFxMask(id) {
+  if (!SID || !id) return;
+  const cv = fxCanvas(id), was = !(FXM.cov[id] > 0), empty = maskIsEmpty(cv);
+  if (!fxMaskOwn(id, empty)) return;
+  const png = empty ? null : cv.toDataURL("image/png");
+  maskCommit("fx:" + id, png);
+  const req = fetch("/api/mask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: SID, png, kind: "fx", zone: id }) });
+  FXM.sending[id] = req;
+  try {
+    const r = await req, j = await r.json();
+    if (!r.ok) { status(j.error || "Erreur du masque", true); return; }
+    if (FXM.sending[id] !== req) return;
+    FXM.cov[id] = empty ? 0 : j.coverage || 0.1;
+    fxMaskChanged();
+    if (!(was && empty)) schedule();
+  } catch (e) { status("Serveur injoignable : " + e.message, true); }
+}
+function fxMaskChanged() { renderFxChips(); renderFx(true); showMaskInfo(); markPainted(); }
+function fxOpenMask(id) {        // button of an effect: paint its mask; pressed: back to the view left
+  if (fxMasking() && fxCur().f.id === id) { VIEW = FXM.back; render(); return renderFx(true); }
+  if (VIEW !== "mask") FXM.back = VIEW;
+  FXM.sel = id; $("maskKind").value = "fx"; VIEW = "mask"; SEL = null; SEM_LAST = null;
+  render(); renderFx(true);
+}
 // Excluded areas: taken out of another mask, kept apart from it (repainting the mask or selecting an
 // object does not bring them back). Offered where an empty mask means "everywhere", and for the subject.
-// One canvas per target, mask key "ex:<id>": id of the key-detail zone, of the mask of the point,
+// One canvas per target, mask key "ex:<id>": id of the key-detail zone, of the mask of the point or effect,
 // "auto" (general flat mask) or "subject". EXV.on = the brush paints the exclusion of the mask shown.
 const EXV = { on: false, cv: {}, cov: {}, sending: {} };
 const isEx = k => String(k).startsWith("ex:");
 const exCanvas = id => EXV.cv[id] || (EXV.cv[id] = maskCanvas());
 const exCov = id => EXV.cov[id] || 0;
-const exId = () => ({ outline: () => ZONE_CUR, pick: () => picksOn() ? pickMaskCur() : null, subject: () => "subject",
+const exId = () => ({ outline: () => ZONE_CUR, pick: () => picksOn() ? pickMaskCur() : null, fx: fxMaskCur, subject: () => "subject",
                       flat: () => FLAT_CUR === "auto" ? "auto" : null }[maskKind()] || (() => null))();
 const editKey = () => EXV.on && exId() ? "ex:" + exId() : maskKind();     // mask under the brush
 const EX_HINTS = {
   outline: "Peignez les zones où les détails clés ne doivent pas être cherchés.",
   pick: "Peignez les zones où ce point ne doit rien capter.",
+  fx: "Peignez les zones où cet effet ne doit pas agir.",
   flat: "Peignez les zones à protéger de l'aplat automatique et de l'aplat général.",
   subject: "Peignez les zones à traiter comme du fond.",
 };
@@ -6474,6 +6574,7 @@ async function sendEx(id) {
   if (!SID) return;
   const cv = exCanvas(id), was = !(exCov(id) > 0), empty = maskIsEmpty(cv);
   if (id[0] === "c" && !pickMaskOwn(id, empty)) return;
+  if (id[0] === "e" && !fxMaskOwn(id, empty)) return;
   const png = empty ? null : cv.toDataURL("image/png");
   maskCommit("ex:" + id, png);
   const req = fetch("/api/mask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: SID, png, kind: "exclude", zone: id }) });
@@ -6485,6 +6586,7 @@ async function sendEx(id) {
     EXV.cov[id] = empty ? 0 : j.coverage || 0.1;
     if (was && empty) return;
     if (id[0] === "c") pickMaskChanged();
+    else if (id[0] === "e") fxMaskChanged();
     else if (id === "auto") renderFlatChips();
     else if (id === "subject") {
       FG_OVERLAY = j.overlay; subjInfo(j);
@@ -6515,7 +6617,7 @@ function maskCommit(kind, png) {
 const maskPainted = k => !!(MASKV[k] && MASKV[k].png);
 function markPainted() {
   const any = p => Object.keys(MASKV).some(k => k.startsWith(p) && maskPainted(k));
-  const on = { outline: any("outline:") || any("ex:z"), subject: maskPainted("subject") || maskPainted("ex:subject"), silhouette: maskPainted("silhouette"), flat: any("flat:") || maskPainted("ex:auto"), pick: colorPicks().some(c => c.pts.some(pickMasked)) };
+  const on = { fx: fxAll().some(o => fxMasked(o.f)), outline: any("outline:") || any("ex:z"), subject: maskPainted("subject") || maskPainted("ex:subject"), silhouette: maskPainted("silhouette"), flat: any("flat:") || maskPainted("ex:auto"), pick: colorPicks().some(c => c.pts.some(pickMasked)) };
   document.querySelectorAll(".mkind").forEach(b => b.classList.toggle("painted", !!on[b.dataset.kind]));
   document.querySelectorAll(".zchip").forEach(b => b.classList.toggle("painted", maskPainted(zkey(b.dataset.z)) || maskPainted("ex:" + b.dataset.z)));
 }
@@ -6865,7 +6967,7 @@ function renderCpkList() {
       <label class="row" title="Poids de la clarté dans l'écart. 0 % : la teinte seule compte, ombres et reflets compris (le noir, le gris et le blanc sont alors confondus) ; 100 % : une couleur claire et sa version foncée sont distinctes">Poids de la clarté (%) <span class="v">${light}</span>
         <input type="range" data-k="3" min="0" max="100" step="5" value="${light}"></label>
       <div class="cpkzone"><button type="button" class="vt-small vt-opt cpkmask" aria-pressed="${cpkMasking() && i === CPK.sel}" title="Peindre la zone de l'image dans laquelle ce point a un effet (onglet Masques). Enfoncé : son masque est affiché ; recliquer revient au placement des points">Zone d'effet</button>
-        <span class="v">${pickAreaText(c.pts[n])}</span></div>
+        <span class="v">${areaText(c.pts[n][4], PKM.cov)}</span></div>
     </div>`; }).join("");
   cpkFill();
 }
@@ -7095,7 +7197,7 @@ function createSubj() {
   SUBJ_EMPTY = true; SUBJ_EXACT = false; FG_OVERLAY = null; SEM_LAST = null;
   subjInfo(null); markPainted();
 }
-function showMaskInfo() { $("mInfo").textContent = { subject: SUBJ_INFO, silhouette: SIL_INFO, flat: FLAT_INFO, pick: pickMaskInfo() }[maskKind()] ?? OUT_INFO; syncEx(); }
+function showMaskInfo() { $("mInfo").textContent = { subject: SUBJ_INFO, silhouette: SIL_INFO, flat: FLAT_INFO, pick: pickMaskInfo(), fx: fxMaskInfo() }[maskKind()] ?? OUT_INFO; syncEx(); }
 function maskInfo(coverage) {
   OUT_INFO = MASK_EMPTY
     ? "Aucune zone peinte : les détails clés sont cherchés sur toute l'image."
@@ -7193,11 +7295,11 @@ async function sendSil() {
 // (what is kept) when it was painted roughly; an object selection stays exact in the subject mask.
 async function copyMask(from, to) {
   // key-detail zones "outline:<zone id>", flat masks "flat:<target id>"
-  const full = k => k === "flat" ? flatKey(FLAT_CUR) : k === "pick" ? "pick:" + pickMaskCur() : k === "outline" ? zkey(ZONE_CUR) : k;
+  const full = k => k === "flat" ? flatKey(FLAT_CUR) : k === "pick" ? "pick:" + pickMaskCur() : k === "fx" ? "fx:" + fxMaskCur() : k === "outline" ? zkey(ZONE_CUR) : k;
   from = full(from); to = full(to);
   if (!to || to === from || !IMG) return;
   const isZone = k => String(k).startsWith("outline:");
-  const base = k => isEx(k) ? "ex" : isFlat(k) ? "flat" : isPickMask(k) ? "pick" : isZone(k) ? "outline" : k;
+  const base = k => isEx(k) ? "ex" : isFlat(k) ? "flat" : isPickMask(k) ? "pick" : isFxMask(k) ? "fx" : isZone(k) ? "outline" : k;
   const zoneName = k => (zState().zones.find(z => z.id === k.slice(8)) || { name: k.slice(8) }).name;
   const name = k => isFlat(k) ? `aplats (${flatLabel(flatId(k)).toLowerCase()})`
     : isZone(k) ? (zState().zones.length > 1 ? `contours (${zoneName(k)})` : "contours") : MASK_NAMES[base(k)];
@@ -7246,6 +7348,7 @@ async function sendMask(kind = editKey()) {
   if (kind === "silhouette") return sendSil();
   if (isFlat(kind)) return sendFlat(flatId(kind));
   if (isPickMask(kind)) return sendPickMask(pickMaskId(kind));
+  if (isFxMask(kind)) return sendFxMask(fxMaskId(kind));
   if (!SID || !MASK) return;
   const zid = String(kind).startsWith("outline:") ? kind.slice(8) : ZONE_CUR, cv = zoneCanvas(zid), cur = zid === ZONE_CUR;
   const empty = maskIsEmpty(cv);
@@ -7644,24 +7747,26 @@ function maskEditor(st) {
   if (!MASK) createMask();
   if (!SUBJ) createSubj();
   if (!SIL) createSil();
+  if (maskKind() === "fx" && !fxCur()) $("maskKind").value = "outline";      // no effect left
   if (maskKind() === "pick" && !picksOn()) $("maskKind").value = "outline";   // no point left
   const shown = maskKind(), kind = editKey(), CV = maskCv(kind);     // kind: also "ex:<id>"
   if (MASK_TOOL === "lines" && kind !== "outline") setMaskTool("brush");   // lines: outline mask only
   // copy targets: the masks, one entry per key-detail zone and per flat mask (general, each layer,
   // bare support...)
-  const cur = kind === "pick" ? "pick" : kind === "flat" ? flatKey(FLAT_CUR) : kind === "outline" ? zkey(ZONE_CUR) : kind;
+  const cur = kind === "pick" || kind === "fx" ? kind : kind === "flat" ? flatKey(FLAT_CUR) : kind === "outline" ? zkey(ZONE_CUR) : kind;
   $("mCopy").innerHTML = `<option value="">Copier vers…</option>` +
     [...zState().zones.map(z => [zkey(z.id), `Masque contours : ${z.name}`]),
      ["subject", "Masque sujet"], ["silhouette", "Masque silhouette"],
      ...flatTargets().map(t => [flatKey(t.id), `Masque aplats : ${t.label}`]),
      ...(exId() ? [["ex:" + exId(), "Zones exclues du masque affiché"]] : []),
-     ...(picksOn() ? [["pick", `Masque du point ${pickName(CPK.sel, cpkPt(CPK.sel))}`]] : [])]
+     ...(picksOn() ? [["pick", `Masque du point ${pickName(CPK.sel, cpkPt(CPK.sel))}`]] : []),
+     ...(fxCur() ? [["fx", "Masque de l'effet choisi"]] : [])]
       .filter(([v]) => v !== cur).map(([v, l]) => `<option value="${v}">${escH(l)}</option>`).join("");
   $("mColor").value = mcol(kind);
   syncMaskKinds();
   const wrap = document.createElement("div");
   wrap.className = "maskwrap" + (MASK_TOOL === "select" ? " select" : MASK_TOOL === "lines" ? " lines" : "");
-  wrap.innerHTML = `<img src="${IMG.src}" alt="Image source — ${isEx(kind) ? "peignez les zones exclues du masque" : kind === "subject" ? "peignez le sujet à garder" : kind === "silhouette" ? "peignez la zone dont le contour sera tracé" : kind === "flat" ? "peignez les zones à remplir d'une seule teinte" : kind === "pick" ? "peignez la zone où le point de couleur a un effet" : "peignez les zones à détailler"}" draggable="false">
+  wrap.innerHTML = `<img src="${IMG.src}" alt="Image source — ${isEx(kind) ? "peignez les zones exclues du masque" : kind === "subject" ? "peignez le sujet à garder" : kind === "silhouette" ? "peignez la zone dont le contour sera tracé" : kind === "flat" ? "peignez les zones à remplir d'une seule teinte" : kind === "pick" ? "peignez la zone où le point de couleur a un effet" : kind === "fx" ? "peignez la zone où l'effet agit" : "peignez les zones à détailler"}" draggable="false">
     <canvas class="mbg" aria-hidden="true" hidden></canvas>
     <img class="fgov" alt="" ${shown === "subject" && FG_OVERLAY ? `src="${FG_OVERLAY}"` : "hidden"}>
     <img class="detov" alt="" hidden>
@@ -7669,7 +7774,7 @@ function maskEditor(st) {
   // the mask and, over it, its excluded areas, whichever is painted
   const both = [maskCv(shown), ...(exId() ? [exCanvas(exId())] : [])];
   both.forEach(c => { c.style.display = $("mShow").checked ? "" : "none"; wrap.insertBefore(c, wrap.querySelector(".cropguide")); });
-  [MASK, SUBJ, SIL, ...Object.values(FCV), ...Object.values(PKM.cv), ...Object.values(EXV.cv)].forEach(c => { if (!both.includes(c)) c.style.display = "none"; });
+  [MASK, SUBJ, SIL, ...Object.values(FCV), ...Object.values(PKM.cv), ...Object.values(FXM.cv), ...Object.values(EXV.cv)].forEach(c => { if (!both.includes(c)) c.style.display = "none"; });
   drawMaskBg(wrap, CV);
   showMaskInfo();
   Object.assign(wrap.querySelector(".cropguide").style, {
@@ -8132,6 +8237,7 @@ function fitStage() {
 function renderToolbar() {
   $("cpkPlace").setAttribute("aria-pressed", String(cpkEditing()));
   document.querySelectorAll("#cpkList .cpkmask").forEach(b => b.setAttribute("aria-pressed", String(cpkMasking() && +b.closest(".cpk").dataset.i === CPK.sel)));
+  document.querySelectorAll("#fxList .fxmask").forEach(b => b.setAttribute("aria-pressed", String(fxMasking() && b.closest(".fxitem").dataset.id === fxCur().f.id)));
   const layersShown = !!LAST && SEL === null && (VIEW === "preview" || VIEW === "compare");
   // the bar (Support / Mat options) is there in every view once an image is loaded;
   // layer buttons only in preview and comparison

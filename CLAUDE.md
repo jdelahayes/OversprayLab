@@ -108,8 +108,12 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
 
 - `sess["exmasks"]` (ids `EXCL_ID`, file key `masques_exclusion`, client `EXV`, mask keys "ex:<id>"): kept
   apart from the mask they are taken out of. Offered where an empty mask means "everywhere" (key-detail
-  zones, colour points, general flat mask = the automatic flat areas) and for the subject; elsewhere
-  erasing is enough. Read the masks through `with_exclusion` / `zone_regions` / `pick_masks`, never raw.
+  zones, colour points, effects, general flat mask = the automatic flat areas) and for the subject; elsewhere
+  erasing is enough. Read the masks through `with_exclusion` / `zone_regions` / `pick_masks` / `fx_areas`,
+  never raw.
+- Mask of an effect: key "m" of the effect in `layer_effects` ("e<n>", `sess["fxmasks"]`, file key
+  `masques_effets`), id given as for the points. `effects.run_effect` restores everything outside it, in the
+  other layers too; a copied effect gets its own copy of the mask (`fxCloneMask`).
 
 ## Areas removed by the effects
 

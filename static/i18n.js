@@ -832,6 +832,14 @@ try {
     "Fond supprimé (zone exclue peinte)": "Background removed (excluded area painted)",
     "Zones exclues du masque affiché": "Excluded areas of the mask shown",
     "Image source — peignez les zones exclues du masque": "Source image — paint the excluded areas of the mask",
+    "Masque de l'effet": "Effect mask",
+    "Masque de l'effet : zone dans laquelle l'effet choisi agit (vide : toute l'image)": "Effect mask: area in which the chosen effect acts (empty: the whole image)",
+    "Effet dont le masque est peint": "Effect whose mask is painted",
+    "Peindre la zone de l'image dans laquelle cet effet agit (onglet Masques). Enfoncé : son masque est affiché ; recliquer revient à la vue précédente": "Paint the area of the image in which this effect acts (Masks tab). Pressed: its mask is shown; click again to go back to the previous view",
+    "Effet appliqué à toute la couche. Peignez ou sélectionnez (outil Objet) la zone où il doit agir.": "Effect applied to the whole layer. Paint or select (Object tool) the area where it must act.",
+    "Peignez les zones où cet effet ne doit pas agir.": "Paint the areas where this effect must not act.",
+    "Masque de l'effet choisi": "Mask of the chosen effect",
+    "Image source — peignez la zone où l'effet agit": "Source image — paint the area where the effect acts",
     "Supprimer cette couleur": "Delete this colour",
     "Tolérance": "Tolerance",
     "Écart maximal avec la couleur pointée pour qu'un pixel soit capté. Plus haut : zone plus large": "Largest difference from the picked colour for a pixel to be captured. Higher: wider area",
@@ -1615,7 +1623,7 @@ try {
   // a part of a line-style stencil (see srcLabel in index.html)
   const SRC_EN = w => w.replace(/^Teinte (\d+)$/, "Tone $1").replace(/^Détails ([A-Z])$/, "Key details $1")
     .replace(/^Contour de coloriage$/, "Colouring-book outline");
-  const MASK_EN = { "contours": "outline", "sujet": "subject", "silhouette": "silhouette", "aplats": "flat areas", "point de couleur": "colour point", "zones exclues": "excluded areas", "contours (détails clés)": "outline (key details)" };
+  const MASK_EN = { "contours": "outline", "sujet": "subject", "silhouette": "silhouette", "aplats": "flat areas", "point de couleur": "colour point", "zones exclues": "excluded areas", "effet": "effect", "contours (détails clés)": "outline (key details)" };
   // mask name of a copy: "aplats (couche 2)" = one of the flat masks, "contours (Zone 2)" = the mask of
   // a key-detail zone (name given by the user: kept as is)
   const maskNameEn = w => {
@@ -1633,6 +1641,8 @@ try {
   }).join(" and ");
   const P = [
     [/^Couleur (\d+)$/, (m, n) => `Colour ${n}`],
+    [/^Effet limité à la zone peinte \(([\d.]+) % de l'image\)\.$/, (m, n) => `Effect limited to the painted area (${n} % of the image).`],
+    [/^Masque d'un effet de la couche (\d+)$/, (m, n) => `Mask of an effect of layer ${n}`],
     [/^Zones exclues : ([\d.]+) % de l'image\.$/, (m, n) => `Excluded areas: ${n} % of the image.`],
     [/^(toute l'image|([\d.]+) % de l'image), sauf ([\d.]+) %$/, (m, a, n, e) => `${n ? `${n} % of the image` : "whole image"}, except ${e} %`],
     [/^Masque du point (\d+[a-z]?)$/, (m, n) => `Mask of point ${n}`],
@@ -1761,7 +1771,7 @@ try {
       (m, k, n, t, a) => `${k === "Couche" ? "Layer" : "Stencil"} ${n}${t ? " (lines)" : ""}: colour ${a === "verrouillée" ? "locked" : "unlocked"}`],
     [/^Couche (\d+) \(contours\) : peinture (#[0-9a-f]{6})$/i, (m, n, h) => `Layer ${n} (outline): paint ${h}`],
     [/^Couche (\d+) \(contours\) : couleur automatique$/, (m, n) => `Layer ${n} (outline): automatic colour`],
-    [/^Masque (contours(?: \(.+\))?|sujet|silhouette|point de couleur|zones exclues|aplats \(.+\)) copié dans le masque (contours(?: \(.+\))?|sujet|silhouette|point de couleur|zones exclues|aplats \(.+\))$/,
+    [/^Masque (contours(?: \(.+\))?|sujet|silhouette|point de couleur|zones exclues|effet|aplats \(.+\)) copié dans le masque (contours(?: \(.+\))?|sujet|silhouette|point de couleur|zones exclues|effet|aplats \(.+\))$/,
       (m, a, b) => `${maskNameEn(a).replace(/^./, c => c.toUpperCase())} mask copied into the ${maskNameEn(b)} mask`],
     [/^Masque aplats : (.+)$/, (m, n) => `Flat areas mask: ${n === "Générale" ? "General" : flatNameEn(n)}`],
     [/^Masque contours : (.+)$/, (m, n) => `Outline mask: ${n}`],

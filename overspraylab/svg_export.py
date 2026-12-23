@@ -47,6 +47,7 @@ _FR = {
     "flat_mask": "masque_aplats",
     "colour_point_mask": "masque_point_couleur",
     "excluded_area": "zone_exclue",
+    "effect_mask": "masque_effet",
     "_outline": "_contours", "_primer": "_sous-couche",
     "spray_sheet": "fiche_pulverisation",
     # PDF spraying sheet
@@ -1115,6 +1116,7 @@ def project_files(res: Result, material: dict | None, name: str = "stencil",
                   subject_exact: bool = False, zone_pngs: dict | None = None,
                   flat_png: bytes | None = None, flat_force_pngs: dict | None = None,
                   pick_pngs: dict | None = None, excl_pngs: dict | None = None,
+                  fx_pngs: dict | None = None,
                   image_name: str | None = None, image_file: str = "original",
                   extra: dict | None = None) -> dict[str, bytes]:
     """Reloadable project part of an export (also a snapshot): image, painted masks and infos.json.
@@ -1141,7 +1143,12 @@ def project_files(res: Result, material: dict | None, name: str = "stencil",
     for zid, png in sorted((pick_pngs or {}).items()):
         pick_files[zid] = f"{T('colour_point_mask')}_{zid}.png"
         files[pick_files[zid]] = png
-    # areas taken out of a mask: key-detail zone z<n>, point c<n>, general flat mask "auto", "subject"
+    # where the effects act (id e<n>, key "m" of the effect in `layer_effects`)
+    fx_files = {}
+    for zid, png in sorted((fx_pngs or {}).items()):
+        fx_files[zid] = f"{T('effect_mask')}_{zid}.png"
+        files[fx_files[zid]] = png
+    # areas taken out of a mask: key-detail zone z<n>, point c<n>, effect e<n>, general flat mask "auto", "subject"
     excl_files = {}
     for zid, png in sorted((excl_pngs or {}).items()):
         excl_files[zid] = f"{T('excluded_area')}_{zid}.png"
@@ -1168,6 +1175,7 @@ def project_files(res: Result, material: dict | None, name: str = "stencil",
             "masques_zones": zone_files,
             "masques_points_couleur": pick_files,
             "masques_exclusion": excl_files,
+            "masques_effets": fx_files,
             "interface": ui,
             **(extra or {}),
         },

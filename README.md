@@ -197,7 +197,7 @@ measured on the original photo. For a deeper preparation of the source image, se
 
 Paint masks with a brush, a **smart brush** that follows colour edges, or select objects with one
 click (**Object** tool, Segment Anything / MobileSAM). **Exclude** paints areas where a mask must not act
-(key details, colour points, general flat areas, subject): alone, the mask acts everywhere but there. Masks: **subject** (background removal),
+(key details, colour points, effects, general flat areas, subject): alone, the mask acts everywhere but there. Masks: **subject** (background removal),
 **key details** (where to look for lines, one per zone), **silhouette** and **flat areas**.
 
 ![Masks tab: the silhouette mask (blue) selected on the dancer](docs/screenshots/masks.jpg)
@@ -265,7 +265,7 @@ layer's notches, an empty slot, then one notch per stencil number).
 Each layer gets its own stack of effects, applied before the bridges: smoothing, polygonal or
 angular outlines, rough or wavy edges, drips, **halftone dots**, **halftone lines**, hatching, engraving, contour lines,
 patterns, outline only, drop shadow, halo, blends between layers, mosaic, decorative bridges,
-overlap…
+overlap… Each effect can be limited to a painted area (**Effect area**, with excluded areas).
 
 ![Layer effects: halftone dots on layer 2](docs/screenshots/effects.jpg)
 
