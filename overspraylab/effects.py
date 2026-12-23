@@ -1331,11 +1331,14 @@ def _cumulative(p) -> bool:
 
 
 def apply_all(masks: list, effects: dict, p, image_bgr: np.ndarray, off_px: tuple,
-              limit: np.ndarray | None = None, opts: dict | None = None, under: dict | None = None) -> list:
+              limit: np.ndarray | None = None, opts: dict | None = None, under: dict | None = None,
+              given: dict | None = None) -> list:
     """Applies the stacks to the colour layer masks (image area), in spraying order.
     `limit`: area the openings must stay in (removed background), None = whole image.
     `opts`: see `options` (exclusive stacking only; None = no passing on).
-    `under`: filled with {layer position: what the Overlap effect added under the next layers}."""
+    `under`: filled with {layer position: what the Overlap effect added under the next layers}.
+    `given`: filled, when what the effects remove goes to the surrounding layer, with "zone" (all
+    that the layers must paint, before the material limits) and "lost" ({layer: removed from it})."""
     orig = list(masks)
     out = list(masks)
     ctx = Context(ppm=p.px_per_mm, off_px=off_px, image_bgr=image_bgr, masks=out,
@@ -1353,7 +1356,11 @@ def apply_all(masks: list, effects: dict, p, image_bgr: np.ndarray, off_px: tupl
         out[i] = m
         done.add(i)
     if opts and not _cumulative(p):
+        lost = {i: (orig[i] > 0) & (out[i] == 0) for i in done | ctx.touched}
         ctx.touched |= pass_on(orig, out, ctx, done | ctx.touched, opts)
+        if given is not None and opts["freed"] == "nearest" and any(m.any() for m in lost.values()):
+            zone = np.logical_or.reduce([m > 0 for m in out])
+            given.update(zone=zone if limit is None else zone & (limit > 0), lost=lost)
     for i in sorted(done | ctx.touched):
         out[i] = clean_after(out[i], p, limit)
     if under is not None:

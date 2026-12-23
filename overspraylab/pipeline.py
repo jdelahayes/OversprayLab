@@ -2039,7 +2039,8 @@ def _grow_layers(grown_f: list, gained: list, todo_f: np.ndarray, refused_f: lis
 
 
 def fill_gaps(masks: list, targets: list, labels: np.ndarray, palette: np.ndarray,
-              tones: list, p: Params) -> tuple[list, list]:
+              tones: list, p: Params, zone: np.ndarray | None = None,
+              refuse: dict | None = None) -> tuple[list, list]:
     """Exclusive layers: gives what the cleaning removed to the layers around it, so that the support
     does not show through. Each layer is cleaned alone and drops the pieces it cannot cut; they only
     stay cuttable as part of an opening they touch. The layers grow together into each gap, one pixel
@@ -2047,8 +2048,10 @@ def fill_gaps(masks: list, targets: list, labels: np.ndarray, palette: np.ndarra
     tongue of one of them. A pixel reached by several layers goes to the tone closest to its own.
     What a layer receives must respect the material limits: a part too thin for it is offered to the
     other layers. Parts no layer can take stay bare. Returns the masks and the targets (what each
-    layer now has to paint, so that the pieces received are not reported as lost details)."""
-    zone = np.logical_or.reduce([t > 0 for t in targets])
+    layer now has to paint, so that the pieces received are not reported as lost details).
+    `zone`: what must be painted (default: the targets); `refuse`: {layer: pixels it must not take}."""
+    if zone is None:
+        zone = np.logical_or.reduce([t > 0 for t in targets])
     todo = zone & ~np.logical_or.reduce([m > 0 for m in masks])
     if not todo.any():
         return masks, targets
@@ -2071,7 +2074,8 @@ def fill_gaps(masks: list, targets: list, labels: np.ndarray, palette: np.ndarra
     todo_f, todo_v = padded(todo[y0:y1, x0:x1], bool)
     tone_f = padded(labels[y0:y1, x0:x1], labels.dtype)[0]
     grown_f, grown = map(list, zip(*[padded(m[y0:y1, x0:x1], np.uint8) for m in masks]))
-    refused_f, refused = map(list, zip(*[padded(False, bool) for _ in masks]))   # too thin for this layer
+    refused_f, refused = map(list, zip(*[
+        padded(refuse[k][y0:y1, x0:x1] if refuse and k in refuse else False, bool) for k in range(len(masks))]))   # too thin for this layer
     gained = [np.zeros((h, w), bool) for _ in masks]
 
     def thin(k):
@@ -4884,13 +4888,20 @@ def build(prep: Prepared, p: Params, outline_region: np.ndarray | None = None,
     pre_fx = list(cleaned_all)            # without effects: what the "removed details" are compared to
     base_masks = list(cleaned_all)        # colour layers before their effects (key details "before effects")
     fx_under = {}                         # Overlap effect: under the next layers on purpose
+    fx_given = {}                         # areas the effects removed, given to the layers around
     if fx:
         limit = None if prep.fg is None else np.where(prep.fg, 255, 0).astype(np.uint8)
         cleaned_all = fxmod.apply_all(cleaned_all, fx, p, prep.resized, prep.off_px, limit,
-                                      fxmod.options(p.layer_effects), fx_under)
+                                      fxmod.options(p.layer_effects), fx_under, fx_given)
     excl = not cumulative(p)
     if excl:                              # each spot painted by one layer only (material limits)
         cleaned_all = exclusive_layers(cleaned_all, targets, p, extra_area, fx_under, exempts)
+    if fx_given and p.fill_gaps:
+        # the material limits dropped the parts too thin for the layer they were given to: shared
+        # between the layers they touch, the layer an effect removed them from only as a last resort
+        for refuse in (fx_given["lost"], None):
+            cleaned_all, _ = fill_gaps(cleaned_all, targets, labels, prep.palette, color_ids, p,
+                                       fx_given["zone"], refuse)
 
     paints = parse_layer_colors(p.layer_colors)
     colors = [paints.get(li + 1, prep.palette[ci]) for li, ci in enumerate(color_ids)]

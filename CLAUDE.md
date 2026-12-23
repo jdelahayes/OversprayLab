@@ -111,6 +111,13 @@ Hard-won constraints, verified by the author in Silhouette Studio – do not "cl
   zones, colour points, general flat mask = the automatic flat areas) and for the subject; elsewhere
   erasing is enough. Read the masks through `with_exclusion` / `zone_regions` / `pick_masks`, never raw.
 
+## Areas removed by the effects
+
+- "Surrounding layer" (`freed` = "nearest"): `pass_on` gives them to the layers, then the material limits
+  (`clean_after`, `exclusive_layers`) drop the thin parts; `build` runs `fill_gaps` again on what
+  `apply_all` reports in `given`, the layer the effect removed them from only as a last resort (else
+  the effect would be undone). Not for "bare support" / "lighter", nor for what a halo leaves bare.
+
 ## Structural bridges (mechanical analysis)
 
 - `overspraylab/mechanics.py` (scipy): plane-stress finite elements at MECH_PPM (2/mm), the frame
